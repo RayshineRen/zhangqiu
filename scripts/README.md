@@ -106,6 +106,23 @@ RapidOCR 额外保留 `ocr_lines`（原始行 ID、四角坐标、文本、单�
 
 当前公共仓库仅保留程序、通用流程和空模板。真实来源目录、处理统计、内容草稿和解析产物留在私有区；公开内容须取得相应授权。不要让整个 `processed` 或 Drive `inbox` 成为静态站点目录。
 
+## 为文件大小限制准备图像分卷
+
+如果上传工具有单文件上限，可先准备独立 ZIP 分卷，再生成包内说明：
+
+```bash
+python scripts/prepare_upload_parts.py /path/to/private-data/processed/ZQ-EXAMPLE \
+  --max-file-mb 100
+python scripts/prepare_private_package.py /path/to/private-data/source_registry.json \
+  --processed /path/to/private-data/processed
+```
+
+`--max-file-mb` 默认 100，单位为 MiB（1 MiB = 1,048,576 字节）；每卷严格小于此限额。脚本只接受机械解析完成的包，并使用同一输出目录锁。超限 `images.zip` 按约限额 75% 的原图字节分组，生成 `images.part01.zip` 等独立 ZIP，每卷附完整 `image_index.json`，各图像只出现一次且字节不变。完成前验证分卷 CRC、全量图像覆盖和每图 SHA256。单张图像连同完整索引仍超限时报告错误，不切断图像。
+
+原始 `images.zip` 和 `manifest.outputs` 保留本地不变；`manifest.transport` 记录原 ZIP 的 SHA256、单文件上限、分卷文件名 / 字节数 / SHA256 / 图像数，并标明 `canonical_file_uploaded=false`。准备分卷只生成本地文件，不代表已完成远程上传。上传时使用 `transport.parts` 列出的图像卷替代 `images.zip`，另上传文本、索引、manifest、source 和 README。每个 ZIP 可独立解压；下载全部卷并解压到同一目录后，才得到完整图像集合。重复的完整索引内容相同，可保留或覆盖。
+
+`prepare_private_package.py` 读取已有 `transport` 生成对应说明，后续重复执行仍保留分卷操作指引。原 ZIP 未超限时不分卷，不改 manifest。不同上限重新生成后，以 manifest 中当前列出的分卷为准。
+
 ## 生成私有批次报告
 
 `report_batch.py` 从私有 `catalog.local.json` 读取来源列表、书目证据和质量备注，再读取各来源的 `manifest.json` 汇总状态。脚本不内置实际书目、页数、出版信息或本批处理结论。
