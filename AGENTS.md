@@ -1,9 +1,10 @@
 # AI 章丘项目协作约定
 
 ## 范围与延续
-- 先读 README.md、docs/DATA_PIPELINE.md 和 docs/PROJECT_CONTEXT.md，保留用户已有的总线流程。
+- 先读 `README.md`、`docs/DATA_PIPELINE.md`、`docs/PROJECT_CONTEXT.md` 和 `docs/WORKFLOW.md`，沿用 `cloud-ops-bus` + Google Drive `AI-Cloud-Hub` 数据总线流程。
+- 研发分工遵循 Dual-Agent Dev Relay 范式：`agy`（`gemini-4-carbon`）负责特性开发、架构设计、重构与文档，`codex`（`gpt-6.2-astra`）负责 bugfix、审计/审查与测试修复；禁用 `claude` 通道。
 - 当前先本地开发、测试和资料入库；本轮不部署服务器，不向论坛或群发送消息。
-- 公共仓库本轮仅提交程序、通用流程和空的数据模板。真实来源目录、私有批次统计、PDF、整本OCR、扫描图、草稿、凭据保留Drive或被忽略的本地目录。不得通过Git历史、示例、截图或构建包将它们意外公开。
+- 公共仓库本轮仅提交程序、通用流程和空的数据模板。真实来源目录、私有批次统计、PDF、整本OCR、扫描图、草稿、凭据、服务器IP与Drive私有ID保留在 Drive 或被 `.gitignore` 忽略的本地目录。不得通过 Git 历史、示例、截图或构建包将它们意外公开。
 - 发布新的来源衍生内容应先获得对应内容的公开授权；用户已经在远程仓库中的公开说明应保留。
 
 ## 资料处理

@@ -2,24 +2,22 @@
 
 ## 目标与入口
 
-既有总线设计与标准目录以 [DATA_PIPELINE.md](DATA_PIPELINE.md) 为准：AI-Cloud-Hub/inbox-drop 接收新材料，datasets/zhangqiu 保存原件和解析产物，research/zhangqiu 保存跨书目索引。
+既有总线设计与标准目录以 [DATA_PIPELINE.md](DATA_PIPELINE.md) 为准：`AI-Cloud-Hub/inbox-drop/` 接收新材料，`cloud-hub-01` 巡检并调度 `ky-4090` GPU（MinerU 4.2.3 / Whisper）与 Vertex AI 完成解析精编，`AI-Cloud-Hub/datasets/zhangqiu/parsed/<book_slug>/` 保存标准解析产物，`AI-Cloud-Hub/research/zhangqiu/CORPUS_INDEX.md` 保存跨书目索引。
 
-本地工具可独立处理用户指定项目资料目录中的 PDF、照片、扫描件、链接文本与研究笔记。项目目录中的 inbox 是项目级收件区；它与 AI-Cloud-Hub/inbox-drop 不能在未核验自动转交之前混为同一入口。本次处理产生的索引明确记录实际产物所在位置与引擎，不冒称由 MinerU 或远端 GPU 生成。
+原有离线本地脚本 `scripts/ingest_pdf.py`（RapidOCR，适用于带 `fcntl` 的 Linux/容器环境）保留作为无远端 GPU 时的应急兜底。在日常开发中，通过 `scripts/sync_mineru_to_local.py` 将 `ky-4090` MinerU 产物与 `CORPUS_INDEX.md` 同步为本地 gitignored 的 `site/data/catalog.local.json`，避免重复 OCR；早期 `local-rapidocr-2026-11-28/` 产物继续保留在 Drive 作为基线参照。
 
 | Drive 目录 | 用途 |
 | --- | --- |
-| `inbox/` | 新投料入口，文件直接放这里即可 |
-| `inbox/processing/` | 正在处理的来源包；处理中不能记完成 |
-| `inbox/done/<source_id>/` | 原件引用、已完成解析的文本、图片包、页码映射和清单 |
-| `inbox/needs_review/` | 无法完整解析、需要补材料或重新处理的包 |
-| `knowledge/` | 整理中的条目、校对记录、主题索引 |
-| `site-assets/` | 经过选择、说明来源和确认可公开的图片等资源 |
-| `exports/` | 后续导出包、分享稿及备份 |
-| `project/` | 使用说明、批次记录和私有来源映射 |
+| `AI-Cloud-Hub/inbox-drop/` | 新投料统一入口（PDF、链接、音视频、图片直接放入此目录） |
+| `AI-Cloud-Hub/datasets/zhangqiu/raw-pdfs/` | 原始章丘 PDF 归档（`章丘/` 根目录原件只读不动） |
+| `AI-Cloud-Hub/datasets/zhangqiu/parsed/<book_slug>/` | 主力 MinerU 4.2.3 标准化解析产物（`full.md`、`content_list.json`、`toc.json`、`metadata.json`、`images/`）；另保留 `local-rapidocr-2026-11-28/` 基线 |
+| `AI-Cloud-Hub/inbox-processed/` | `cloud-ops-bus` 自动投递精编报告（`.md`）与单条解析副本 |
+| `AI-Cloud-Hub/research/zhangqiu/` | 跨书目语料总索引 `CORPUS_INDEX.md` 与首批草稿 JSON |
+| `章丘/inbox/done/` | 用户原目录下的结果归档说明与早期草稿关联（保留只读原件不移动） |
 
-上表描述逻辑组织，实际位置由私有运行清单记录。共享投料目录与完整解析成果库可以分开；写入完整资料前应核对目的地的实际共享权限。目录名或文件名中的 `private` 不构成访问控制。若原投料区允许任何人查看，完整成果可归档到用户自己的受限目录，并在总线索引中记录位置。
+上表对应云端总线真实目录，`AI-Cloud-Hub` 数据平面权限受个人 Google 账号控制；公开 Git 仓库严禁包含 Drive ID、私有清单或整本 OCR 文本。若离线运行 `scripts/ingest_pdf.py`，生成的 `inbox/done/<source_id>/`（含 `source.json`、`pages.jsonl`、`images.zip`、`manifest.json`）同样保留原件哈希与 `ZQ-Sxxx` 映射，并通过 `sync_mineru_to_local.py` 统一接入站点原型。
 
-每个解析包的 source.json 保留原文件名、原 Drive ID、链接和哈希。本次原有 PDF 保留在「章丘」根目录：连接器可以读取，但没有移动这些既有文件的授权。处理状态由新建解析包和清单管理，后续材料也可沿用原件留存、解析包关联的方式。
+每个来源保留 `source_id`（`ZQ-S001..`）、`book_slug` 与总线 `item_id` 对应关系；本次原有 6 本 PDF 继续保留在「章丘」根目录不动，`raw-pdfs/` 中存有完整副本。处理状态分别由 `cloud-ops-bus` `projects/zhangqiu/INBOX.md`（解析完成 `DONE`）与本工程私有清单三态字段协同管理。
 
 ## 三种状态分别记
 
@@ -69,6 +67,6 @@
 
 ## 触发与自动化
 
-项目级入口可在用户提出“处理章丘 inbox”后执行一次批处理并汇报新增、复用、成功、失败和待复核数。本轮没有新增或修改后台监听。既有总线文档描述自动巡检；其实际运行、GPU派发和回写状态应依据任务回执核验，不能把文档说明当成已运行证据。
-
-接入既有常驻服务时，优先复用已配置的身份、队列与目录；先核验一次端到端回执，并验证相同批次重复运行不会重复入库。密钥仅保存为服务器环境配置，不能提交 Git。发布步骤继续读取明确的公开状态。
+1. **云端常驻管线（主路）**：`cloud-hub-01` 通过系统定时巡检 `AI-Cloud-Hub/inbox-drop/`（每 2 分钟执行 `hub/inbox/process_inbox.py`），对大 PDF / 扫描件通过安全隧道调用 `ky-4090` 运行 MinerU 4.2.3，再用 Vertex AI 生成精编摘要并写入 `projects/zhangqiu/INBOX.md` 与推送 Webhook。
+2. **站点同步与研发派单**：本地运行 `python scripts/sync_mineru_to_local.py` 将 MinerU 解析结果刷新到 `site/data/catalog.local.json`；后续站点功能与数据抽取通过 `cloud-ops-bus` Dual-Agent Dev Relay 派单推进（`agy` 负责特性/架构/重构/文档，`codex` 负责 bugfix/审查/测试修复；禁用 `claude`）。
+3. **离线兜底**：若在无远端 GPU 环境下需要紧急解析单个 PDF，可在 Linux/容器环境中调用 `scripts/ingest_pdf.py` 作为离线 RapidOCR 应急路径。密钥与服务配置仅存放在云端/本机环境文件，绝不提交 Git，公开构建继续只纳入明确标注为 `published` 且 `cleared` 的内容。

@@ -1,27 +1,39 @@
 # AI 章丘语料接入与站点数据管线
 
-## 1. Google Drive 数据平面目录结构
+## 1. Google Drive 数据平面目录结构与书目映射
 
 所有大型原始文献与 GPU 解析产物存放在个人 Google Drive 的 `AI-Cloud-Hub` 空间（不进入公开 Git 仓库）：
 
-- `AI-Cloud-Hub/datasets/zhangqiu/raw-pdfs/`：原始章丘文史 PDF 电子书归档
-- `AI-Cloud-Hub/datasets/zhangqiu/parsed/<book_slug>/`：经 `ky-4090` GPU（MinerU）解析后的标准化目录：
-  - `full.md`：按页码分段并保留图片相对引用的完整 Markdown 文本
+- `AI-Cloud-Hub/datasets/zhangqiu/raw-pdfs/`：原始章丘文史 PDF 电子书归档（源目录 `章丘/` 原件保持只读不动）
+- `AI-Cloud-Hub/datasets/zhangqiu/parsed/<book_slug>/`：经 `ky-4090` GPU（MinerU 4.2.3）解析后的标准化目录：
+  - `full.md`：按物理页码分段并保留图片相对引用的完整 Markdown 文本
   - `content_list.json`：结构化块级定位与类型清单
   - `toc.json` / `metadata.json`：原书目录与页数/字数/插图统计
-  - `images/`：抽离的插图、考古线图、老照片与文物图录
+  - `images/`：抽离的插图、考古线图、老照片与文物图录（已过滤微小噪点并保留封面）
+- `AI-Cloud-Hub/datasets/zhangqiu/parsed/local-rapidocr-2026-11-28/`：早期本地 RapidOCR 试运行基线（完整保留作质量对照）
 - `AI-Cloud-Hub/datasets/zhangqiu/media/`：章丘相关抖音/B 站/YouTube 视频或本地音频素材
-- `AI-Cloud-Hub/research/zhangqiu/CORPUS_INDEX.md`：跨书目语料总索引与知识点分布
+- `AI-Cloud-Hub/research/zhangqiu/CORPUS_INDEX.md`：跨书目语料总索引与知识点分布（配套保留 `首批知识条目草稿.json`）
 - `AI-Cloud-Hub/inbox-processed/`：每次投递 `inbox-drop/` 产生的中文精编简报与单条解析副本
+
+### 首批 6 本核心文献统一标识映射（`source_id` / `book_slug` / `inbox item_id`）
+
+| source_id | book_slug | cloud-ops-bus item_id | 原书主题 |
+| --- | --- | --- | --- |
+| `ZQ-S001` | `02-zhangqiu-xianzhi-1992` | `20261128-zhangqiu-02-xianzhi-1992` | 章丘县志（1992，736 页） |
+| `ZQ-S002` | `06-zhangqiu-dimingzhi` | `20261128-zhangqiu-06-dimingzhi` | 章丘市地名志（430 页） |
+| `ZQ-S003` | `04-zhangqiu-wenwu-huikao` | `20261128-zhangqiu-04-wenwu-huikao` | 章丘文物汇考（175 页） |
+| `ZQ-S004` | `03-qiannian-zhangqiu` | `20261128-zhangqiu-03-qiannian-zhangqiu` | 千年章丘（383 页） |
+| `ZQ-S005` | `05-zhangqiu-minjian-gushi-100` | `20261128-zhangqiu-05-minjian-gushi-100` | 章丘民间故事一百篇（226 页） |
+| `ZQ-S006` | `01-longshan-wenhua` | `20261128-zhangqiu-01-longshan-wenhua` | 龙山文化与早期文明（407 页） |
 
 ## 2. 持续投递新材料的日常流程
 
 1. 发现新的章丘地方志 PDF、公众号长文、B 站/抖音视频介绍或老地图截图时，直接放入 `AI-Cloud-Hub/inbox-drop/`（或发给 Grok Bot 写入总线 `inbox/raw/`）。
 2. `cloud-hub-01` 每 2 分钟自动巡检：
-   - 文本/链接/短媒体直接在云端或 Vertex AI 处理；
-   - 大型/扫描版 PDF 或国内视频链接自动通过加密反向隧道调度 `ky-4090` GPU 集群完成 OCR/转录与插图提取；
-   - 自动识别归属项目 `zhangqiu`，将精编报告与解析产物回写至 Drive，并在 `cloud-ops-bus` 的 `projects/zhangqiu/INBOX.md` 登记，同时通过 Webhook 通知你。
-3. 确认需要转化为网站新图层/专题时，通过 Grok Bot 派发开发工单至 `RayshineRen/zhangqiu`（`agy` 负责特性开发与数据建模，`codex` 负责 bugfix/审查）。
+   - 文本/链接直接在云端调用 Vertex AI 处理；
+   - 大型（>15MB）/多页（≥30 页）/扫描版 PDF 与音视频链接自动通过加密反向隧道调度 `ky-4090` 4× RTX 4090 D（MinerU 4.2.3 / Whisper）完成 OCR/转录与插图提取；
+   - 自动识别归属项目 `zhangqiu`，将精编报告与解析产物回写至 Drive，并在 `cloud-ops-bus` 的 `projects/zhangqiu/INBOX.md` 登记，同时通过 Webhook 通知。
+3. 在本仓库运行 `python scripts/sync_mineru_to_local.py` 将 Drive 解析产物同步为本地 gitignored 的 `site/data/catalog.local.json`，需要开发新图层/专题时通过 `cloud-ops-bus` Dual-Agent Dev Relay 派单（`agy` 负责特性与数据建模，`codex` 负责 bugfix/审查；禁用 `claude`）。
 
 ## 3. 从语料到站点的数据加工建议
 
