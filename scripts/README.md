@@ -1,0 +1,134 @@
+# PDF 资料解析
+
+本工具生成可回查到原件和物理页码的私有解析包。`done` 表示所有页面已尝试并成功完成文字提取 / OCR，嵌入图像及页码映射完整，图像包 CRC 检查通过。**它不表示 OCR 准确、历史事实已核实，或允许把整本书公开。**
+
+## 安装
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+# Ubuntu / Debian 系统依赖示例
+sudo apt-get install tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+```
+
+运行前检查 `tesseract --list-langs`。没有对应语言模型时，扫描页记录为 `needs_ocr`；程序保留图像但不会报告 `done`。也可将语言模型放到一个目录，并传入 `--tessdata-dir /path/to/tessdata`。
+
+中文扫描资料可选用 RapidOCR，并先抽样核对识别质量。它使用本地 ONNX 模型，不把书页发送到在线 OCR 服务：
+
+```bash
+pip install -r requirements-ocr.txt
+```
+
+每个工作进程只初始化一次模型，ONNX 推理的内部 / 进程间线程数及 OpenCV 线程数均固定为 1，由 `--workers` 控制并行数，避免 8 个工作进程各自开启 9 条图像处理线程。`manifest.json` 记录 RapidOCR、ONNX Runtime、OpenCV 版本、线程设置和每个模型的 SHA256。调整纯线程限制不改变 OCR 参数及缓存指纹。
+
+本地资料处理不需要推理遥测。程序在任何 ONNX Runtime / RapidOCR 导入前强制设置 `ORT_DISABLE_TELEMETRY=1`，并在主进程预检及每个工作进程中调用 `onnxruntime.disable_telemetry_events()`，之后才创建推理会话；该状态写入 manifest。依据 [ONNX Runtime 官方隐私说明](https://github.com/microsoft/onnxruntime/blob/main/docs/Privacy.md)。模型来自本地安装包，无需运行中下载。
+
+## 运行
+
+原件和解析结果均放在仓库外，或被 `.gitignore` 排除的私有目录中：
+
+```bash
+python scripts/ingest_pdf.py /path/to/ZQ-EXAMPLE.pdf \
+  --source-id ZQ-EXAMPLE \
+  --title '示例资料' \
+  --original-name '示例资料.pdf' \
+  --output /path/to/private-data/processed/ZQ-EXAMPLE \
+  --workers 6 \
+  --ocr-engine rapidocr \
+  --force-ocr \
+  --dpi 180
+```
+
+其他参数：
+
+| 参数 | 用途 |
+| --- | --- |
+| `--source-url`、`--drive-file-id` | 记录私有来源关联；不应把这些解析包提交公共仓库 |
+| `--tessdata-dir` | 自备 Tesseract 语言模型目录 |
+| `--ocr-engine` | `tesseract`（默认）或 `rapidocr` |
+| `--force-ocr` | 即使已有文字层也重新 OCR；已有文字层错漏明显时可启用 |
+| `--ocr-lang` | Tesseract 默认 `chi_sim+eng`；中文扫描书建议先比较 `chi_sim` 与混合语言样本质量；RapidOCR 使用随包的中文 / 英文模型 |
+| `--dpi` | 页面渲染分辨率，默认 200；低清扫描建议先在 180 / 220 / 300 间抽样比较 |
+| `--render-always` | 强制按指定 DPI 渲染；默认对宽度至少 1200 像素的充分覆盖单扫描图直接 OCR 原图 |
+| `--psm` | Tesseract 页面布局模式，默认 3；可按原件版式试验 6 |
+| `--ocr-timeout` | Tesseract 每页秒数上限，默认 180；RapidOCR 为进程内调用，此参数不强行中止其推理 |
+| `--min-native-chars` | 选择已有文字层的最少字母 / 数字 / 汉字数，默认 32；已有文字层同样未人工校验 |
+| `--min-ocr-confidence` | 低于此引擎置信度的页面标 `needs_review`，默认 65；置信度不等同正确率 |
+| `--min-line-confidence` | RapidOCR 单行低置信度阈值，默认 80 / 100；保留低置信行及其编号供复核 |
+
+可选 OCR 模式应由原图与输出的人工对照决定，不能单靠高置信度判断中文是否正确。历史专名、竖排文字、多栏、表格、模糊页和低分辨率扫描需要额外复核。
+
+## 输出与状态
+
+| 文件 | 内容 |
+| --- | --- |
+| `manifest.json` | 来源 SHA256、原文件名、页数、OCR 引擎及模型哈希、处理状态、质量问题和输出校验值 |
+| `text.txt` | 全文，逐页标 `PDF PAGE 0001` 等物理页码 |
+| `text.md` | 同一全文的 Markdown 包装，逐页附来源及状态注释 |
+| `pages.jsonl` | 每行一页：正文、物理页码、未核对的印刷页码 `null`、方法、置信度、图像关联及问题 |
+| `image_index.json` | 嵌入图像的哈希、原图格式、页内边界框、页码关系与提取错误 |
+| `images.zip` | 去重后的提取图像及同一 `image_index.json`；保留透明蒙版，不自动裁剪或解释插图 |
+| `.cache/` | 私有逐页检查点和提取图像，保留可恢复；不用上传给站点或公共 Git |
+
+扫描整页的图像标为 `page_scan`，其余标为 `embedded_image`，透明蒙版标为 `alpha_mask`。`embedded_image` 不等于经过识别的插图；图片标题、主体和公开许可仍需人工整理。位图提取使用 PyMuPDF：JPEG 等通常保留对应编码，JBIG2 等可能转换为无损 PNG。向量图保留在原 PDF，不被冒称为已提取的位图。
+
+`physical_page` 从 1 开始，包含封面和空白页；`printed_page` 在核对前保持 `null`。不要把 PDF 第 25 页直接当成书内第 25 页。
+
+RapidOCR 额外保留 `ocr_lines`（原始行 ID、四角坐标、文本、单行置信度）与 `layout.reading_order`。程序只有在中部存在可信分栏、两侧都有足够行数且纵向范围重叠时，才按“左栏后右栏”整理正文，并标 `two_column_reading_order_needs_review`。它不是完整排版恢复器；跨栏标题、表格、目录和复杂版式仍要核对。坐标属于 OCR 输入图像像素，不是 PDF 点坐标。
+
+表格一律不宣称已结构化。疑似含大量数字的表页另标 `possible_table_structure_not_reconstructed`，保留原图、原行与坐标，防止线性化正文被当成准确的行列对应关系。
+
+页面状态：
+
+- `complete`：本页已有文字层或 OCR 已生成文本，仍待内容核对。
+- `needs_review`：OCR 已完成但置信度低，或非空白图像没有识别出文字；保留原图便于人工检查。
+- `blank`：空 PDF 页，或 OCR 无字且像素近乎空白；仍保留页面记录。
+- `needs_ocr`：OCR 引擎或所需语言不可用；整本不能记为 `done`。
+- `failed`：OCR 失败、超时或工作进程异常；整本不能记为 `done`。
+
+整本 `manifest.status` 为 `done / needs_ocr / failed / processing`。即使是 `done`，也有独立的 `verification_status=pending_review` 和 `public_status=not_cleared`；查看 `quality_review_pages`、`empty_nonblank_pages` 和 `pages_with_text` 来判断待核对工作量。对非空白却无文本的页，不能据 `done` 推断它没有内容。
+
+## 断点续跑与防错
+
+原件 SHA256 和提取配置共同决定缓存。中断后用**同一命令**再跑，已成功页面会复用，缺失、失败和 `needs_ocr` 页面会重试。改变 DPI、布局模式、语言或提供的语言模型后会使用新缓存，不混用旧结果。更换原件后须使用新的版本输出目录；程序拒绝覆盖不同 SHA256 的已有来源。
+
+单输出目录有排他锁，防止两次任务互相覆盖。完成文件原子替换，`manifest` 最后写完成状态；只在命令返回 0 且 `manifest.parsing_complete=true` 后，将私有解析包移入 Drive `inbox/done/<source_id>/`。返回 2 表示输出已生成但仍有缺失 OCR / 错误；返回 1 表示输入或流程错误；返回 3 表示输出目录被另一任务锁定。
+
+当前公共仓库仅保留程序、通用流程和空模板。真实来源目录、处理统计、内容草稿和解析产物留在私有区；公开内容须取得相应授权。不要让整个 `processed` 或 Drive `inbox` 成为静态站点目录。
+
+## 生成私有批次报告
+
+`report_batch.py` 从私有 `catalog.local.json` 读取来源列表、书目证据和质量备注，再读取各来源的 `manifest.json` 汇总状态。脚本不内置实际书目、页数、出版信息或本批处理结论。
+
+```bash
+python scripts/report_batch.py \
+  --processed /path/to/private-data/processed \
+  --catalog /path/to/private-data/catalog.local.json \
+  --batch-id local-batch
+```
+
+| 参数 | 用途 |
+| --- | --- |
+| `--processed` | 必填，私有解析目录；其中每份资料位于 `<source_id>/manifest.json` |
+| `--catalog` | 可选，私有输入清单；默认读取仓库 `site/data/catalog.local.json` |
+| `--root` | 可选，仓库根目录；默认是脚本所在仓库 |
+| `--batch-id` | 可选，默认 `local-batch`；仅允许字母、数字、点、下划线和连字符，不接受路径 |
+
+输入清单须为含 `sources` 数组的 JSON；每份资料至少有稳定的 `source_id`。可填 `title`、`author_or_editor`、`publisher`、`edition`、`publication_year`、`publication_year_basis`、`bibliographic_status`、`verification_status`、`bibliographic_evidence` 和 `quality_notes`。书目证据可采用 `{"pdf_page": 1, "note": "示例证据说明"}`，质量备注可用字符串数组。书目事实只按清单转录，不被脚本自动视为已核实。
+
+输出路径固定为：
+
+- `site/data/catalog.local.json`：更新本地来源状态和机械统计，仅供明确启用的本地模式读取。
+- `docs/private/FIRST_BATCH.md`：本地处理表、书目证据和质量备注。
+- `data/private/batches/<batch-id>.json`：机器可读的私有批次记录。
+
+这些实际载荷必须保留在 Git 忽略范围内。脚本不会写公开 `site/data/catalog.json` 或公开文档，也不会上传或验证远程归档；即使指定另一份输入清单，输出仍进入上述私有路径。清单为空时报告 `empty`，没有 manifest 的来源报告 `queued`。
+
+## 验证
+
+```bash
+python -m unittest discover -s tests -p 'test_ingest_pdf.py' -v
+```
+
+测试使用临时 PDF 和受控 OCR 进程，验证物理页完整性、扫描图像去重与映射、OCR 缺失 / 失败不会误报完成、失败恢复、已完成页面复用，以及原件 / 配置变化的隔离。真实中文识别质量需另做原图抽样对照。

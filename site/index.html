@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f0e7">
+  <meta name="description" content="AI 章丘：从地方文献出发，慢慢读懂家乡。探索地点、故事与可追溯的资料来源。">
+  <title>AI 章丘 · 一起读懂家乡</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到内容</a>
+  <header class="site-header">
+    <a class="brand" href="#sources" aria-label="AI 章丘首页">
+      <span class="brand-seal" aria-hidden="true">章<br>丘</span>
+      <span><strong>AI 章丘</strong><small>读懂我们的家乡</small></span>
+    </a>
+    <nav class="main-nav" aria-label="主导航">
+      <a href="#map" data-view="map">探索地图</a>
+      <a href="#stories" data-view="stories">地方故事</a>
+      <a href="#sources" data-view="sources" class="active" aria-current="page">资料书房</a>
+      <a href="#about" data-view="about">关于计划</a>
+    </nav>
+    <span class="preview-label"><i></i><span id="mode-label">通用站点模板</span></span>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section id="view-sources" class="view">
+      <div class="library-hero page-width">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="tiny-line"></span>家乡知识，始于每一份来源</p>
+          <h1>从一页书，<br>回到<span>一座城。</span></h1>
+          <p class="hero-description">把散落的地方志、老地名与民间故事，<br class="desktop-break">整理成可以探索、可以追溯的章丘记忆。</p>
+          <div class="hero-bottom"><span class="batch-tag" id="batch-label">通用模板 · 等待导入</span><span class="subtle">慢慢收集，认真读懂。</span></div>
+        </div>
+        <div class="book-art" aria-hidden="true">
+          <span class="art-orbit orbit-one"></span><span class="art-orbit orbit-two"></span>
+          <div class="art-caption">ZHANGQIU<br>LOCAL MEMORY ARCHIVE</div>
+          <div class="art-book book-back"><span>家乡记忆</span><small>地方记忆</small></div>
+          <div class="art-book book-middle"><span>地方线索</span><small>乡土线索</small></div>
+          <div class="art-book book-front"><div class="book-border"><span>章丘</span><i>在书页间，遇见故乡</i><b>一城 · 一书房</b></div></div>
+          <span class="art-footnote">从文献出发，让记忆有据可循</span>
+        </div>
+      </div>
+
+      <div class="stats-band page-width" aria-label="当前资料统计">
+        <div><strong id="stat-sources">0</strong><span>本资料已收集</span></div>
+        <div><strong id="stat-parsed">0</strong><span>本已完成解析</span></div>
+        <div><strong id="stat-entries">0</strong><span>条已核验故事</span></div>
+        <p><span class="note-mark">记</span><span>每个故事，都应该有出处。<br><small>解析完成之后，仍需核对文字、年代与地点。</small></span></p>
+      </div>
+
+      <section class="catalog-section page-width" aria-labelledby="catalog-heading">
+        <div class="section-heading"><div><p class="eyebrow">THE READING ROOM</p><h2 id="catalog-heading">资料书房<span id="catalog-count">00</span></h2></div><label class="search-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 5 5"></path></svg><input id="source-search" type="search" placeholder="找一本书，或一个关键词" aria-label="搜索资料名称与主题"><kbd aria-hidden="true">/</kbd></label></div>
+        <div class="catalog-toolbar"><div id="category-filters" class="filter-group" role="group" aria-label="资料分类"></div><span id="result-count" class="result-count" aria-live="polite"></span></div>
+        <div id="source-grid" class="source-grid" aria-live="polite"></div>
+        <div id="catalog-import" class="empty-state compact" hidden><span class="empty-book" aria-hidden="true">书</span><h3>从你的第一份资料开始。</h3><p id="catalog-import-message">公开模板不包含私人资料。请先导入本地目录。</p><div class="import-actions"><a class="primary-button" id="local-mode-link" href="?local=1#sources" hidden>打开本地资料 <span>↗</span></a><a class="text-link" href="README.md">查看导入说明 <span>↗</span></a></div></div>
+        <div id="source-empty" class="empty-state compact" hidden><span class="empty-symbol">⌕</span><h3>还没有找到这份资料</h3><p>试试其他书名或主题，或清除分类与关键词。</p><button class="text-button" id="clear-search">清除筛选 <span>↗</span></button></div>
+        <p id="catalog-note" class="catalog-note"><span>i</span>书卡中的“拟整理方向”是阅读计划。书名与类型用于整理资料，具体内容以逐页核对为准。</p>
+      </section>
+
+      <section class="workflow-strip page-width" aria-labelledby="workflow-heading">
+        <div class="workflow-intro"><p class="eyebrow">A GROWING ARCHIVE</p><h2 id="workflow-heading">让资料，<br>慢慢成为故事。</h2><a href="#about" class="text-link">看看我们怎样整理 <span>↗</span></a></div>
+        <ol class="workflow-steps"><li><span>01</span><h3>收进来</h3><p>PDF、照片和链接，<br>汇入资料收件箱。</p></li><li><span>02</span><h3>读出来</h3><p>提取文字与图片，<br>留下原件和页码。</p></li><li><span>03</span><h3>核对好</h3><p>核对人、地、时间，<br>分清记载与传说。</p></li><li><span>04</span><h3>分享出去</h3><p>有出处的地方故事，<br>再与更多人相见。</p></li></ol>
+      </section>
+    </section>
+
+    <section id="view-map" class="view" hidden>
+      <div class="page-width view-intro"><p class="eyebrow"><span class="tiny-line"></span>从地点认识家乡</p><h1>把故事，放回<br><span>它发生的地方。</span></h1><p>以章丘为中心，连接地方文献中的地点与记忆。</p></div>
+      <div class="page-width map-layout">
+        <section class="map-stage" aria-labelledby="map-title">
+          <div class="map-topline"><span>章丘 · 地点探索</span><span class="light-tag">坐标核验后显示</span></div>
+          <div class="map-empty-content"><svg viewBox="0 0 80 90" aria-hidden="true"><path d="M40 75S14 51 14 31a26 26 0 1 1 52 0C66 51 40 75 40 75Z"></path><circle cx="40" cy="31" r="9"></circle><ellipse cx="40" cy="82" rx="23" ry="4"></ellipse></svg><h2 id="map-title">每一个点，都需要有据可查。</h2><p>这里还没有已核验的地点。<br>确认地点与坐标后，故事会在这里相遇。</p><a href="#sources" class="primary-button">先去资料书房 <span>↗</span></a></div>
+          <p class="map-bottomline">当前为地图功能预览，尚未加载地理底图或历史边界。</p>
+        </section>
+        <aside class="map-sidebar"><p class="eyebrow">PLACE INDEX</p><h2>地点索引 <span id="place-count">0</span></h2><label class="search-box small"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 5 5"></path></svg><input id="place-search" type="search" placeholder="搜索地点、旧名或别名" aria-label="搜索地点"></label><div id="place-list"></div><div class="sidebar-note"><h3>名字，也有自己的历史。</h3><p>旧地名与今天的地点并不总能直接对应。无法确认的地点保留文字线索，等待进一步核对。</p></div></aside>
+      </div>
+    </section>
+
+    <section id="view-stories" class="view" hidden>
+      <div class="page-width view-intro"><p class="eyebrow"><span class="tiny-line"></span>地方故事 · 有迹可循</p><h1>家乡的故事，<br><span>值得认真讲。</span></h1><p>从一条地名、一处遗址、一段口述，读懂更具体的章丘。</p></div>
+      <section class="page-width story-section" aria-label="故事列表">
+        <div class="story-controls"><label class="search-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 5 5"></path></svg><input id="story-search" type="search" placeholder="搜索故事、人物或地点" aria-label="搜索故事"></label><label class="select-label">时间范围<select id="story-period"><option value="all">全部时间</option><option value="ancient">公元前</option><option value="imperial">公元 1—1911 年</option><option value="modern">1912 年以后</option><option value="unknown">年代待考</option></select></label></div>
+        <div id="story-list" class="story-grid"></div>
+        <div id="story-empty" class="empty-state story-empty"><span class="empty-book" aria-hidden="true">书</span><p class="eyebrow">A PLACE FOR LOCAL STORIES</p><h2>故事尚在书页间，<br>这里等待下一篇。</h2><p>当前没有已发布的故事。<br>经过复核、有明确来源的内容，将在这里与读者相见。</p><a class="primary-button" href="#sources">走进资料书房 <span>↗</span></a></div>
+      </section>
+    </section>
+
+    <section id="view-about" class="view" hidden>
+      <div class="page-width view-intro"><p class="eyebrow"><span class="tiny-line"></span>为什么做 AI 章丘</p><h1>一座家乡，<br><span>许多人的记忆。</span></h1><p>把不断收集的资料，变成可以一起阅读、一起核对的地方知识。</p></div>
+      <div class="page-width about-layout">
+        <article class="about-prose"><h2>先读懂，再分享。</h2><p>AI 章丘是一个从文献出发的家乡知识计划。我们希望，生活在这里的人、远离家乡的人，都能从一个熟悉的地名开始，重新发现身边的故事。</p><p>第一阶段聚焦资料整理与本地开发。收集地方志、书籍、照片与链接，提取文字和图片，逐步形成带来源的地点、人物、事件与故事条目。</p><h2>AI 帮忙整理，出处始终保留。</h2><p>文字识别可能把地名认错，也可能遗漏年代。每份资料都保留来源编号和 PDF 物理页码，印刷页码只有核对后才填写。无法确定的地方，保留“待核实”。</p><p>民间故事作为地方记忆单独标注，不直接写成历史事实。涉及历史地点时，同时记录名称、别名、定位依据与精度；没有充分依据，不强行标点。</p><h2>一份材料，有几种不同的进度。</h2><div class="status-explanation"><div><span class="status-chip status-done">解析 done</span><p>文字、图片和页码对应关系已产出，机械完整性检查通过。</p></div><div><span class="status-chip status-review">内容 reviewed</span><p>条目所用事实、引文、年代与定位已经复核。</p></div><div><span class="status-chip status-published">发布 published</span><p>确认允许公开的条目与图片，进入面向读者的站点。</p></div></div><p>本地预览仅包含来源目录与站点功能。整本识别文本、原始 PDF 和扫描页保留在资料工作区。</p></article>
+        <aside class="about-card"><span class="about-seal">章<br>丘</span><p class="eyebrow">OUR LOCAL KNOWLEDGE PROJECT</p><h2>资料会越来越多。<br>理解，也慢慢加深。</h2><div class="about-card-rule"></div><p>持续收集 · 逐页追溯<br>谨慎核对 · 清楚表达</p><a href="https://github.com/RayshineRen/zhangqiu" target="_blank" rel="noopener noreferrer" class="text-link">项目仓库 <span>↗</span></a><small>网站仍在本地开发，尚未对外发布。</small></aside>
+      </div>
+    </section>
+    <div id="load-error" class="load-error page-width" role="alert" hidden><h2>资料目录暂时没有加载成功</h2><p id="load-error-message">请通过 HTTP 服务打开本站，或检查目录文件是否存在。</p><button id="retry-load" class="primary-button">重新加载</button></div>
+  </main>
+
+  <footer class="site-footer page-width"><div><strong>AI 章丘</strong><span>家乡的故事，慢慢读。</span></div><p>每条记忆有来处，每次阅读有发现。</p><a href="#about">关于这个计划 <span>↗</span></a></footer>
+
+  <dialog id="source-dialog" class="detail-dialog" aria-labelledby="detail-title"><button class="dialog-close" id="close-dialog" aria-label="关闭详情">×</button><div id="dialog-body"></div></dialog>
+  <dialog id="story-dialog" class="detail-dialog" aria-labelledby="story-detail-title"><button class="dialog-close" id="close-story-dialog" aria-label="关闭故事">×</button><div id="story-dialog-body"></div></dialog>
+  <noscript><div class="load-error">请启用 JavaScript 以浏览资料目录和筛选内容。这个本地预览不需要登录或外部服务。</div></noscript>
+</body>
+</html>

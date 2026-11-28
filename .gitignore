@@ -32,3 +32,31 @@ Thumbs.db
 Desktop.ini
 .vscode/
 .idea/
+
+# Ingestion privacy and local-only previews
+# Private ingestion material and credentials
+data/private/
+inbox/
+artifacts/
+downloads/
+*.pdf
+*.traineddata
+*.onnx
+*.sqlite*
+.env
+.env.*
+!.env.example
+*.credentials.json
+drive.config.local.json
+__pycache__/
+.venv/
+node_modules/
+dist/
+coverage/
+.DS_Store
+
+site/data/*.local.json
+knowledge/private/
+docs/private/
+local-dev/
+*.zip
