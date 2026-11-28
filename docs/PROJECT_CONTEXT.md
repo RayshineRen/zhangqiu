@@ -14,6 +14,7 @@ README、DATA_PIPELINE 及原有忽略规则记录了用户的 AI-Cloud-Hub 设�
 
 - 静态资料书房、搜索、分类、来源详情、地图和故事入口。
 - 公开catalog为空；真实catalog.local.json及开发包保存在用户指定的Drive，仅本地明确local模式加载。
+- 私有entries.local.json可预览有出处的整理草稿，继续保留待复核状态；公开模式及地图索引不读取这些草稿。
 - PDF管线支持本地OCR、页级恢复、图片ZIP、页码映射、模型哈希和质量记录。
 - ONNX Runtime遥测在初始化前关闭；完成状态与内容审核分别记录。
 - 解析产物以Drive中的处理清单为准；私有本地批次记录位于docs/private和data/private，不提交Git。

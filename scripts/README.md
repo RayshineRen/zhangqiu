@@ -4,6 +4,8 @@
 
 ## 安装
 
+OCR 脚本使用文件锁，适合 Linux、macOS 或 WSL；Windows 原生可直接运行静态站点，OCR 建议在 WSL 或已有 Linux 机器上执行。
+
 ```bash
 python -m venv .venv
 source .venv/bin/activate
@@ -48,6 +50,9 @@ python scripts/ingest_pdf.py /path/to/ZQ-EXAMPLE.pdf \
 | `--tessdata-dir` | 自备 Tesseract 语言模型目录 |
 | `--ocr-engine` | `tesseract`（默认）或 `rapidocr` |
 | `--force-ocr` | 即使已有文字层也重新 OCR；已有文字层错漏明显时可启用 |
+| `--force-ocr-pages` | 只对指定的 1 起算物理页强制 OCR，支持逗号与闭区间，如 `1-3,8,12-14`；其他无可用文字层的页面仍会自动 OCR |
+| `--native-needs-review` | 将复用的原文字层标为 `needs_review`，附 `existing_text_layer_unverified`；不把文字层存在误当内容已核实 |
+| `--preserve-native-text` | 在每页记录的 `native_text` 中保留原文字层，包括重新 OCR 的页面，供逐页对照 |
 | `--ocr-lang` | Tesseract 默认 `chi_sim+eng`；中文扫描书建议先比较 `chi_sim` 与混合语言样本质量；RapidOCR 使用随包的中文 / 英文模型 |
 | `--dpi` | 页面渲染分辨率，默认 200；低清扫描建议先在 180 / 220 / 300 间抽样比较 |
 | `--render-always` | 强制按指定 DPI 渲染；默认对宽度至少 1200 像素的充分覆盖单扫描图直接 OCR 原图 |
@@ -58,6 +63,10 @@ python scripts/ingest_pdf.py /path/to/ZQ-EXAMPLE.pdf \
 | `--min-line-confidence` | RapidOCR 单行低置信度阈值，默认 80 / 100；保留低置信行及其编号供复核 |
 
 可选 OCR 模式应由原图与输出的人工对照决定，不能单靠高置信度判断中文是否正确。历史专名、竖排文字、多栏、表格、模糊页和低分辨率扫描需要额外复核。
+
+已有可用文字层时，可采用混合提取：复用文字底稿，对检查发现的异常页指定 OCR，并同时启用 `--native-needs-review --preserve-native-text`。选择页码须依据用户自己的资料检查，不应将真实来源页码写进公开程序或示例。选定页发生 OCR 错误时，整份资料仍不能记为完成；保留的原层不被用于掩盖 OCR 失败。
+
+上述三个可选策略只有启用时才写入配置。默认模式的配置及缓存指纹保持兼容；改变策略会使用独立缓存，旧检查点保留供审计，不混用不同提取规则。
 
 ## 输出与状态
 

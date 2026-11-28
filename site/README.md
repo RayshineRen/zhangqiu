@@ -12,7 +12,7 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory site
 
 默认打开 `http://127.0.0.1:8080/`：加载公开的 `data/catalog.json` 空目录，展示导入说明。
 
-需要查看自己的资料时，把私有目录保存为 `site/data/catalog.local.json`，然后打开：
+需要查看自己的资料时，把私有目录保存为 `site/data/catalog.local.json`，把本地条目保存为 `site/data/entries.local.json`（没有条目时使用 `{"schema_version":1,"entries":[]}`），然后打开：
 
 ```text
 http://127.0.0.1:8080/?local=1#sources
@@ -23,7 +23,7 @@ http://127.0.0.1:8080/?local=1#sources
 1. 主机名严格等于 `localhost`、`127.0.0.1` 或 IPv6 回环地址 `::1`。
 2. URL 查询参数为 `local=1`。
 
-其他主机名即使带有 `local=1`，加载器也只请求公开的 `catalog.json`，不会请求 `catalog.local.json`。本地目录缺失或格式无效时显示错误，不把未加载的数据标成完成。当前故事始终读取空的公共 `entries.json`。
+其他主机名即使带有 `local=1`，加载器也只请求公开的 `catalog.json` 与 `entries.json`，不会请求任何 `*.local.json`。本地目录或条目文件缺失、格式无效时显示错误，不把未加载的数据标成完成。
 
 **本地模式选择不是文件访问控制。** 请仅绑定回环地址启动带私人资料的工作目录，切勿将 `*.local.json`、私有附件或处理报告复制到公网服务器、公开仓库或静态托管产物中。正式公开版本应使用不含这些文件的独立目录。本地文件由 `.gitignore` 排除，公开提交只保留通用模板。
 
@@ -93,7 +93,9 @@ JSON 使用相对路径加载，需要 HTTP 服务，不支持直接双击 `inde
 }
 ```
 
-只有同时满足 `status=published`、`verification_status=reviewed`、且 `citations` 非空的条目会显示。引用支持 `source_id/pdf_page/printed_page/public_url`；字段约定不代表授权将私人资料发布到公开目录。
+公开模式只有同时满足 `status=published`、`verification_status=reviewed`、且 `citations` 非空的条目会显示。引用支持 `source_id/physical_page/pdf_page/printed_page/section/public_url`，物理页码优先读取 `physical_page`；字段约定不代表授权将私人资料发布到公开目录。
+
+在严格本地模式中，`entries.local.json` 还允许阅读具有引用、`status=draft` 且 `verification_status=source_checked` 或 `pending_review` 的条目。所有这类卡片和详情均标为“整理草稿 · 待复核”，保留不确定说明；不计入“已核验故事”，也不用于地图地点索引。`source_checked` 只表示做过来源抽样检查，不等于内容已完成复核。可以从私有草稿文件复制条目到此目录，保持原有状态，不要为了预览而改成 `published`。
 
 内容以纯文本渲染，不执行嵌入 HTML；外部来源链接仅允许 HTTP(S)。`places` 项支持 `place_id/name/aliases/verification_status/location_note`，地点索引只显示 `reviewed` 的地点。坐标和底图将另行实现，当前不假装已完成地图定位。
 

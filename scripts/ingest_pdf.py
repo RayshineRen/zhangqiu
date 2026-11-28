@@ -83,6 +83,22 @@ def meaningful_native(text, minimum):
     return meaningful >= minimum and text.count("\ufffd") <= max(1, len(text) * 0.01)
 
 
+def parse_page_selection(specification, page_count):
+    """Resolve explicit 1-based pages without silently accepting missing or invalid ranges."""
+    selected = set()
+    if not specification:
+        return selected
+    for part in specification.split(","):
+        match = re.fullmatch(r"([0-9]+)(?:\s*-\s*([0-9]+))?", part.strip())
+        if not match:
+            raise ValueError("force-ocr-pages must contain comma-separated page numbers or ranges")
+        start, end = int(match[1]), int(match[2] or match[1])
+        if start < 1 or end < start or end > page_count:
+            raise ValueError(f"force-ocr-pages range {part!r} is outside 1..{page_count} or reversed")
+        selected.update(range(start, end + 1))
+    return selected
+
+
 def probe_tesseract(executable, language, tessdata_dir):
     binary = shutil.which(executable)
     result = {"available": False, "binary": binary, "version": None,
@@ -520,6 +536,7 @@ def ingest(args):
         raise ValueError("Encrypted PDF requires an unlocked input copy")
     if not len(document):
         raise ValueError("PDF has no pages")
+    forced_pages = parse_page_selection(args.force_ocr_pages, len(document))
     ocr = (probe_rapidocr() if args.ocr_engine == "rapidocr" else
            probe_tesseract(args.tesseract, args.ocr_lang, args.tessdata_dir))
     configuration = {"pipeline_version": PIPELINE_VERSION, "pymupdf_version": fitz.VersionBind,
@@ -530,6 +547,13 @@ def ingest(args):
                      "min_native_chars": args.min_native_chars,
                      "minimum_confidence": args.min_ocr_confidence,
                      "ocr_version": ocr["version"], "model_sha256": ocr["model_sha256"]}
+    # Optional extraction policies do not change the fingerprint of existing default jobs.
+    if forced_pages:
+        configuration["force_ocr_pages"] = sorted(forced_pages)
+    if args.native_needs_review:
+        configuration["native_needs_review"] = True
+    if args.preserve_native_text:
+        configuration["preserve_native_text"] = True
     fingerprint = hashlib.sha256(json.dumps(configuration, sort_keys=True).encode()).hexdigest()
     cache_dir = output / ".cache" / (source_sha[:16] + "-" + fingerprint[:16])
     page_cache = cache_dir / "pages"
@@ -572,8 +596,13 @@ def ingest(args):
                 "native_text_char_count": text_char_count(native),
                 "verification_status": "pending_review", "ocr_mean_confidence": None,
                 "ocr_word_count": 0, "warnings": [], "error": None}
-        if not args.force_ocr and meaningful_native(native, args.min_native_chars):
+        if args.preserve_native_text:
+            base["native_text"] = native
+        if not args.force_ocr and number not in forced_pages and meaningful_native(native, args.min_native_chars):
             base.update(method="native_text", status="complete", text=native, char_count=text_char_count(native))
+            if args.native_needs_review:
+                base.update(status="needs_review", warnings=["existing_text_layer_unverified"],
+                            layout={"type": "existing_text_layer", "table_structure": "not_reconstructed"})
         elif not native and not image_pages[number] and not page.get_drawings():
             base.update(method="empty_pdf_page", status="blank", text="", char_count=0,
                         warnings=["no_text_images_or_vector_drawings"])
@@ -680,6 +709,11 @@ def parse_args(argv=None):
     parser.add_argument("--ocr-lang", default="chi_sim+eng")
     parser.add_argument("--ocr-engine", choices=("tesseract", "rapidocr"), default="tesseract")
     parser.add_argument("--force-ocr", action="store_true", help="OCR even pages with an existing text layer")
+    parser.add_argument("--force-ocr-pages", help="Force OCR on 1-based pages, for example 1-3,8,12-14")
+    parser.add_argument("--native-needs-review", action="store_true",
+                        help="Mark reused existing text layers as unverified and needing review")
+    parser.add_argument("--preserve-native-text", action="store_true",
+                        help="Retain the original extracted text layer in each pages.jsonl record")
     parser.add_argument("--tessdata-dir")
     parser.add_argument("--tesseract", default="tesseract")
     parser.add_argument("--dpi", type=int, default=200)

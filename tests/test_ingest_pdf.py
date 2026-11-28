@@ -84,6 +84,8 @@ else:
         self.assertEqual(manifest["status"], "done")
         self.assertEqual(manifest["verification_status"], "pending_review")
         self.assertEqual(manifest["page_count"], 2)
+        for optional_policy in ("force_ocr_pages", "native_needs_review", "preserve_native_text"):
+            self.assertNotIn(optional_policy, manifest["configuration"])
         pages = self.pages()
         self.assertEqual([page["physical_page"] for page in pages], [1, 2])
         self.assertTrue(all(page["printed_page"] is None for page in pages))
@@ -170,6 +172,47 @@ else:
         self.assertEqual(self.pages()[0]["method"], "tesseract_ocr")
         self.assertEqual(self.pages()[0]["text"], "章丘历史")
         self.assertEqual(self.pages()[1]["status"], "blank")
+
+    def test_selected_pages_ocr_retry_and_unverified_native_audit(self):
+        document = fitz.open()
+        originals = []
+        for number in range(1, 4):
+            page = document.new_page()
+            original = f"Existing source page {number}: this original text layer remains available for audit."
+            originals.append(original)
+            page.insert_text((50, 80), original)
+        document.save(self.pdf)
+        executable = self.fake_ocr()
+        failure = self.root / "fail.flag"
+        failure.touch()
+        options = ("--tesseract", executable, "--force-ocr-pages", "2-3",
+                   "--native-needs-review", "--preserve-native-text")
+        first = self.run_ingest(*options)
+        self.assertEqual(first.returncode, 2, first.stdout + first.stderr)
+        self.assertEqual(self.manifest()["status"], "failed")
+        pages = self.pages()
+        self.assertEqual(pages[0]["method"], "native_text")
+        self.assertEqual(pages[0]["status"], "needs_review")
+        self.assertIn("existing_text_layer_unverified", pages[0]["warnings"])
+        self.assertEqual([page["status"] for page in pages[1:]], ["failed", "failed"])
+        self.assertEqual([page["native_text"] for page in pages], originals)
+        failure.unlink()
+        second = self.run_ingest(*options)
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertEqual(self.manifest()["configuration"]["force_ocr_pages"], [2, 3])
+        self.assertEqual(self.manifest()["reused_page_count"], 1)
+        pages = self.pages()
+        self.assertEqual(pages[0]["text"], originals[0])
+        self.assertEqual([page["text"] for page in pages[1:]], ["章丘历史", "章丘历史"])
+        self.assertEqual([page["native_text"] for page in pages], originals)
+        self.assertTrue(all(page["verification_status"] == "pending_review" for page in pages))
+
+    def test_out_of_bounds_selected_page_fails_before_completion(self):
+        self.native_pdf()
+        result = self.run_ingest("--force-ocr-pages", "1,3")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("outside 1..2", result.stdout)
+        self.assertFalse((self.output / "manifest.json").exists())
 
     def test_double_columns_preserve_every_line_and_separate_reading_order(self):
         def line(x0, y0, x1, text):

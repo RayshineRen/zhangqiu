@@ -6,6 +6,7 @@ const localRequested = new URLSearchParams(location.search).get("local") === "1"
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const localMode = localRequested && loopbackHosts.has(location.hostname.toLowerCase());
 const catalogPath = localMode ? "data/catalog.local.json" : "data/catalog.json";
+const entriesPath = localMode ? "data/entries.local.json" : "data/entries.json";
 const statusNames = { queued: "待解析", processing: "解析中", done: "解析完成", needs_ocr: "待文字识别", needs_review: "待检查", failed: "解析待重试" };
 const byId = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -14,6 +15,14 @@ const safeUrl = value => { try { const u = new URL(value); return ["http:", "htt
 
 function readableEntries() {
   return state.entries.filter(entry => entry.status === "published" && entry.verification_status === "reviewed" && Array.isArray(entry.citations) && entry.citations.length > 0);
+}
+
+function isLocalDraft(entry) {
+  return localMode && entry.status === "draft" && ["source_checked", "pending_review"].includes(entry.verification_status) && Array.isArray(entry.citations) && entry.citations.length > 0;
+}
+
+function visibleStoryEntries() {
+  return state.entries.filter(entry => isLocalDraft(entry) || (entry.status === "published" && entry.verification_status === "reviewed" && Array.isArray(entry.citations) && entry.citations.length > 0));
 }
 
 function statusChip(status) {
@@ -25,7 +34,7 @@ async function loadData() {
   byId("load-error").hidden = true;
   byId("mode-label").textContent = localMode ? "本地资料预览" : "通用站点模板";
   try {
-    const [catalogResponse, entriesResponse] = await Promise.all([fetch(catalogPath, { cache: "no-store" }), fetch("data/entries.json", { cache: "no-cache" })]);
+    const [catalogResponse, entriesResponse] = await Promise.all([fetch(catalogPath, { cache: "no-store" }), fetch(entriesPath, { cache: "no-store" })]);
     if (!catalogResponse.ok || !entriesResponse.ok) throw new Error("Data response failed");
     const catalog = await catalogResponse.json();
     const content = await entriesResponse.json();
@@ -40,7 +49,7 @@ async function loadData() {
     renderPlaces();
   } catch (error) {
     byId("load-error").hidden = false;
-    byId("load-error-message").textContent = localMode ? "本地资料模式尚未找到有效目录。请把私有资料目录放在 data/catalog.local.json，并通过仅绑定本机的 HTTP 服务打开。" : "请通过 HTTP 服务打开本站，或检查 data/catalog.json 是否为有效的通用目录。";
+    byId("load-error-message").textContent = localMode ? "本地资料模式尚未找到有效数据。请检查 data/catalog.local.json 与 data/entries.local.json，并通过仅绑定本机的 HTTP 服务打开。" : "请通过 HTTP 服务打开本站，或检查公共目录与条目文件是否有效。";
     byId("result-count").textContent = "加载未完成";
   }
 }
@@ -106,7 +115,9 @@ function showSource(sourceId) {
 function renderStories() {
   const query = byId("story-search").value.trim().toLowerCase();
   const period = byId("story-period").value;
-  const entries = readableEntries().filter(entry => {
+  const visible = visibleStoryEntries();
+  byId("story-mode-notice").hidden = !localMode;
+  const entries = visible.filter(entry => {
     const text = [entry.title, entry.summary, ...(entry.tags || []), ...(entry.place_names || [])].join(" ").toLowerCase();
     const year = Number.isFinite(entry.start_year) ? entry.start_year : null;
     const endYear = Number.isFinite(entry.end_year) ? entry.end_year : year;
@@ -114,10 +125,13 @@ function renderStories() {
     return matchesPeriod && (!query || text.includes(query));
   });
   byId("story-empty").hidden = entries.length > 0;
-  byId("story-list").innerHTML = entries.map(entry => `<article class="story-card"><p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h3>${esc(entry.title)}</h3><p>${esc(entry.summary)}</p><button class="text-button" type="button" data-story="${esc(entry.entry_id)}">阅读故事与出处 ↗</button></article>`).join("");
-  if (!entries.length && readableEntries().length) {
+  byId("story-list").innerHTML = entries.map(entry => `<article class="story-card">${isLocalDraft(entry) ? `<span class="draft-badge">整理草稿 · 待复核</span>` : ""}<p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h3>${esc(entry.title)}</h3><p>${esc(entry.summary)}</p><button class="text-button" type="button" data-story="${esc(entry.entry_id)}">${isLocalDraft(entry) ? "阅读草稿与出处" : "阅读故事与出处"} ↗</button></article>`).join("");
+  if (!entries.length && visible.length) {
     byId("story-empty").querySelector("h2").textContent = "这个范围内，暂时没有故事。";
     byId("story-empty").querySelector("p:not(.eyebrow)").textContent = "调整关键词或时间范围，再试一次。";
+  } else if (!entries.length) {
+    byId("story-empty").querySelector("h2").innerHTML = "故事尚在书页间，<br>这里等待下一篇。";
+    byId("story-empty").querySelector("p:not(.eyebrow)").textContent = localMode ? "本地条目目录尚为空。补充有出处的整理草稿后，可以在这里阅读和复核。" : "当前没有已发布的故事。经过复核、有明确来源的内容，将在这里与读者相见。";
   }
 }
 
@@ -138,15 +152,18 @@ function renderPlaces() {
 }
 
 function showStory(entryId) {
-  const entry = readableEntries().find(item => item.entry_id === entryId);
+  const entry = visibleStoryEntries().find(item => item.entry_id === entryId);
   if (!entry) return;
+  const draft = isLocalDraft(entry);
   const citations = entry.citations.map(citation => {
     const source = state.catalog?.sources.find(item => item.source_id === citation.source_id);
     const url = safeUrl(citation.public_url);
-    const label = `${source?.title || citation.source_id || "来源"}${(citation.physical_page || citation.pdf_page) ? ` · PDF 物理第 ${citation.physical_page || citation.pdf_page} 页` : ""}${citation.printed_page ? ` · 印刷页 ${citation.printed_page}` : ""}`;
+    const physicalPage = citation.physical_page ?? citation.pdf_page;
+    const label = `${source?.title || citation.source_id || "来源"}${physicalPage ? ` · PDF 物理第 ${physicalPage} 页` : ""}${citation.printed_page ? ` · 印刷页 ${citation.printed_page}` : ""}${citation.section ? ` · ${citation.section}` : ""}`;
     return `<li>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>` : esc(label)}</li>`;
   }).join("");
-  byId("story-dialog-body").innerHTML = `<p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h2 id="story-detail-title">${esc(entry.title)}</h2><div class="detail-story-body">${esc(entry.body || entry.summary || "")}</div><h3>资料出处</h3><ul class="citation-list">${citations}</ul><small class="detail-id">条目编号 ${esc(entry.entry_id)}</small>`;
+  const uncertainties = Array.isArray(entry.uncertainties) ? entry.uncertainties : [];
+  byId("story-dialog-body").innerHTML = `${draft ? `<span class="draft-badge">整理草稿 · 待复核</span>` : ""}<p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h2 id="story-detail-title">${esc(entry.title)}</h2>${draft ? `<p class="detail-warning">仅供本地阅读与整理。来源抽样检查不等于内容已完整复核，这条草稿尚未发布。</p>` : ""}<div class="detail-story-body">${esc(entry.body || entry.summary || "")}</div><h3>资料出处</h3><ul class="citation-list">${citations}</ul>${uncertainties.length ? `<h3>仍需复核的地方</h3><ul class="citation-list">${uncertainties.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}<small class="detail-id">条目编号 ${esc(entry.entry_id)}</small>`;
   byId("story-dialog").showModal();
 }
 

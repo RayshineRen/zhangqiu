@@ -31,7 +31,7 @@
 python3 -m http.server 8080 --bind 127.0.0.1 --directory site
 ```
 
-打开 `http://127.0.0.1:8080/` 查看公开空模板。取得用户自己的本地开发包或 `catalog.local.json` 后，放到 `site/data/` 并打开 `http://127.0.0.1:8080/?local=1` 查看私有来源目录。该模式仅在本机回环地址启用；上线前另行选择经过授权的公开内容。
+打开 `http://127.0.0.1:8080/` 查看公开空模板。取得用户自己的本地开发包，或把 `catalog.local.json` 与 `entries.local.json` 放到 `site/data/`，再打开 `http://127.0.0.1:8080/?local=1` 查看私有来源目录与整理草稿。没有条目时，`entries.local.json` 可使用 `{"schema_version":1,"entries":[]}`。该模式仅在本机回环地址启用；草稿保留待复核标记，上线前另行选择经过授权的公开内容。
 
 - [协作约定](AGENTS.md)
 - [当前接入与状态约定](docs/WORKFLOW.md)
