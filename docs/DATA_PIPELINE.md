@@ -14,7 +14,7 @@
 - `AI-Cloud-Hub/research/zhangqiu/CORPUS_INDEX.md`：跨书目语料总索引与知识点分布（配套保留 `首批知识条目草稿.json`）
 - `AI-Cloud-Hub/inbox-processed/`：每次投递 `inbox-drop/` 产生的中文精编简报与单条解析副本
 
-### 首批 6 本核心文献统一标识映射（`source_id` / `book_slug` / `inbox item_id`）
+### 核心文献统一标识映射（`source_id` / `book_slug` / `inbox item_id`）
 
 | source_id | book_slug | cloud-ops-bus item_id | 原书主题 |
 | --- | --- | --- | --- |
@@ -24,6 +24,10 @@
 | `ZQ-S004` | `03-qiannian-zhangqiu` | `20261128-zhangqiu-03-qiannian-zhangqiu` | 千年章丘（383 页） |
 | `ZQ-S005` | `05-zhangqiu-minjian-gushi-100` | `20261128-zhangqiu-05-minjian-gushi-100` | 章丘民间故事一百篇（226 页） |
 | `ZQ-S006` | `01-longshan-wenhua` | `20261128-zhangqiu-01-longshan-wenhua` | 龙山文化与早期文明（407 页） |
+| `ZQ-S007` | `07-jin-zhangqiu` | `20261128-zhangqiu-07-jin-zhangqiu` | 金章丘（203 页） |
+| `ZQ-S008` | `08-zhangqiu-wenshi-xuanji` | `20261128-zhangqiu-08-wenshi-xuanji` | 章丘文史资料选辑（406 页） |
+| `ZQ-S009` | `09-zhangqiu-wenshi-jicui-shang` | `20261128-zhangqiu-09-wenshi-jicui-shang` | 章丘文史集粹（上）（452 页） |
+| `ZQ-S010` | `10-zhangqiu-wenshi-jicui-xia` | `20261128-zhangqiu-10-wenshi-jicui-xia` | 章丘文史集粹（下）（475 页） |
 
 ## 2. 持续投递新材料的日常流程
 
