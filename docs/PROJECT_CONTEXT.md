@@ -16,13 +16,13 @@ README、DATA_PIPELINE 及原有忽略规则记录了用户的 AI-Cloud-Hub 设�
 - 公开 catalog 为空；真实 `catalog.local.json` 及开发包由 `scripts/sync_mineru_to_local.py` 从 Drive `AI-Cloud-Hub/datasets/zhangqiu/parsed/` 与 `CORPUS_INDEX.md` 同步至本地（仅 `127.0.0.1/?local=1` 模式加载）。
 - 私有 `entries.local.json` 可预览有出处的整理草稿，继续保留待复核状态；公开模式及地图索引不读取这些草稿。
 - 主解析管线已接入 `cloud-ops-bus`：`cloud-hub-01` 巡检 `AI-Cloud-Hub/inbox-drop/` 并对大 PDF/扫描件调度 `ky-4090`（4× RTX 4090 D）运行 MinerU 4.2.3 GPU，产出 `full.md`、`content_list.json`、`toc.json`、`metadata.json` 与裁剪插图 `images/`，并由 Vertex AI 通道生成中文精编简报；首批 `ZQ-S001..ZQ-S006` 已在 GPU 完成并登记为 `DONE`。
-- 原有 `scripts/ingest_pdf.py`（RapidOCR）保留作为离线 Linux 应急方案；早期 `local-rapidocr-2026-11-28/` 产物及 `首批知识条目草稿.json` 作为参考基线保留于 Drive。
+- 原有 `scripts/ingest_pdf.py`（RapidOCR）保留作为离线 Linux 应急方案；早期冗余 RapidOCR 解析包已清理，手工校对的 `首批知识条目草稿.json` 继续保留于 Drive（用户 `章丘/` 根目录仅保留原始 PDF 与后续产出）。
 - 三态分离（`done` 解析完成 / `reviewed` 内容核对 / `published` 公开授权）与私有区隔离约束（`docs/private`、`data/private`、`.local.json` 不入 Git）保持严格执行。
 
 ## 继续工作
 
 1. 通过 `cloud-ops-bus` 的 Dual-Agent Dev Relay（`agy` 负责特性/架构/数据建模，`codex` 负责 bugfix/审查；禁用 `claude`）持续迭代站点与数据抽取脚本。
-2. 新材料直接投递至 `AI-Cloud-Hub/inbox-drop/`，由 `cloud-hub-01` + `ky-4090` 自动解析并在 `projects/zhangqiu/INBOX.md` 与 `CORPUS_INDEX.md` 登记，再运行 `scripts/sync_mineru_to_local.py` 刷新本地目录。
+2. 新 PDF 可放在 Google Drive `章丘/` 并告知代理“更新了”（由代理自动增量转投 `AI-Cloud-Hub/inbox-drop/`），或直接放入 `AI-Cloud-Hub/inbox-drop/`；由 `cloud-hub-01` + `ky-4090` 自动解析并在 `projects/zhangqiu/INBOX.md` 与 `CORPUS_INDEX.md` 登记后，运行 `scripts/sync_mineru_to_local.py` 刷新本地目录。
 3. 在私有区围绕 `parsed/*/full.md` 与物理页码整理条目，核对坐标、年代和插图版权后准备公开候选。
 4. 公开内容获授权后接入地图、固定详情页和基于证据的问答。
 5. 仅在用户需要时执行生产构建（`scripts/build_public.py`）与阿里云部署。

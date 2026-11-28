@@ -4,13 +4,12 @@
 
 所有大型原始文献与 GPU 解析产物存放在个人 Google Drive 的 `AI-Cloud-Hub` 空间（不进入公开 Git 仓库）：
 
-- `AI-Cloud-Hub/datasets/zhangqiu/raw-pdfs/`：原始章丘文史 PDF 电子书归档（源目录 `章丘/` 原件保持只读不动）
+- `AI-Cloud-Hub/datasets/zhangqiu/raw-pdfs/`：原始章丘文史 PDF 电子书归档（与用户 `章丘/` 收藏目录对应）
 - `AI-Cloud-Hub/datasets/zhangqiu/parsed/<book_slug>/`：经 `ky-4090` GPU（MinerU 4.2.3）解析后的标准化目录：
   - `full.md`：按物理页码分段并保留图片相对引用的完整 Markdown 文本
   - `content_list.json`：结构化块级定位与类型清单
   - `toc.json` / `metadata.json`：原书目录与页数/字数/插图统计
   - `images/`：抽离的插图、考古线图、老照片与文物图录（已过滤微小噪点并保留封面）
-- `AI-Cloud-Hub/datasets/zhangqiu/parsed/local-rapidocr-2026-11-28/`：早期本地 RapidOCR 试运行基线（完整保留作质量对照）
 - `AI-Cloud-Hub/datasets/zhangqiu/media/`：章丘相关抖音/B 站/YouTube 视频或本地音频素材
 - `AI-Cloud-Hub/research/zhangqiu/CORPUS_INDEX.md`：跨书目语料总索引与知识点分布（配套保留 `首批知识条目草稿.json`）
 - `AI-Cloud-Hub/inbox-processed/`：每次投递 `inbox-drop/` 产生的中文精编简报与单条解析副本
@@ -28,7 +27,9 @@
 
 ## 2. 持续投递新材料的日常流程
 
-1. 发现新的章丘地方志 PDF、公众号长文、B 站/抖音视频介绍或老地图截图时，直接放入 `AI-Cloud-Hub/inbox-drop/`（或发给 Grok Bot 写入总线 `inbox/raw/`）。
+1. 两种等效投料方式任选其一：
+   - **收藏目录触发**：把新收藏的 PDF 直接放入个人 Google Drive `章丘/` 目录，并在对话中告知“更新了”——代理会比对 `AI-Cloud-Hub/datasets/zhangqiu/raw-pdfs/`，自动将新增文件服务端复制一份到 `raw-pdfs/` 与 `AI-Cloud-Hub/inbox-drop/` 触发全自动解析；
+   - **直接投递**：直接将 PDF、网页链接笔记、B 站/抖音视频或老地图截图放入 `AI-Cloud-Hub/inbox-drop/`（或发给 Grok Bot 写入总线 `inbox/raw/`）。
 2. `cloud-hub-01` 每 2 分钟自动巡检：
    - 文本/链接直接在云端调用 Vertex AI 处理；
    - 大型（>15MB）/多页（≥30 页）/扫描版 PDF 与音视频链接自动通过加密反向隧道调度 `ky-4090` 4× RTX 4090 D（MinerU 4.2.3 / Whisper）完成 OCR/转录与插图提取；

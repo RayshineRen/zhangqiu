@@ -4,20 +4,20 @@
 
 既有总线设计与标准目录以 [DATA_PIPELINE.md](DATA_PIPELINE.md) 为准：`AI-Cloud-Hub/inbox-drop/` 接收新材料，`cloud-hub-01` 巡检并调度 `ky-4090` GPU（MinerU 4.2.3 / Whisper）与 Vertex AI 完成解析精编，`AI-Cloud-Hub/datasets/zhangqiu/parsed/<book_slug>/` 保存标准解析产物，`AI-Cloud-Hub/research/zhangqiu/CORPUS_INDEX.md` 保存跨书目索引。
 
-原有离线本地脚本 `scripts/ingest_pdf.py`（RapidOCR，适用于带 `fcntl` 的 Linux/容器环境）保留作为无远端 GPU 时的应急兜底。在日常开发中，通过 `scripts/sync_mineru_to_local.py` 将 `ky-4090` MinerU 产物与 `CORPUS_INDEX.md` 同步为本地 gitignored 的 `site/data/catalog.local.json`，避免重复 OCR；早期 `local-rapidocr-2026-11-28/` 产物继续保留在 Drive 作为基线参照。
+原有离线本地脚本 `scripts/ingest_pdf.py`（RapidOCR，适用于带 `fcntl` 的 Linux/容器环境）保留作为无远端 GPU 时的应急兜底。在日常开发中，通过 `scripts/sync_mineru_to_local.py` 将 `ky-4090` MinerU 产物与 `CORPUS_INDEX.md` 同步为本地 gitignored 的 `site/data/catalog.local.json`，避免重复 OCR。
 
 | Drive 目录 | 用途 |
 | --- | --- |
-| `AI-Cloud-Hub/inbox-drop/` | 新投料统一入口（PDF、链接、音视频、图片直接放入此目录） |
-| `AI-Cloud-Hub/datasets/zhangqiu/raw-pdfs/` | 原始章丘 PDF 归档（`章丘/` 根目录原件只读不动） |
-| `AI-Cloud-Hub/datasets/zhangqiu/parsed/<book_slug>/` | 主力 MinerU 4.2.3 标准化解析产物（`full.md`、`content_list.json`、`toc.json`、`metadata.json`、`images/`）；另保留 `local-rapidocr-2026-11-28/` 基线 |
+| `章丘/` | 用户收藏原版 PDF 与后续可能产出的整理区；新增 PDF 后告知代理“更新了”，即自动同步增量至 `raw-pdfs/` 与 `inbox-drop/` |
+| `AI-Cloud-Hub/inbox-drop/` | 云端自动化巡检统一投料口（PDF、链接、音视频、图片直接放入此目录即自动解析） |
+| `AI-Cloud-Hub/datasets/zhangqiu/raw-pdfs/` | 原始章丘 PDF 归档（`章丘/` 根目录原件保留不动） |
+| `AI-Cloud-Hub/datasets/zhangqiu/parsed/<book_slug>/` | 主力 MinerU 4.2.3 标准化解析产物（`full.md`、`content_list.json`、`toc.json`、`metadata.json`、`images/`） |
 | `AI-Cloud-Hub/inbox-processed/` | `cloud-ops-bus` 自动投递精编报告（`.md`）与单条解析副本 |
-| `AI-Cloud-Hub/research/zhangqiu/` | 跨书目语料总索引 `CORPUS_INDEX.md` 与首批草稿 JSON |
-| `章丘/inbox/done/` | 用户原目录下的结果归档说明与早期草稿关联（保留只读原件不移动） |
+| `AI-Cloud-Hub/research/zhangqiu/` | 跨书目语料总索引 `CORPUS_INDEX.md` 与首批手工草稿 `首批知识条目草稿.json` |
 
 上表对应云端总线真实目录，`AI-Cloud-Hub` 数据平面权限受个人 Google 账号控制；公开 Git 仓库严禁包含 Drive ID、私有清单或整本 OCR 文本。若离线运行 `scripts/ingest_pdf.py`，生成的 `inbox/done/<source_id>/`（含 `source.json`、`pages.jsonl`、`images.zip`、`manifest.json`）同样保留原件哈希与 `ZQ-Sxxx` 映射，并通过 `sync_mineru_to_local.py` 统一接入站点原型。
 
-每个来源保留 `source_id`（`ZQ-S001..`）、`book_slug` 与总线 `item_id` 对应关系；本次原有 6 本 PDF 继续保留在「章丘」根目录不动，`raw-pdfs/` 中存有完整副本。处理状态分别由 `cloud-ops-bus` `projects/zhangqiu/INBOX.md`（解析完成 `DONE`）与本工程私有清单三态字段协同管理。
+每个来源保留 `source_id`（`ZQ-S001..`）、`book_slug` 与总线 `item_id` 对应关系；本次原有 6 本 PDF 继续保留在「章丘」根目录（且目录已清理冗余空文件夹），`raw-pdfs/` 中存有完整副本。处理状态分别由 `cloud-ops-bus` `projects/zhangqiu/INBOX.md`（解析完成 `DONE`）与本工程私有清单三态字段协同管理。
 
 ## 三种状态分别记
 
