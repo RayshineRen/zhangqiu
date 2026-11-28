@@ -1,0 +1,34 @@
+# Secrets & local env
+.env
+.env.*
+*.pem
+*.key
+
+# Node / Web build artifacts
+node_modules/
+dist/
+build/
+.next/
+.nuxt/
+.output/
+.cache/
+.vite/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Raw corpora & large local assets (keep on Google Drive AI-Cloud-Hub/datasets/zhangqiu/)
+data/raw/
+data/pdfs/
+data/parsed/
+*.pdf
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
