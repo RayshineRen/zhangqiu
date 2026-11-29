@@ -15,7 +15,7 @@ README、DATA_PIPELINE 及原有忽略规则记录了用户的 AI-Cloud-Hub 设�
 - 静态资料书房、搜索、分类、来源详情、地图和故事入口。
 - 公开 catalog 为空；真实 `catalog.local.json` 及开发包由 `scripts/sync_mineru_to_local.py` 从 Drive `AI-Cloud-Hub/datasets/zhangqiu/parsed/` 与 `CORPUS_INDEX.md` 同步至本地（仅 `127.0.0.1/?local=1` 模式加载）。
 - 私有 `entries.local.json` 可预览有出处的整理草稿，继续保留待复核状态；公开模式及地图索引不读取这些草稿。
-- 主解析管线已接入 `cloud-ops-bus`：`cloud-hub-01` 巡检 `AI-Cloud-Hub/inbox-drop/` 并对大 PDF/扫描件调度 `ky-4090`（4× RTX 4090 D）运行 MinerU 4.2.3 GPU，产出 `full.md`、`content_list.json`、`toc.json`、`metadata.json` 与裁剪插图 `images/`，并由 Vertex AI 通道生成中文精编简报；首批 `ZQ-S001..ZQ-S006` 已在 GPU 完成并登记为 `DONE`。
+- 主解析管线已接入 `cloud-ops-bus`：`cloud-hub-01` 巡检 `AI-Cloud-Hub/inbox-drop/` 并对大 PDF/扫描件调度 `ky-4090`（4× RTX 4090 D）运行 MinerU 4.2.3 GPU（`tier=advanced` `vllm-async-engine`），产出 `full.md`、`content_list.json`、`toc.json`、`metadata.json` 与裁剪插图 `images/`，并由 Vertex 旗舰通道 / `agy` OAuth `gemini-4-neon-xhigh` 生成中文精编简报；目前 `ZQ-S001..ZQ-S019` 共 19 本核心文献已在 GPU 完成并登记为 `DONE`。
 - 原有 `scripts/ingest_pdf.py`（RapidOCR）保留作为离线 Linux 应急方案；早期冗余 RapidOCR 解析包已清理，手工校对的 `首批知识条目草稿.json` 继续保留于 Drive（用户 `章丘/` 根目录仅保留原始 PDF 与后续产出）。
 - 三态分离（`done` 解析完成 / `reviewed` 内容核对 / `published` 公开授权）与私有区隔离约束（`docs/private`、`data/private`、`.local.json` 不入 Git）保持严格执行。
 

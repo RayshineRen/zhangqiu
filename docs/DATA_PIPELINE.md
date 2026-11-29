@@ -28,6 +28,15 @@
 | `ZQ-S008` | `08-zhangqiu-wenshi-xuanji` | `20261128-zhangqiu-08-wenshi-xuanji` | 章丘文史资料选辑（406 页） |
 | `ZQ-S009` | `09-zhangqiu-wenshi-jicui-shang` | `20261128-zhangqiu-09-wenshi-jicui-shang` | 章丘文史集粹（上）（452 页） |
 | `ZQ-S010` | `10-zhangqiu-wenshi-jicui-xia` | `20261128-zhangqiu-10-wenshi-jicui-xia` | 章丘文史集粹（下）（475 页） |
+| `ZQ-S011` | `11-zhangqiu-fangyanzhi` | `20261129-zhangqiu-11-fangyanzhi` | 章丘方言志（368 页） |
+| `ZQ-S012` | `12-zhangqiu-lishi-jiazu-wenhua` | `20261129-zhangqiu-12-lishi-jiazu-wenhua` | 章丘李氏家族文化研究（362 页） |
+| `ZQ-S013` | `13-zhangqiu-minjian-yishu` | `20261129-zhangqiu-13-minjian-yishu` | 章丘民间艺术（230 页） |
+| `ZQ-S014` | `14-zhangqiu-lishi-yu-wenhua` | `20261129-zhangqiu-14-lishi-yu-wenhua` | 章丘历史与文化（559 页） |
+| `ZQ-S015` | `15-zhangqiu-nvlangshan` | `20261129-zhangqiu-15-nvlangshan` | 章丘女郎山（680 页） |
+| `ZQ-S016` | `16-cunji-dangan-guanli` | `20261129-zhangqiu-16-cunji-dangan-guanli` | 村级档案管理（235 页） |
+| `ZQ-S017` | `17-diaozhen-zhi-2001` | `20261129-zhangqiu-17-diaozhen-zhi-2001` | 刁镇志（2001，585 页） |
+| `ZQ-S018` | `18-mingshui-jingu-beilan` | `20261129-zhangqiu-18-mingshui-jingu-beilan` | 明水今古备览（232 页） |
+| `ZQ-S019` | `19-zhangguancun-jinshan-xiushui` | `20261129-zhangqiu-19-zhangguancun` | 锦山秀水嵌明珠——张官村（206 页） |
 
 ## 2. 持续投递新材料的日常流程
 
@@ -35,9 +44,9 @@
    - **收藏目录触发**：把新收藏的 PDF 直接放入个人 Google Drive `章丘/` 目录，并在对话中告知“更新了”——代理会比对 `AI-Cloud-Hub/datasets/zhangqiu/raw-pdfs/`，自动将新增文件服务端复制一份到 `raw-pdfs/` 与 `AI-Cloud-Hub/inbox-drop/` 触发全自动解析；
    - **直接投递**：直接将 PDF、网页链接笔记、B 站/抖音视频或老地图截图放入 `AI-Cloud-Hub/inbox-drop/`（或发给 Grok Bot 写入总线 `inbox/raw/`）。
 2. `cloud-hub-01` 每 2 分钟自动巡检：
-   - 文本/链接直接在云端调用 Vertex AI 处理；
-   - 大型（>15MB）/多页（≥30 页）/扫描版 PDF 与音视频链接自动通过加密反向隧道调度 `ky-4090` 4× RTX 4090 D（MinerU 4.2.3 / Whisper）完成 OCR/转录与插图提取；
-   - 自动识别归属项目 `zhangqiu`，将精编报告与解析产物回写至 Drive，并在 `cloud-ops-bus` 的 `projects/zhangqiu/INBOX.md` 登记，同时通过 Webhook 通知。
+   - 文本/链接直接在云端调用 AI 路由处理；
+   - 大型（>15MB）/多页（≥30 页）/扫描版 PDF 与音视频链接自动通过加密反向隧道调度 `ky-4090` 4× RTX 4090 D（MinerU 4.2.3 `tier=advanced` `vllm-async-engine` / Whisper）完成 OCR/转录与插图提取，再由 Vertex 旗舰通道或 `agy` OAuth `gemini-4-neon-xhigh` 生成中文精编简报；
+   - 自动识别归属项目 `zhangqiu`，将精编报告与解析产物回写至 Drive，并在 `cloud-ops-bus` 的 `projects/zhangqiu/INBOX.md` 登记，同时按需通过 Webhook 通知。
 3. 在本仓库运行 `python scripts/sync_mineru_to_local.py` 将 Drive 解析产物同步为本地 gitignored 的 `site/data/catalog.local.json`，需要开发新图层/专题时通过 `cloud-ops-bus` Dual-Agent Dev Relay 派单（`agy` 负责特性与数据建模，`codex` 负责 bugfix/审查；禁用 `claude`）。
 
 ## 3. 从语料到站点的数据加工建议
