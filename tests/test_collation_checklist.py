@@ -1,0 +1,155 @@
+"""Unit tests for the corpus collation checklist schema and consistency validator."""
+from __future__ import annotations
+
+import copy
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_PATH = ROOT / "scripts" / "validate_collation_checklist.py"
+SCHEMA_PATH = ROOT / "schemas" / "corpus_collation_checklist.schema.json"
+SAMPLE_FIXTURE = ROOT / "tests" / "fixtures" / "collation_checklist_sample.jsonl"
+
+SPEC = importlib.util.spec_from_file_location("validate_collation_checklist", SCRIPT_PATH)
+VALIDATOR = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader is not None
+SPEC.loader.exec_module(VALIDATOR)
+
+
+def _render_minimal_markdown(items: list[dict]) -> str:
+    stats = VALIDATOR.compute_summary_stats(items)
+    summary_comment = "<!-- CHECKLIST_SUMMARY_JSON: " + json.dumps(stats, ensure_ascii=False, sort_keys=True) + " -->"
+    total_row = (
+        f"| **总计 (`total_items`)** | **{stats['model_attribution'].get('both', 0)}** | "
+        f"**{stats['model_attribution'].get('codex_only', 0)}** | "
+        f"**{stats['model_attribution'].get('agy_only', 0)}** | "
+        f"**{stats['total_items']}** | "
+        f"**{stats['codex_total']}** | "
+        f"**{stats['agy_total']}** |"
+    )
+    table_rows = "\n".join(f"| `{it['id']}` | `{it['principle']}` |" for it in items)
+    detail_rows = "\n\n".join(f"#### `{it['id']}` {it['topic']}" for it in items)
+    return "\n\n".join(
+        [
+            "# 校勘清单测试渲染",
+            summary_comment,
+            "Provenance: model_conclusion_unverified; Principles: P1, P2, P3.",
+            total_row,
+            "| ID | 原则 |\n| --- | --- |\n" + table_rows,
+            detail_rows,
+        ]
+    )
+
+
+class CollationChecklistValidatorTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="zq-collation-test-")
+        self.tmpdir = Path(self.tmp.name)
+        self.schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        self.sample_items = [
+            json.loads(line)
+            for line in SAMPLE_FIXTURE.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_public_sample_fixture_passes_strict_public_and_unverified_checks(self) -> None:
+        items, errors = VALIDATOR.validate_checklist_files(
+            SAMPLE_FIXTURE,
+            require_unverified=True,
+            forbid_private_ids=True,
+        )
+        self.assertEqual([], errors)
+        self.assertEqual(3, len(items))
+
+    def test_cli_execution_on_sample_fixture(self) -> None:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT_PATH),
+                str(SAMPLE_FIXTURE),
+                "--require-unverified",
+                "--forbid-private-ids",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(0, proc.returncode, proc.stderr)
+        self.assertIn("Validated 3 checklist items", proc.stdout)
+
+    def test_reject_duplicate_ids(self) -> None:
+        dup_path = self.tmpdir / "dup.jsonl"
+        rows = [self.sample_items[0], copy.deepcopy(self.sample_items[0])]
+        dup_path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+        _, errors = VALIDATOR.validate_checklist_files(dup_path)
+        self.assertTrue(any("duplicate checklist item id" in e for e in errors), errors)
+
+    def test_reject_p1_without_visible_mark_or_wrong_disposition(self) -> None:
+        bad = copy.deepcopy(self.sample_items[0])
+        bad["visible_mark_spec"] = None
+        bad["disposition"] = "preserve_variants_with_citations"
+        errors = VALIDATOR.validate_record(bad, self.schema, line_no=1)
+        self.assertTrue(any("visible_mark_spec" in e for e in errors), errors)
+        self.assertTrue(any("disposition" in e for e in errors), errors)
+
+    def test_reject_complementary_link_on_variant_conflict(self) -> None:
+        bad = copy.deepcopy(self.sample_items[1])
+        bad["error_classification"] = "complementary_link"
+        errors = VALIDATOR.validate_record(bad, self.schema, line_no=1)
+        self.assertTrue(any("complementary_link" in e for e in errors), errors)
+
+    def test_reject_mismatched_model_attribution(self) -> None:
+        bad = copy.deepcopy(self.sample_items[1])
+        bad["model_attribution"] = "both"
+        errors = VALIDATOR.validate_record(bad, self.schema, line_no=1)
+        self.assertTrue(any("model_attribution" in e for e in errors), errors)
+
+    def test_reject_verified_status_when_require_unverified_enabled(self) -> None:
+        bad = copy.deepcopy(self.sample_items[1])
+        bad["verification_status"] = "image_verified"
+        errors = VALIDATOR.validate_record(bad, self.schema, line_no=1, require_unverified=True)
+        self.assertTrue(any("model_conclusion_unverified" in e for e in errors), errors)
+
+    def test_reject_private_drive_id_in_public_mode(self) -> None:
+        bad = copy.deepcopy(self.sample_items[1])
+        bad["source_reports"][0]["drive_file_id"] = "1abcDEFghiJKLmnoPQRstuVWXyz012345"
+        errors = VALIDATOR.validate_record(bad, self.schema, line_no=1, forbid_private_ids=True)
+        self.assertTrue(any("drive_file_id" in e for e in errors), errors)
+
+    def test_reject_wrong_canonical_book_slug(self) -> None:
+        bad = copy.deepcopy(self.sample_items[1])
+        bad["volumes_involved"] = ["ZQ-S001", "ZQ-EXAMPLE-03"]
+        bad["variants"][0]["citations"][0]["source_id"] = "ZQ-S001"
+        bad["variants"][0]["citations"][0]["book_slug"] = "wrong-slug"
+        errors = VALIDATOR.validate_record(bad, self.schema, line_no=1)
+        self.assertTrue(any("canonical slug" in e for e in errors), errors)
+
+    def test_markdown_companion_validation_catches_count_and_id_drift(self) -> None:
+        jsonl_path = self.tmpdir / "ok.jsonl"
+        md_path = self.tmpdir / "ok.md"
+        jsonl_path.write_text(
+            "\n".join(json.dumps(r, ensure_ascii=False) for r in self.sample_items) + "\n",
+            encoding="utf-8",
+        )
+        md_path.write_text(_render_minimal_markdown(self.sample_items), encoding="utf-8")
+        _, errors = VALIDATOR.validate_checklist_files(jsonl_path, markdown_path=md_path)
+        self.assertEqual([], errors)
+
+        drifted_md = _render_minimal_markdown(self.sample_items[:-1])
+        md_path.write_text(drifted_md, encoding="utf-8")
+        _, drift_errors = VALIDATOR.validate_checklist_files(jsonl_path, markdown_path=md_path)
+        self.assertTrue(any("summary JSON mismatch" in e for e in drift_errors), drift_errors)
+        self.assertTrue(any("overview table IDs mismatch" in e for e in drift_errors), drift_errors)
+
+
+if __name__ == "__main__":
+    unittest.main()

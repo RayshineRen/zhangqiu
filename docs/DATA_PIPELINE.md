@@ -12,6 +12,7 @@
   - `images/`：抽离的插图、考古线图、老照片与文物图录（已过滤微小噪点并保留封面）
 - `AI-Cloud-Hub/datasets/zhangqiu/media/`：章丘相关抖音/B 站/YouTube 视频或本地音频素材
 - `AI-Cloud-Hub/research/zhangqiu/CORPUS_INDEX.md`：跨书目语料总索引与知识点分布（配套保留 `首批知识条目草稿.json`）
+- `AI-Cloud-Hub/research/zhangqiu/CORPUS_COLLATION_CHECKLIST.md` 与 `corpus_collation_checklist.jsonl`：跨册异文、讹误留痕与内在联系长期校勘清单（规范见 [COLLATION_CHECKLIST.md](COLLATION_CHECKLIST.md)，与 `CORPUS_INDEX.md` 独立并存）
 - `AI-Cloud-Hub/inbox-processed/`：每次投递 `inbox-drop/` 产生的中文精编简报与单条解析副本
 
 ### 核心文献统一标识映射（`source_id` / `book_slug` / `inbox item_id`）

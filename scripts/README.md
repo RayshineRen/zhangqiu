@@ -158,3 +158,15 @@ python -m unittest discover -s tests -p 'test_ingest_pdf.py' -v
 ```
 
 测试使用临时 PDF 和受控 OCR 进程，验证物理页完整性、扫描图像去重与映射、OCR 缺失 / 失败不会误报完成、失败恢复、已完成页面复用，以及原件 / 配置变化的隔离。真实中文识别质量需另做原图抽样对照。
+
+## 校验长期校勘清单（Schema 与配套 Markdown 一致性）
+
+`validate_collation_checklist.py` 为纯标准库实现的轻量级 Schema 与一致性检查工具（不扫描或修改任何已解析书稿），用于校验 `corpus_collation_checklist.jsonl` 的三原则约束、模型归属、未影像核验状态及配套 `CORPUS_COLLATION_CHECKLIST.md` 计数一致性（详见 [`../docs/COLLATION_CHECKLIST.md`](../docs/COLLATION_CHECKLIST.md)）：
+
+```bash
+# 校验仓库内公开脱敏测试样例
+python3 scripts/validate_collation_checklist.py \
+  tests/fixtures/collation_checklist_sample.jsonl \
+  --require-unverified \
+  --forbid-private-ids
+```
