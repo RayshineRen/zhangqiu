@@ -36,10 +36,11 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory site
 - [协作约定](AGENTS.md)
 - [当前接入与状态约定](docs/WORKFLOW.md)
 - [数据结构](docs/DATA_MODEL.md)
+- [语料校勘原则与长期校勘清单架构](docs/COLLATION_CHECKLIST.md)（Schema：[`schemas/corpus_collation_checklist.schema.json`](schemas/corpus_collation_checklist.schema.json)）
 - [PDF解析脚本与同步工具](scripts/README.md)
 - [项目上下文](docs/PROJECT_CONTEXT.md)
 - [链接投料模板](templates/link-inbox.md)
 
-大型或扫描版 PDF 主路径统一由 `cloud-ops-bus` 调度 `ky-4090`（4× RTX 4090 D）运行 MinerU 4.2.3 GPU 解析，并通过 Vertex AI 生成结构化简报与 `CORPUS_INDEX.md`；`scripts/sync_mineru_to_local.py` 负责将 Drive 解析产物桥接至本地原型，`scripts/ingest_pdf.py`（RapidOCR）则保留为无远端 GPU 时的 Linux 离线应急方案。`done`、内容核验与公开状态严格分开保存。运行 `python scripts/validate_public.py` 检查公开目录的引用与数据边界，运行 `python -m unittest discover -s tests -p "test_*.py"` 执行回归测试。
+大型或扫描版 PDF 主路径统一由 `cloud-ops-bus` 调度 `ky-4090`（4× RTX 4090 D）运行 MinerU 4.2.3 GPU 解析，并通过 Vertex AI 生成结构化简报与 `CORPUS_INDEX.md`；跨册异文、讹误留痕与内在联系由长期校勘清单（数据平面位于 `AI-Cloud-Hub/research/zhangqiu/CORPUS_COLLATION_CHECKLIST.md` 与 `corpus_collation_checklist.jsonl`）按 P1/P2/P3 原则持续跟踪；`scripts/sync_mineru_to_local.py` 负责将 Drive 解析产物桥接至本地原型，`scripts/ingest_pdf.py`（RapidOCR）则保留为无远端 GPU 时的 Linux 离线应急方案。`done`、内容核验与公开状态严格分开保存。运行 `python3 scripts/validate_public.py` 检查公开目录的引用与数据边界，运行 `python3 scripts/validate_collation_checklist.py tests/fixtures/collation_checklist_sample.jsonl --forbid-private-ids` 校验校勘清单 Schema 与公开边界，运行 `python3 -m unittest discover -s tests -p "test_*.py"` 执行回归测试。
 
 构建公开文件集合（不部署）：`python scripts/build_public.py --output dist/public`。脚本只复制明确列出的公开文件，不包含本地目录、原件、解析包或草稿。后续服务器应使用此输出目录，不能把含私有目录的整个开发目录直接公开。

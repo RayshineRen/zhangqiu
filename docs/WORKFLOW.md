@@ -13,7 +13,7 @@
 | `AI-Cloud-Hub/datasets/zhangqiu/raw-pdfs/` | 原始章丘 PDF 归档（`章丘/` 根目录原件保留不动） |
 | `AI-Cloud-Hub/datasets/zhangqiu/parsed/<book_slug>/` | 主力 MinerU 4.2.3 标准化解析产物（`full.md`、`content_list.json`、`toc.json`、`metadata.json`、`images/`） |
 | `AI-Cloud-Hub/inbox-processed/` | `cloud-ops-bus` 自动投递精编报告（`.md`）与单条解析副本 |
-| `AI-Cloud-Hub/research/zhangqiu/` | 跨书目语料总索引 `CORPUS_INDEX.md` 与首批手工草稿 `首批知识条目草稿.json` |
+| `AI-Cloud-Hub/research/zhangqiu/` | 跨书目语料总索引 `CORPUS_INDEX.md`、长期校勘清单 `CORPUS_COLLATION_CHECKLIST.md` / `corpus_collation_checklist.jsonl` 与首批手工草稿 `首批知识条目草稿.json` |
 
 上表对应云端总线真实目录，`AI-Cloud-Hub` 数据平面权限受个人 Google 账号控制；公开 Git 仓库严禁包含 Drive ID、私有清单或整本 OCR 文本。若离线运行 `scripts/ingest_pdf.py`，生成的 `inbox/done/<source_id>/`（含 `source.json`、`pages.jsonl`、`images.zip`、`manifest.json`）同样保留原件哈希与 `ZQ-Sxxx` 映射，并通过 `sync_mineru_to_local.py` 统一接入站点原型。
 
@@ -61,7 +61,7 @@
 
 ## 从材料变成知识条目
 
-一条内容至少要能回答：讲什么、与章丘哪个地点有关、发生在什么时间或时期、依据哪本书哪一页、有哪些不确定性。先写短摘要再写详述。存在矛盾时保留不同来源和分歧，不自动合并为一个肯定结论。
+一条内容至少要能回答：讲什么、与章丘哪个地点有关、发生在什么时间或时期、依据哪本书哪一页、有哪些不确定性。先写短摘要再写详述。存在矛盾时保留不同来源和分歧，不自动合并为一个肯定结论；跨册校勘三原则（多源互证纠错留痕、单证与歧说并存、长期清单动态回访）及校验流程详见 [COLLATION_CHECKLIST.md](COLLATION_CHECKLIST.md)。
 
 民间故事记录为 `folklore`，口述为 `oral_history`，史料叙述为 `historical_record`。古地名与今地名的对应需要证据；无法定位的条目仍可进入列表，但不出现在地图上。坐标须记录坐标系、精度和依据。
 

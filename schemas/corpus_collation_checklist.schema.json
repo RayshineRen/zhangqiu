@@ -1,0 +1,505 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/RayshineRen/zhangqiu/schemas/corpus_collation_checklist.schema.json",
+  "title": "Zhangqiu Corpus Collation Checklist Item",
+  "description": "Schema for one JSONL record in corpus_collation_checklist.jsonl, encoding Rayin's three collation principles (P1 corroborated correction with visible mark, P2 preserve single-witness & competing variants, P3 long-lived living checklist with revisit triggers).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "item_type",
+    "principle",
+    "applicable_principles",
+    "topic",
+    "dimension",
+    "entities",
+    "volumes_involved",
+    "locus_summary",
+    "variants",
+    "error_classification",
+    "verification_status",
+    "model_attribution",
+    "source_reports",
+    "disposition",
+    "proposed_action",
+    "resolution_status",
+    "revisit_tags",
+    "revisit_triggers",
+    "visible_mark_spec"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Schema version number."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^ZQ-CL-(EXAMPLE-)?[0-9]{3}$",
+      "description": "Stable checklist item identifier (e.g., ZQ-CL-001; ZQ-CL-EXAMPLE-001 for public fixtures)."
+    },
+    "item_type": {
+      "type": "string",
+      "enum": [
+        "variant_conflict",
+        "cross_book_link",
+        "index_or_seed_audit"
+      ],
+      "description": "Primary structural type: variant/conflict across or within corpus volumes, cross-book thematic/spatial/intertextual link, or secondary audit note on CORPUS_INDEX.md / seed drafts."
+    },
+    "principle": {
+      "type": "string",
+      "enum": [
+        "P1",
+        "P2",
+        "P3"
+      ],
+      "description": "Primary governing collation principle: P1 (Corroborated Correction with Visible Mark), P2 (Preserve Single-Witness & Competing Variants), or P3 (Long-Lived Living Checklist & Cross-Volume Integration)."
+    },
+    "applicable_principles": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "P1",
+          "P2",
+          "P3"
+        ]
+      },
+      "description": "All collation principles governing this record (must include the primary principle)."
+    },
+    "topic": {
+      "type": "string",
+      "minLength": 4,
+      "description": "Concise human-readable title summarizing the variant group, audit issue, or cross-book link."
+    },
+    "dimension": {
+      "type": "string",
+      "enum": [
+        "chronology",
+        "personal_names",
+        "places_and_sites",
+        "events_and_folklore",
+        "quantitative_statistics",
+        "genealogy_and_lineage",
+        "index_and_seed_audit",
+        "provenance_and_intertextuality",
+        "spatial_and_thematic_links"
+      ],
+      "description": "Thematic classification dimension across the corpus."
+    },
+    "entities": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Normalized names of key people, places, archaeological sites, lineages, or documents involved."
+    },
+    "volumes_involved": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^ZQ-(S[0-9]{3}|EXAMPLE-[0-9]{2})$"
+      },
+      "description": "Corpus volume IDs (e.g. ZQ-S001..ZQ-S019) referenced by this checklist item."
+    },
+    "locus_summary": {
+      "type": "string",
+      "minLength": 3,
+      "description": "Compact bibliographic locus summary (volume IDs, physical pages, or section locators; no bulky OCR dumps)."
+    },
+    "variants": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/variant_witness"
+      },
+      "description": "Competing readings, witness positions, or linked cross-book nodes with explicit citations."
+    },
+    "error_classification": {
+      "type": "string",
+      "enum": [
+        "ocr_or_refine",
+        "source_typo",
+        "variant_account",
+        "undetermined",
+        "complementary_link"
+      ],
+      "description": "Root-cause classification: ocr_or_refine (OCR recognition or digest/index compression error), source_typo (original edition printing/arithmetic/calendar error), variant_account (competing historical/survey/oral/folklore accounts), undetermined (awaiting page scan or primary evidence), or complementary_link (restricted to cross_book_link items without factual conflict)."
+    },
+    "verification_status": {
+      "type": "string",
+      "enum": [
+        "model_conclusion_unverified",
+        "text_verified_pending_image",
+        "image_verified",
+        "externally_corroborated"
+      ],
+      "description": "Evidentiary verification stage. Step 1 imports from LLM cross-reference reports MUST use model_conclusion_unverified until original PDF page scans are checked."
+    },
+    "model_attribution": {
+      "type": "string",
+      "enum": [
+        "both",
+        "codex_only",
+        "agy_only"
+      ],
+      "description": "Reconciled attribution summary across the Codex (gpt-6.2-astra) and agy (gemini-4-neon-xhigh) reports."
+    },
+    "source_reports": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "items": {
+        "$ref": "#/$defs/source_report_ref"
+      },
+      "description": "Per-report provenance entries documenting model attribution, section IDs, and source-material basis."
+    },
+    "disposition": {
+      "type": "string",
+      "enum": [
+        "correct_with_visible_mark_after_image_check",
+        "preserve_variants_with_citations",
+        "split_distinct_entities_or_stages",
+        "link_and_deduplicate_provenance"
+      ],
+      "description": "Machine-actionable editorial disposition governed by P1/P2/P3."
+    },
+    "proposed_action": {
+      "type": "string",
+      "minLength": 8,
+      "description": "Concrete editorial handling guidance; must forbid silent overwrites and respect read-only parsed-book guardrails."
+    },
+    "resolution_status": {
+      "type": "string",
+      "enum": [
+        "open",
+        "pending_image_check",
+        "revisit_with_s020_s029",
+        "resolved_with_visible_mark",
+        "resolved_variants_preserved"
+      ],
+      "description": "Current operational status in the living checklist."
+    },
+    "revisit_tags": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "s020_s029_wenshi_ingest",
+          "pdf_page_image_check",
+          "full_md_locator_check",
+          "external_primary_source",
+          "corpus_index_rebuild",
+          "gazetteer_or_survey_update"
+        ]
+      },
+      "description": "Standardized trigger tags for automated filtering when new volumes or verification passes run."
+    },
+    "revisit_triggers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 4
+      },
+      "description": "Specific conditions under which this checklist item must be revisited."
+    },
+    "visible_mark_spec": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/visible_mark"
+        }
+      ],
+      "description": "Required structured visible-correction specification when principle is P1; null otherwise."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "principle": {
+            "const": "P1"
+          }
+        },
+        "required": [
+          "principle"
+        ]
+      },
+      "then": {
+        "properties": {
+          "visible_mark_spec": {
+            "$ref": "#/$defs/visible_mark"
+          },
+          "disposition": {
+            "const": "correct_with_visible_mark_after_image_check"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "error_classification": {
+            "const": "complementary_link"
+          }
+        },
+        "required": [
+          "error_classification"
+        ]
+      },
+      "then": {
+        "properties": {
+          "item_type": {
+            "const": "cross_book_link"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "citation_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "book_slug",
+        "source_layer",
+        "physical_pages",
+        "printed_pages",
+        "locator"
+      ],
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "pattern": "^(ZQ-S[0-9]{3}|ZQ-EXAMPLE-[0-9]{2}|CORPUS_INDEX|SEED_DRAFT)$",
+          "description": "Stable corpus volume ID (ZQ-S001..ZQ-S019) or secondary index/seed identifier."
+        },
+        "book_slug": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Standardized parsed directory slug when citing a corpus volume; null for CORPUS_INDEX or SEED_DRAFT."
+        },
+        "source_layer": {
+          "type": "string",
+          "enum": [
+            "parsed_full_md",
+            "neon_digest",
+            "corpus_index",
+            "seed_draft"
+          ],
+          "description": "Exact artifact layer inspected by the reporting model."
+        },
+        "physical_pages": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "1-based PDF physical page number or range (e.g. '90', '16-17'); null when only TOC/digest-level."
+        },
+        "printed_pages": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Printed book page number if verified against page scan; null when unverified."
+        },
+        "locator": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Short non-copyrighted section, table, or line locator."
+        }
+      }
+    },
+    "variant_witness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "summary",
+        "record_layer",
+        "citations"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Short label identifying the reading, date, figure, or linked node."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 2,
+          "description": "Concise analytical summary of the witness position (no bulky verbatim OCR excerpts)."
+        },
+        "record_layer": {
+          "type": "string",
+          "enum": [
+            "archaeological_or_epigraphic",
+            "official_gazetteer_or_archive",
+            "compiled_history_or_oral",
+            "folklore_or_legend",
+            "secondary_digest_or_index"
+          ],
+          "description": "Evidentiary tier separating epigraphic/archaeological primary records, official gazetteers, compiled/oral histories, folklore, and secondary digests/indexes."
+        },
+        "citations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/citation_ref"
+          }
+        }
+      }
+    },
+    "source_report_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent",
+        "model",
+        "report_name",
+        "report_item_ids",
+        "evidence_basis",
+        "claim_note"
+      ],
+      "properties": {
+        "agent": {
+          "type": "string",
+          "enum": [
+            "codex",
+            "agy"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "gpt-6.2-astra",
+            "gemini-4-neon-xhigh"
+          ]
+        },
+        "report_name": {
+          "type": "string",
+          "minLength": 3,
+          "description": "Filename of the cross-reference report in AI-Cloud-Hub/research/zhangqiu/."
+        },
+        "drive_file_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional Google Drive file ID used ONLY in the private Drive data-plane JSONL; MUST be omitted or null in public Git fixtures."
+        },
+        "report_item_ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Section or table identifiers in the source report (e.g. 'c01', 'k04', 'A1', '2.7.2', '3.1.1')."
+        },
+        "evidence_basis": {
+          "type": "string",
+          "enum": [
+            "parsed_full_md_and_digests",
+            "digests_index_and_seeds_no_full_md"
+          ],
+          "description": "Source material inspected by the model when generating the report."
+        },
+        "priority_hint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            null
+          ],
+          "description": "Optional follow-up priority tier from the source report's verification queue."
+        },
+        "claim_note": {
+          "type": "string",
+          "minLength": 4,
+          "description": "Concise attribution note summarizing this model's specific conclusion or scope."
+        }
+      }
+    },
+    "visible_mark": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "erroneous_reading",
+        "proposed_reading",
+        "target_source_id",
+        "target_locus",
+        "corroborating_sources",
+        "corroborating_basis",
+        "error_layer_hypothesis"
+      ],
+      "properties": {
+        "erroneous_reading": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Short token or phrase representing the erroneous reading to be marked."
+        },
+        "proposed_reading": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Corroborated correction candidate to display alongside the visible mark after image verification."
+        },
+        "target_source_id": {
+          "type": "string",
+          "pattern": "^(ZQ-S[0-9]{3}|ZQ-EXAMPLE-[0-9]{2}|CORPUS_INDEX|SEED_DRAFT)$",
+          "description": "Volume or secondary artifact containing the erroneous passage."
+        },
+        "target_locus": {
+          "type": "string",
+          "minLength": 2,
+          "description": "Physical page and section/line locator of the erroneous passage."
+        },
+        "corroborating_sources": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(ZQ-S[0-9]{3}|ZQ-EXAMPLE-[0-9]{2}|HISTORICAL_CHRONOLOGY|INTERNAL_CONTEXT)$"
+          },
+          "description": "Independent corpus volumes or standard calendrical/internal-context bases corroborating the correction."
+        },
+        "corroborating_basis": {
+          "type": "string",
+          "minLength": 4,
+          "description": "Explanation of how multiple witnesses or internal evidence establish the error."
+        },
+        "error_layer_hypothesis": {
+          "type": "string",
+          "enum": [
+            "ocr_or_refine",
+            "source_typo",
+            "undetermined_pending_image"
+          ],
+          "description": "Whether the error originated in OCR/digest/index processing or original edition printing, if determinable before image check."
+        }
+      }
+    }
+  }
+}
