@@ -48,6 +48,11 @@
 | `ZQ-S027` | `27-zhangqiu-wenshi-08` | `20261130-zhangqiu-27-wenshi-08` | 章丘文史资料（第8辑，246 页） |
 | `ZQ-S028` | `28-zhangqiu-wenshi-09` | `20261130-zhangqiu-28-wenshi-09` | 章丘文史资料（第9辑，198 页） |
 | `ZQ-S029` | `29-zhangqiu-wenshi-10-xinshi` | `20261130-zhangqiu-29-wenshi-10-xinshi` | 章丘文史资料（第10辑·辛氏三代，206 页） |
+| `ZQ-S030` | `30-zhangqiu-wenshi-12-minsu` | `20261202-zhangqiu-30-wenshi-12-minsu` | 章丘文史资料（第12辑·章丘民俗，230 页） |
+| `ZQ-S031` | `31-zhangqiu-wenshi-13-laozihao` | `20261202-zhangqiu-31-wenshi-13-laozihao` | 章丘文史资料（第13辑·章丘老字号，228 页） |
+| `ZQ-S032` | `32-zhangqiu-dangshi-dashiji-1949-1992` | `20261202-zhangqiu-32-dangshi-dashiji` | 中共章丘党史大事记（1949.10—1992.10，264 页） |
+| `ZQ-S033` | `33-zhangqiu-weishengzhi` | `20261202-zhangqiu-33-weishengzhi` | 章丘卫生志（2007，646 页） |
+| `ZQ-S034` | `34-xiaer-wenming-xiangzihao` | `20261202-zhangqiu-34-xiangzihao` | 遐迩闻名的祥字号（1991，305 页） |
 
 ## 2. 持续投递新材料的日常流程
 

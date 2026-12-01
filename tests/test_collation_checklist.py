@@ -133,7 +133,7 @@ class CollationChecklistValidatorTests(unittest.TestCase):
         errors = VALIDATOR.validate_record(bad, self.schema, line_no=1)
         self.assertTrue(any("canonical slug" in e for e in errors), errors)
 
-    def test_s020_to_s029_canonical_book_slugs_valid_and_invalid(self) -> None:
+    def test_s020_to_s034_canonical_book_slugs_valid_and_invalid(self) -> None:
         expected = {
             "ZQ-S020": "20-zhangqiu-wenshi-01",
             "ZQ-S021": "21-zhangqiu-wenshi-02",
@@ -145,6 +145,11 @@ class CollationChecklistValidatorTests(unittest.TestCase):
             "ZQ-S027": "27-zhangqiu-wenshi-08",
             "ZQ-S028": "28-zhangqiu-wenshi-09",
             "ZQ-S029": "29-zhangqiu-wenshi-10-xinshi",
+            "ZQ-S030": "30-zhangqiu-wenshi-12-minsu",
+            "ZQ-S031": "31-zhangqiu-wenshi-13-laozihao",
+            "ZQ-S032": "32-zhangqiu-dangshi-dashiji-1949-1992",
+            "ZQ-S033": "33-zhangqiu-weishengzhi",
+            "ZQ-S034": "34-xiaer-wenming-xiangzihao",
         }
         for sid, slug in expected.items():
             self.assertEqual(slug, VALIDATOR.CANONICAL_BOOK_SLUGS.get(sid))

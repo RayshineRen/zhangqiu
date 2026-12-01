@@ -43,6 +43,11 @@ CANONICAL_BOOK_SLUGS: dict[str, str] = {
     "ZQ-S027": "27-zhangqiu-wenshi-08",
     "ZQ-S028": "28-zhangqiu-wenshi-09",
     "ZQ-S029": "29-zhangqiu-wenshi-10-xinshi",
+    "ZQ-S030": "30-zhangqiu-wenshi-12-minsu",
+    "ZQ-S031": "31-zhangqiu-wenshi-13-laozihao",
+    "ZQ-S032": "32-zhangqiu-dangshi-dashiji-1949-1992",
+    "ZQ-S033": "33-zhangqiu-weishengzhi",
+    "ZQ-S034": "34-xiaer-wenming-xiangzihao",
 }
 
 AGENT_MODEL_MAP: dict[str, str] = {
