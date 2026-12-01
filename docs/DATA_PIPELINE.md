@@ -38,6 +38,16 @@
 | `ZQ-S017` | `17-diaozhen-zhi-2001` | `20261129-zhangqiu-17-diaozhen-zhi-2001` | 刁镇志（2001，585 页） |
 | `ZQ-S018` | `18-mingshui-jingu-beilan` | `20261129-zhangqiu-18-mingshui-jingu-beilan` | 明水今古备览（232 页） |
 | `ZQ-S019` | `19-zhangguancun-jinshan-xiushui` | `20261129-zhangqiu-19-zhangguancun` | 锦山秀水嵌明珠——张官村（206 页） |
+| `ZQ-S020` | `20-zhangqiu-wenshi-01` | `20261130-zhangqiu-20-wenshi-01` | 章丘文史资料（第1辑，152 页） |
+| `ZQ-S021` | `21-zhangqiu-wenshi-02` | `20261130-zhangqiu-21-wenshi-02` | 章丘文史资料（第2辑，246 页） |
+| `ZQ-S022` | `22-zhangqiu-wenshi-03` | `20261130-zhangqiu-22-wenshi-03` | 章丘文史资料（第3辑，155 页） |
+| `ZQ-S023` | `23-zhangqiu-wenshi-04` | `20261130-zhangqiu-23-wenshi-04` | 章丘文史资料（第4辑·章丘旧军孟，229 页） |
+| `ZQ-S024` | `24-zhangqiu-wenshi-05-tiejiang` | `20261130-zhangqiu-24-wenshi-05-tiejiang` | 章丘文史资料（第5辑·章丘铁匠，151 页） |
+| `ZQ-S025` | `25-zhangqiu-wenshi-06-meikuang` | `20261130-zhangqiu-25-wenshi-06-meikuang` | 章丘文史资料（第6辑·章丘煤矿史料，173 页） |
+| `ZQ-S026` | `26-zhangqiu-wenshi-07-likaixian` | `20261130-zhangqiu-26-wenshi-07-likaixian` | 章丘文史资料（第7辑·李开先年谱，143 页） |
+| `ZQ-S027` | `27-zhangqiu-wenshi-08` | `20261130-zhangqiu-27-wenshi-08` | 章丘文史资料（第8辑，246 页） |
+| `ZQ-S028` | `28-zhangqiu-wenshi-09` | `20261130-zhangqiu-28-wenshi-09` | 章丘文史资料（第9辑，198 页） |
+| `ZQ-S029` | `29-zhangqiu-wenshi-10-xinshi` | `20261130-zhangqiu-29-wenshi-10-xinshi` | 章丘文史资料（第10辑·辛氏三代，206 页） |
 
 ## 2. 持续投递新材料的日常流程
 
