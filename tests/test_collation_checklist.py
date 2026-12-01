@@ -133,6 +133,32 @@ class CollationChecklistValidatorTests(unittest.TestCase):
         errors = VALIDATOR.validate_record(bad, self.schema, line_no=1)
         self.assertTrue(any("canonical slug" in e for e in errors), errors)
 
+    def test_s020_to_s029_canonical_book_slugs_valid_and_invalid(self) -> None:
+        expected = {
+            "ZQ-S020": "20-zhangqiu-wenshi-01",
+            "ZQ-S021": "21-zhangqiu-wenshi-02",
+            "ZQ-S022": "22-zhangqiu-wenshi-03",
+            "ZQ-S023": "23-zhangqiu-wenshi-04",
+            "ZQ-S024": "24-zhangqiu-wenshi-05-tiejiang",
+            "ZQ-S025": "25-zhangqiu-wenshi-06-meikuang",
+            "ZQ-S026": "26-zhangqiu-wenshi-07-likaixian",
+            "ZQ-S027": "27-zhangqiu-wenshi-08",
+            "ZQ-S028": "28-zhangqiu-wenshi-09",
+            "ZQ-S029": "29-zhangqiu-wenshi-10-xinshi",
+        }
+        for sid, slug in expected.items():
+            self.assertEqual(slug, VALIDATOR.CANONICAL_BOOK_SLUGS.get(sid))
+            good = copy.deepcopy(self.sample_items[1])
+            good["volumes_involved"] = [sid, "ZQ-EXAMPLE-03"]
+            good["variants"][0]["citations"][0]["source_id"] = sid
+            good["variants"][0]["citations"][0]["book_slug"] = slug
+            self.assertEqual([], VALIDATOR.validate_record(good, self.schema, line_no=1), sid)
+
+            bad = copy.deepcopy(good)
+            bad["variants"][0]["citations"][0]["book_slug"] = f"{slug}-wrong"
+            errors = VALIDATOR.validate_record(bad, self.schema, line_no=1)
+            self.assertTrue(any("canonical slug" in e for e in errors), (sid, errors))
+
     def test_markdown_companion_validation_catches_count_and_id_drift(self) -> None:
         jsonl_path = self.tmpdir / "ok.jsonl"
         md_path = self.tmpdir / "ok.md"

@@ -33,6 +33,16 @@ CANONICAL_BOOK_SLUGS: dict[str, str] = {
     "ZQ-S017": "17-diaozhen-zhi-2001",
     "ZQ-S018": "18-mingshui-jingu-beilan",
     "ZQ-S019": "19-zhangguancun-jinshan-xiushui",
+    "ZQ-S020": "20-zhangqiu-wenshi-01",
+    "ZQ-S021": "21-zhangqiu-wenshi-02",
+    "ZQ-S022": "22-zhangqiu-wenshi-03",
+    "ZQ-S023": "23-zhangqiu-wenshi-04",
+    "ZQ-S024": "24-zhangqiu-wenshi-05-tiejiang",
+    "ZQ-S025": "25-zhangqiu-wenshi-06-meikuang",
+    "ZQ-S026": "26-zhangqiu-wenshi-07-likaixian",
+    "ZQ-S027": "27-zhangqiu-wenshi-08",
+    "ZQ-S028": "28-zhangqiu-wenshi-09",
+    "ZQ-S029": "29-zhangqiu-wenshi-10-xinshi",
 }
 
 AGENT_MODEL_MAP: dict[str, str] = {
