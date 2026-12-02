@@ -1,6 +1,7 @@
 """Real CLI tests for completion gates, evidence mapping and retry behaviour."""
 import json
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -27,27 +28,28 @@ class IngestPDFTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def native_pdf(self, extra=""):
-        document = fitz.open()
-        page = document.new_page()
-        page.insert_text((50, 80), "A local history source needs stable physical page citations. " + extra)
-        document.new_page()
-        document.save(self.pdf)
+        with fitz.open() as document:
+            page = document.new_page()
+            page.insert_text((50, 80), "A local history source needs stable physical page citations. " + extra)
+            document.new_page()
+            document.save(self.pdf)
 
     def scanned_pdf(self, pages=1):
-        source = fitz.open()
-        page = source.new_page(width=300, height=400)
-        page.insert_text((25, 80), "Local history source with scanned text", fontsize=14)
-        scan = page.get_pixmap(dpi=300).tobytes("png")
-        document = fitz.open()
-        for _ in range(pages):
-            page = document.new_page(width=300, height=400)
-            page.insert_image(page.rect, stream=scan)
-        document.save(self.pdf)
+        with fitz.open() as source:
+            page = source.new_page(width=300, height=400)
+            page.insert_text((25, 80), "Local history source with scanned text", fontsize=14)
+            scan = page.get_pixmap(dpi=300).tobytes("png")
+        with fitz.open() as document:
+            for _ in range(pages):
+                page = document.new_page(width=300, height=400)
+                page.insert_image(page.rect, stream=scan)
+            document.save(self.pdf)
 
     def fake_ocr(self):
-        executable = self.root / "fake-tesseract"
-        executable.write_text("""#!/usr/bin/env python3
+        script_body = """#!/usr/bin/env python3
 import pathlib,sys
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8')
 if '--list-langs' in sys.argv:
     print('List of available languages (2):\\nchi_sim\\neng')
 elif '--version' in sys.argv:
@@ -61,14 +63,25 @@ else:
     print('level\\tpage_num\\tblock_num\\tpar_num\\tline_num\\tword_num\\tleft\\ttop\\twidth\\theight\\tconf\\ttext')
     print('5\\t1\\t1\\t1\\t1\\t1\\t0\\t0\\t20\\t20\\t91.5\\t章丘')
     print('5\\t1\\t1\\t1\\t1\\t2\\t25\\t0\\t20\\t20\\t92\\t历史')
-""", encoding="utf-8")
+"""
+        if os.name == "nt":
+            py_script = self.root / "fake-tesseract.py"
+            py_script.write_text(script_body, encoding="utf-8")
+            wrapper = self.root / "fake-tesseract.cmd"
+            wrapper.write_text(
+                f'@echo off\r\nset PYTHONIOENCODING=utf-8\r\n"{sys.executable}" "%~dp0fake-tesseract.py" %*\r\n',
+                encoding="utf-8",
+            )
+            return wrapper
+        executable = self.root / "fake-tesseract"
+        executable.write_text(script_body, encoding="utf-8")
         executable.chmod(0o755)
         return executable
 
     def run_ingest(self, *options):
         return subprocess.run([sys.executable, str(SCRIPT), str(self.pdf), "--source-id", "TEST-001",
                                "--output", str(self.output), "--workers", "1", *map(str, options)],
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
 
     def manifest(self):
         return json.loads((self.output / "manifest.json").read_text("utf-8"))
@@ -174,14 +187,14 @@ else:
         self.assertEqual(self.pages()[1]["status"], "blank")
 
     def test_selected_pages_ocr_retry_and_unverified_native_audit(self):
-        document = fitz.open()
         originals = []
-        for number in range(1, 4):
-            page = document.new_page()
-            original = f"Existing source page {number}: this original text layer remains available for audit."
-            originals.append(original)
-            page.insert_text((50, 80), original)
-        document.save(self.pdf)
+        with fitz.open() as document:
+            for number in range(1, 4):
+                page = document.new_page()
+                original = f"Existing source page {number}: this original text layer remains available for audit."
+                originals.append(original)
+                page.insert_text((50, 80), original)
+            document.save(self.pdf)
         executable = self.fake_ocr()
         failure = self.root / "fail.flag"
         failure.touch()
@@ -231,6 +244,13 @@ else:
                          [f"右栏{i}" for i in range(10)] + ["跨栏附记"])
         self.assertEqual([line["line_id"] for line in lines], list(range(len(raw))))
         self.assertIn("two_column_reading_order_needs_review", warnings)
+
+    def test_directory_lock_blocks_concurrent_access(self):
+        lock_file = self.output / ".ingest.lock"
+        with INGEST.directory_lock(lock_file):
+            with self.assertRaises(BlockingIOError):
+                with INGEST.directory_lock(lock_file):
+                    pass
 
 
 if __name__ == "__main__":

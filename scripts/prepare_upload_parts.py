@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare verified, independently extractable ZIP parts for a private PDF package."""
 import argparse
-import fcntl
+import contextlib
 import hashlib
 import json
 import math
@@ -11,6 +11,12 @@ import re
 import sys
 import tempfile
 import zipfile
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows fallback
+    fcntl = None  # type: ignore[assignment]
+    import msvcrt
 
 
 MIB = 1024 * 1024
@@ -160,13 +166,42 @@ def verify_parts(paths, assets, index_bytes, cap):
     return records
 
 
+@contextlib.contextmanager
+def directory_lock(lock_path: Path):
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o666)
+    with os.fdopen(fd, "r+b") as lock_file:
+        if fcntl is not None:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                yield
+            finally:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(lock_file, fcntl.LOCK_UN)
+        else:
+            lock_file.seek(0, os.SEEK_END)
+            if lock_file.tell() == 0:
+                lock_file.write(b"\0")
+                lock_file.flush()
+            lock_file.seek(0)
+            try:
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise BlockingIOError("Directory lock already held") from exc
+            try:
+                yield
+            finally:
+                with contextlib.suppress(OSError):
+                    lock_file.seek(0)
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def prepare_parts(directory, max_file_mb=100):
     directory = Path(directory).resolve()
     if not math.isfinite(max_file_mb) or max_file_mb <= 0:
         raise ValueError("--max-file-mb must be a positive finite number (MiB)")
     cap = int(max_file_mb * MIB)
-    with (directory / ".ingest.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with directory_lock(directory / ".ingest.lock"):
         manifest_path = directory / "manifest.json"
         manifest = json.loads(manifest_path.read_text("utf-8"))
         if manifest.get("status") != "done" or manifest.get("parsing_complete") is not True:
@@ -214,6 +249,10 @@ def prepare_parts(directory, max_file_mb=100):
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", help="Completed private parsing package directory")
     parser.add_argument("--max-file-mb", type=float, default=100,

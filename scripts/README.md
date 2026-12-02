@@ -170,3 +170,43 @@ python3 scripts/validate_collation_checklist.py \
   --require-unverified \
   --forbid-private-ids
 ```
+
+## 单书知识卡分片校验与合并
+
+在多会话持续补充新书时，可按单书独立生成私有分片 `data/private/shards/ZQ-Sxxx.entries.jsonl`（Git 忽略），使用 `merge_entry_shards.py` 对照 `full.md` 物理页码锚点完成机械校验并汇总为本地 `site/data/entries.local.json`：
+
+```bash
+# 1. 校验单个分片（强制核对原书物理页码文本锚点与公开边界敏感词）
+python3 scripts/merge_entry_shards.py \
+  --catalog site/data/catalog.local.json \
+  --parsed-root data/private/drive_mirror/parsed \
+  --validate-shard data/private/shards/ZQ-S001.entries.jsonl \
+  --require-anchors
+
+# 2. 合并种子草稿与全部单书分片到本地预览库（自动剥离内部校验 anchor，自动做地名同义归并并挂接 ZQ-CL 校勘记）
+python3 scripts/merge_entry_shards.py \
+  --catalog site/data/catalog.local.json \
+  --parsed-root data/private/drive_mirror/parsed \
+  --seed-entries data/private/drive_mirror/research/首批知识条目草稿.json \
+  --shards-dir data/private/shards \
+  --require-anchors \
+  --output site/data/entries.local.json
+```
+
+## 渲染长期校勘总表与拼装写作选题素材包
+
+```bash
+# 1. 由 JSONL 确定性渲染配套 CORPUS_COLLATION_CHECKLIST.md 并自动执行双向计数/ID 一致性校验
+python3 scripts/render_collation_markdown.py \
+  data/private/collation/corpus_collation_checklist.merged_34books.jsonl \
+  data/private/collation/CORPUS_COLLATION_CHECKLIST.merged_34books.md
+
+# 2. 查看全库知识卡经同义归并后的高频地点分布（如 明水/明水镇、白云湖/芽庄湖、绣惠/章丘城）
+python3 scripts/build_topic_pack.py --list-places
+
+# 3. 按主题/地点/商号一键拼装写作素材包（自动展开历史别名、附 P1-P3 校勘避坑护栏与原书物理页切片）
+python3 scripts/build_topic_pack.py \
+  --topic "旧军孟氏" \
+  --include-excerpts \
+  --output data/private/topic_packs/旧军孟氏.md
+```

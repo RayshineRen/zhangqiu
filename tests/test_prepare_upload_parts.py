@@ -49,7 +49,7 @@ class UploadPartsTests(unittest.TestCase):
 
     def run_cli(self, *args):
         return subprocess.run([sys.executable, str(SCRIPT), str(self.output), *args],
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
 
     def test_parts_preserve_every_byte_and_are_repeatable(self):
         self.package()
@@ -107,7 +107,7 @@ class UploadPartsTests(unittest.TestCase):
         command = [sys.executable, str(ROOT / "scripts" / "prepare_private_package.py"),
                    str(registry), "--processed", str(self.output.parent)]
         for _ in range(2):
-            result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
             readme = (self.output / "README.md").read_text("utf-8")
             self.assertIn("同一个空目录", readme)

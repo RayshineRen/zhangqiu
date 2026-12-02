@@ -355,6 +355,96 @@ BOOK_CATALOG_SPECS: list[dict[str, Any]] = [
         "description": "省、市、县三级政协联合编纂的旧军孟氏“祥”字号商业史料专辑，在县第 4 辑基础上大幅扩充京津济青烟汉等地瑞蚨祥、谦祥益、泉祥与隆祥等商号口碑档案。",
         "suggested_topics": ["旧军孟氏", "祥字号商帮", "瑞蚨祥", "谦祥益", "泉祥茶庄", "民族工商业史"],
     },
+    {
+        "source_id": "ZQ-S035",
+        "book_slug": "35-chengziya-1934",
+        "title": "城子崖：山东历城县龙山镇之黑陶文化遗址",
+        "short_title": "城子崖（1934原报告）",
+        "subtitle": "傅斯年、李济、董作宾、梁思永、吴金鼎、郭宝钧、刘屿霞著 · 中央研究院历史语言研究所 1934 年",
+        "category": "文物考古",
+        "description": "中国现代田野考古学奠基原典（《中国考古报告集之一种》），详实记录 1930—1931 年城子崖两次科学发掘的地层、城垣、黑陶谱系、卜骨与遗物实测图版。",
+        "suggested_topics": ["城子崖遗址", "1934发掘报告", "龙山黑陶", "李济与梁思永", "吴金鼎", "卜骨与城垣"],
+    },
+    {
+        "source_id": "ZQ-S036",
+        "book_slug": "36-shengdi-zhiguang-chengziya",
+        "title": "圣地之光：城子崖遗址发掘记",
+        "short_title": "圣地之光·城子崖",
+        "subtitle": "石舒波、于桂军著",
+        "category": "考古学术",
+        "description": "全景回顾城子崖遗址自 1928 年发现、1930—1931 年首掘至 1990 年代复查发现龙山、岳石、周代三叠城址的百年考古历程与学人往事。",
+        "suggested_topics": ["城子崖发掘史", "吴金鼎发现经过", "1990复查三叠城", "龙山文化命名", "考古学史"],
+    },
+    {
+        "source_id": "ZQ-S037",
+        "book_slug": "37-lichu-dongfang-jiaojia",
+        "title": "礼出东方：山东焦家遗址考古发现",
+        "short_title": "礼出东方·焦家遗址",
+        "subtitle": "王春法主编",
+        "category": "文物考古",
+        "description": "系统呈现章丘龙山街道焦家遗址大汶口文化中晚期大型夯土城垣、高等级贵族大墓、重棺葬具及精美玉器彩陶白陶礼器群的一手考古成果。",
+        "suggested_topics": ["焦家遗址", "大汶口文化晚期", "史前城址与壕沟", "玉器与白陶礼制", "海岱文明起源"],
+    },
+    {
+        "source_id": "ZQ-S038",
+        "book_slug": "38-jiqing-gaosu-zhangqiu-kaogu",
+        "title": "济青高级公路章丘工段考古发掘报告集",
+        "short_title": "济青公路章丘考古报告",
+        "subtitle": "山东省文物考古研究所编",
+        "category": "文物考古",
+        "description": "汇集济青高速公路章丘段抢救性考古发掘一手田野报告，涵盖王推官、邢亭山、马安、宁家埠等北辛、大汶口、龙山、岳石及周汉遗址地层与测年数据。",
+        "suggested_topics": ["王推官遗址", "邢亭山遗址", "宁家埠遗址", "田野考古报告", "史前至周汉地层"],
+    },
+    {
+        "source_id": "ZQ-S039",
+        "book_slug": "39-haidai-kaogu-05",
+        "title": "海岱考古（第5辑）",
+        "short_title": "海岱考古 第5辑",
+        "subtitle": "山东省文物考古研究所编",
+        "category": "考古学术",
+        "description": "收录山东海岱地区及济南章丘周边史前至秦汉重要遗址发掘简报、聚落形态与器物分期专题研究报告。",
+        "suggested_topics": ["海岱考古", "田野发掘报告", "章丘及周边遗址", "器物分期", "聚落考古"],
+    },
+    {
+        "source_id": "ZQ-S040",
+        "book_slug": "40-haidai-kaogu-07",
+        "title": "海岱考古（第7辑）",
+        "short_title": "海岱考古 第7辑",
+        "subtitle": "山东省文物考古研究所编",
+        "category": "考古学术",
+        "description": "续编山东海岱地区新石器时代至汉唐重要田野考古发掘资料与区域文明演进综合研究论文。",
+        "suggested_topics": ["海岱考古", "考古发掘报告", "早期文明", "墓葬与城址", "科技考古"],
+    },
+    {
+        "source_id": "ZQ-S041",
+        "book_slug": "41-jinan-kaogu-tuji",
+        "title": "济南考古图记",
+        "short_title": "济南考古图记",
+        "subtitle": "李铭主编",
+        "category": "文物考古",
+        "description": "以图录与考释梳理济南及章丘重大考古发现，重点涵盖西河、小荆山、城子崖、女郎山战国墓、洛庄汉王陵陪葬坑、危山汉代彩绘兵马俑与东平陵故城。",
+        "suggested_topics": ["洛庄汉墓", "危山兵马俑", "西河与小荆山", "女郎山与东平陵", "济南章丘考古图录"],
+    },
+    {
+        "source_id": "ZQ-S042",
+        "book_slug": "42-fengyu-qichangcheng",
+        "title": "风雨齐长城",
+        "short_title": "风雨齐长城",
+        "subtitle": "于德普主编",
+        "category": "历史地理与古迹",
+        "description": "全线踏查春秋战国齐长城走向、关隘城堡、军事防御体系与沿线风物，详述章丘段山脊城垣、锦屏山/长城岭关口、铺舍与周边古村落。",
+        "suggested_topics": ["齐长城", "章丘段城垣", "长城岭与锦屏山", "关隘烽燧", "实地踏查"],
+    },
+    {
+        "source_id": "ZQ-S043",
+        "book_slug": "43-qichangcheng-manhua",
+        "title": "齐长城漫话",
+        "short_title": "齐长城漫话",
+        "subtitle": "张华松、王绪和著",
+        "category": "历史地理与古迹",
+        "description": "结合文献考据与田野调查通俗阐释齐长城修筑年代、分段里程、关塞建置与齐鲁历史地理演变，为校准齐长城章丘段端点与里程口径提供依据。",
+        "suggested_topics": ["齐长城修筑史", "分段里程考辨", "关塞古道", "齐鲁军事地理", "文化遗产保护"],
+    },
 ]
 
 
@@ -371,20 +461,88 @@ def _resolve_rclone_bin(override: str | None = None) -> str:
     raise FileNotFoundError("rclone binary not found; pass --rclone-bin or --parsed-root.")
 
 
-def _load_json_via_rclone(rclone_bin: str, remote_path: str) -> dict[str, Any] | None:
+RCLONE_NOT_FOUND_EXIT_CODES = {3, 4}
+
+
+def _load_json_via_rclone(
+    rclone_bin: str,
+    remote_path: str,
+    *,
+    allow_missing: bool = True,
+    timeout: int = 90,
+) -> dict[str, Any] | None:
     proc = subprocess.run(
         [rclone_bin, "cat", remote_path],
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=90,
+        timeout=timeout,
         check=False,
     )
-    if proc.returncode != 0 or not proc.stdout.strip():
+    if proc.returncode != 0:
+        if allow_missing and proc.returncode in RCLONE_NOT_FOUND_EXIT_CODES:
+            return None
+        stderr = (proc.stderr or "").strip()
+        raise RuntimeError(
+            f"rclone cat failed for {remote_path} (exit {proc.returncode}): {stderr or 'no stderr'}"
+        )
+    if not proc.stdout.strip():
         return None
     data = json.loads(proc.stdout)
     return data if isinstance(data, dict) else None
+
+
+def fetch_metadata_batch_via_rclone(
+    rclone_bin: str,
+    remote_base: str,
+    *,
+    specs: list[dict[str, Any]] | None = None,
+    transfers: int = 8,
+    timeout: int = 180,
+) -> dict[str, dict[str, Any]]:
+    """Fetch all <book_slug>/metadata.json files in a single rclone batch command."""
+    specs = specs or BOOK_CATALOG_SPECS
+    clean_remote = remote_base.rstrip("/")
+    with tempfile.TemporaryDirectory(prefix="zq-mineru-meta-") as tmp:
+        tmp_dir = Path(tmp)
+        proc = subprocess.run(
+            [
+                rclone_bin,
+                "copy",
+                clean_remote,
+                str(tmp_dir),
+                "--include",
+                "/*/metadata.json",
+                "--max-depth",
+                "2",
+                "--transfers",
+                str(max(1, transfers)),
+                "--checkers",
+                str(max(1, transfers)),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+        if proc.returncode != 0:
+            stderr = (proc.stderr or "").strip()
+            raise RuntimeError(
+                f"rclone batch metadata copy failed for {clean_remote} (exit {proc.returncode}): "
+                f"{stderr or 'no stderr'}"
+            )
+        metadata_by_slug: dict[str, dict[str, Any]] = {}
+        for spec in specs:
+            slug = spec["book_slug"]
+            meta_file = tmp_dir / slug / "metadata.json"
+            if meta_file.is_file():
+                data = json.loads(meta_file.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    metadata_by_slug[slug] = data
+        return metadata_by_slug
 
 
 def build_local_catalog(
@@ -431,6 +589,8 @@ def build_local_catalog(
             "public_fulltext": False,
             "parser_engine": meta.get("engine") or "mineru-4.2.3",
             "parser_tier": meta.get("tier") or "advanced",
+            "source_sha256": meta.get("source_sha256"),
+            "parsed_at": meta.get("created_at"),
         })
 
     batch_status = "empty" if not sources else ("done" if done_count == len(sources) else "processing")
@@ -467,47 +627,78 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--parsed-root", type=Path, default=None, help="Local directory containing <book_slug>/metadata.json")
     parser.add_argument("--rclone-remote", default="gdrive:AI-Cloud-Hub/datasets/zhangqiu/parsed")
-    parser.add_argument("--draft-entries", type=Path, default=None, help="Optional local draft entries JSON")
+    parser.add_argument("--draft-entries", type=Path, default=None, help="Explicit local draft entries JSON to write into entries.local.json")
     parser.add_argument(
         "--draft-entries-remote",
         default="gdrive:AI-Cloud-Hub/research/zhangqiu/首批知识条目草稿.json",
-        help="Optional rclone path to draft entries JSON (pass '' to skip)",
+        help="Optional rclone path to seed draft entries JSON when entries.local.json is absent/empty (pass '' to skip)",
     )
+    parser.add_argument(
+        "--overwrite-entries",
+        action="store_true",
+        help="Replace an existing non-empty site/data/entries.local.json with --draft-entries-remote (or empty payload)",
+    )
+    parser.add_argument("--transfers", type=int, default=8, help="Parallel transfers for rclone batch metadata sync")
     parser.add_argument("--rclone-bin", default=None)
     parser.add_argument("--site", type=Path, default=Path(__file__).resolve().parents[1] / "site")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     metadata_by_slug: dict[str, dict[str, Any]] = {}
     rclone_bin: str | None = None
 
-    if args.parsed_root is not None:
-        for spec in BOOK_CATALOG_SPECS:
-            slug = spec["book_slug"]
-            meta_file = args.parsed_root / slug / "metadata.json"
-            if meta_file.is_file():
-                metadata_by_slug[slug] = json.loads(meta_file.read_text(encoding="utf-8"))
-    else:
-        rclone_bin = _resolve_rclone_bin(args.rclone_bin)
-        remote_base = args.rclone_remote.rstrip("/")
-        for spec in BOOK_CATALOG_SPECS:
-            slug = spec["book_slug"]
-            meta = _load_json_via_rclone(rclone_bin, f"{remote_base}/{slug}/metadata.json")
-            if meta:
-                metadata_by_slug[slug] = meta
+    try:
+        if args.parsed_root is not None:
+            for spec in BOOK_CATALOG_SPECS:
+                slug = spec["book_slug"]
+                meta_file = args.parsed_root / slug / "metadata.json"
+                if meta_file.is_file():
+                    metadata_by_slug[slug] = json.loads(meta_file.read_text(encoding="utf-8"))
+        else:
+            rclone_bin = _resolve_rclone_bin(args.rclone_bin)
+            metadata_by_slug = fetch_metadata_batch_via_rclone(
+                rclone_bin,
+                args.rclone_remote,
+                transfers=args.transfers,
+            )
 
-    draft_raw: dict[str, Any] | None = None
-    if args.draft_entries is not None and args.draft_entries.is_file():
-        draft_raw = json.loads(args.draft_entries.read_text(encoding="utf-8"))
-    elif args.draft_entries_remote and args.parsed_root is None:
-        rclone_bin = rclone_bin or _resolve_rclone_bin(args.rclone_bin)
-        draft_raw = _load_json_via_rclone(rclone_bin, args.draft_entries_remote)
+        entries_target = args.site / "data" / "entries.local.json"
+        existing_entries_payload: dict[str, Any] | None = None
+        if entries_target.is_file():
+            loaded_existing = json.loads(entries_target.read_text(encoding="utf-8"))
+            if isinstance(loaded_existing, dict) and isinstance(loaded_existing.get("entries"), list):
+                existing_entries_payload = loaded_existing
+
+        preserve_existing_entries = False
+        draft_raw: dict[str, Any] | None = None
+        if args.draft_entries is not None:
+            if not args.draft_entries.is_file():
+                raise FileNotFoundError(f"--draft-entries file not found: {args.draft_entries}")
+            draft_raw = json.loads(args.draft_entries.read_text(encoding="utf-8"))
+        elif (
+            existing_entries_payload is not None
+            and len(existing_entries_payload["entries"]) > 0
+            and not args.overwrite_entries
+        ):
+            preserve_existing_entries = True
+            entries = existing_entries_payload
+        elif args.draft_entries_remote and args.parsed_root is None:
+            rclone_bin = rclone_bin or _resolve_rclone_bin(args.rclone_bin)
+            draft_raw = _load_json_via_rclone(rclone_bin, args.draft_entries_remote, allow_missing=True)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
     catalog = build_local_catalog(metadata_by_slug)
-    entries = normalize_entries_payload(draft_raw)
+    if not preserve_existing_entries:
+        entries = normalize_entries_payload(draft_raw)
 
     errors = validate(catalog, entries)
     if errors:
@@ -516,11 +707,17 @@ def main() -> int:
         return 1
 
     _atomic_write_json(args.site / "data" / "catalog.local.json", catalog)
-    _atomic_write_json(args.site / "data" / "entries.local.json", entries)
+    if not preserve_existing_entries:
+        _atomic_write_json(entries_target, entries)
     done = sum(1 for s in catalog["sources"] if s["status"] == "done")
+    entries_note = (
+        f"preserved {len(entries['entries'])} existing local entries"
+        if preserve_existing_entries
+        else f"wrote {len(entries['entries'])} draft entries"
+    )
     print(
         f"Synced local preview data: {done}/{len(catalog['sources'])} sources done, "
-        f"{catalog['total_physical_pages']} pages, {len(entries['entries'])} draft entries."
+        f"{catalog['total_physical_pages']} pages, {entries_note}."
     )
     return 0
 

@@ -7,7 +7,6 @@ import concurrent.futures
 import contextlib
 import csv
 import datetime as dt
-import fcntl
 import hashlib
 import importlib.metadata
 import importlib.util
@@ -23,6 +22,12 @@ import sys
 import tempfile
 import time
 import zipfile
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows fallback
+    fcntl = None  # type: ignore[assignment]
+    import msvcrt
 
 # This must be set before importing ONNX Runtime (directly or through RapidOCR),
 # including in spawned processes. Do not use setdefault: a caller value of 0 must
@@ -99,8 +104,38 @@ def parse_page_selection(specification, page_count):
     return selected
 
 
+@contextlib.contextmanager
+def directory_lock(lock_path: Path):
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o666)
+    with os.fdopen(fd, "r+b") as lock_file:
+        if fcntl is not None:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                yield
+            finally:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(lock_file, fcntl.LOCK_UN)
+        else:
+            lock_file.seek(0, os.SEEK_END)
+            if lock_file.tell() == 0:
+                lock_file.write(b"\0")
+                lock_file.flush()
+            lock_file.seek(0)
+            try:
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise BlockingIOError("Directory lock already held") from exc
+            try:
+                yield
+            finally:
+                with contextlib.suppress(OSError):
+                    lock_file.seek(0)
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def probe_tesseract(executable, language, tessdata_dir):
-    binary = shutil.which(executable)
+    binary = shutil.which(str(executable))
     result = {"available": False, "binary": binary, "version": None,
               "requested_languages": language.split("+"), "missing_languages": [],
               "model_sha256": {}, "reason": None}
@@ -112,12 +147,12 @@ def probe_tesseract(executable, language, tessdata_dir):
         command += ["--tessdata-dir", str(Path(tessdata_dir).resolve())]
     try:
         probe = subprocess.run(command + ["--list-langs"], capture_output=True,
-                               text=True, timeout=20, check=True)
+                               text=True, encoding="utf-8", errors="replace", timeout=20, check=True)
         lines = (probe.stdout + "\n" + probe.stderr).splitlines()
         available = {line.strip() for line in lines if re.fullmatch(r"[\w/.-]+", line.strip())}
         result["missing_languages"] = [x for x in result["requested_languages"] if x not in available]
         version = subprocess.run([binary, "--version"], capture_output=True,
-                                 text=True, timeout=20, check=True)
+                                 text=True, encoding="utf-8", errors="replace", timeout=20, check=True)
         result["version"] = version.stdout.splitlines()[0]
         if tessdata_dir:
             for lang in result["requested_languages"]:
@@ -532,11 +567,15 @@ def ingest(args):
                      existing.get("source_sha256") != source_sha):
         raise ValueError("Output belongs to a different source or changed PDF; use a new output directory/version")
     document = fitz.open(input_path)
-    if document.needs_pass:
-        raise ValueError("Encrypted PDF requires an unlocked input copy")
-    if not len(document):
-        raise ValueError("PDF has no pages")
-    forced_pages = parse_page_selection(args.force_ocr_pages, len(document))
+    try:
+        if document.needs_pass:
+            raise ValueError("Encrypted PDF requires an unlocked input copy")
+        if not len(document):
+            raise ValueError("PDF has no pages")
+        forced_pages = parse_page_selection(args.force_ocr_pages, len(document))
+    except Exception:
+        document.close()
+        raise
     ocr = (probe_rapidocr() if args.ocr_engine == "rapidocr" else
            probe_tesseract(args.tesseract, args.ocr_lang, args.tessdata_dir))
     configuration = {"pipeline_version": PIPELINE_VERSION, "pymupdf_version": fitz.VersionBind,
@@ -732,12 +771,15 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     args = parse_args(argv)
     output = Path(args.output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     try:
-        with (output / ".ingest.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with directory_lock(output / ".ingest.lock"):
             return ingest(args)
     except BlockingIOError:
         log("error", message="Another ingestion is already writing this output directory")

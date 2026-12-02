@@ -8,6 +8,11 @@ const localMode = localRequested && loopbackHosts.has(location.hostname.toLowerC
 const catalogPath = localMode ? "data/catalog.local.json" : "data/catalog.json";
 const entriesPath = localMode ? "data/entries.local.json" : "data/entries.json";
 const statusNames = { queued: "待解析", processing: "解析中", done: "解析完成", needs_ocr: "待文字识别", needs_review: "待检查", failed: "解析待重试" };
+const recordTypeMeta = {
+  historical_record: { label: "史料记载", cls: "record-historical" },
+  oral_history: { label: "口述回忆", cls: "record-oral" },
+  folklore: { label: "民间传说 · 非信史", cls: "record-folklore" }
+};
 const byId = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const countLabel = value => Number.isFinite(value) ? value.toLocaleString("zh-CN") : "待统计";
@@ -30,6 +35,38 @@ function statusChip(status) {
   return `<span class="status-chip status-${key}">${statusNames[key]}</span>`;
 }
 
+function recordTypeBadge(recordType) {
+  const meta = recordTypeMeta[recordType] || recordTypeMeta.historical_record;
+  return `<span class="record-badge ${meta.cls}">${meta.label}</span>`;
+}
+
+function collationBadge(entry) {
+  const notes = Array.isArray(entry.collation_notes) ? entry.collation_notes : [];
+  if (!notes.length) return "";
+  const hasP1 = notes.some(n => n.principle === "P1");
+  return `<span class="collation-badge ${hasP1 ? "collation-p1" : ""}">${hasP1 ? "校勘纠错留痕" : "跨卷互证"} · ${notes.length}</span>`;
+}
+
+function populateStorySourceOptions() {
+  const select = byId("story-source");
+  if (!select || !state.catalog) return;
+  const current = select.value || "all";
+  const counts = new Map();
+  visibleStoryEntries().forEach(entry => {
+    const sids = new Set((entry.citations || []).map(c => c.source_id).filter(Boolean));
+    sids.forEach(sid => counts.set(sid, (counts.get(sid) || 0) + 1));
+  });
+  const options = ['<option value="all">全部来源</option>'];
+  state.catalog.sources.forEach(src => {
+    const cnt = counts.get(src.source_id) || 0;
+    if (cnt > 0) {
+      options.push(`<option value="${esc(src.source_id)}">${esc(src.short_title || src.title)}（${cnt}）</option>`);
+    }
+  });
+  select.innerHTML = options.join("");
+  if ([...select.options].some(opt => opt.value === current)) select.value = current;
+}
+
 async function loadData() {
   byId("load-error").hidden = true;
   byId("mode-label").textContent = localMode ? "本地资料预览" : "通用站点模板";
@@ -45,6 +82,7 @@ async function loadData() {
     renderStats();
     renderCategories();
     renderSources();
+    populateStorySourceOptions();
     renderStories();
     renderPlaces();
   } catch (error) {
@@ -107,7 +145,9 @@ function showSource(sourceId) {
   ].filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("");
   const evidence = Array.isArray(source.bibliographic_evidence) ? source.bibliographic_evidence : source.bibliographic_evidence ? [source.bibliographic_evidence] : [];
   const bibliographyEvidence = evidence.map(item => typeof item === "string" ? item : [item.field, item.pdf_page ? `PDF 物理第 ${item.pdf_page} 页` : "", item.note].filter(Boolean).join(" · ")).filter(Boolean);
-  byId("dialog-body").innerHTML = `<p class="eyebrow">SOURCE NOTES · ${esc(source.category)}</p><h2 id="detail-title">${esc(source.title)}</h2><p class="detail-subtitle">${esc(source.subtitle || "")}</p><dl class="detail-meta"><div><dt>资料处理进度</dt><dd>${statusChip(source.status)}</dd></div><div><dt>内容核验</dt><dd>待逐条复核</dd></div><div><dt>PDF 物理页数</dt><dd>${countLabel(source.page_count)}</dd></div><div><dt>提取图像数</dt><dd>${countLabel(source.images_count)}</dd></div><div><dt>出版年份</dt><dd>${year}</dd></div><div><dt>来源类型</dt><dd>用户提供的 PDF</dd></div>${bibliographyRows}</dl>${bibliographyEvidence.length ? `<h3>书目信息的核对依据</h3><ul class="citation-list">${bibliographyEvidence.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}<h3>计划从这份资料读到什么</h3><p class="detail-copy">${esc(source.description || "具体主题待阅读核对。")}</p><div class="card-tags">${(source.suggested_topics || []).map(topic => `<span>${esc(topic)}</span>`).join("")}</div><p class="detail-warning">“解析完成”只表示已产出文字、图片与页码对应关系。OCR 可能有误，具体历史信息仍需核对。本站当前仅展示来源目录，不提供整本扫描件或识别全文。</p><small class="detail-id">来源编号 ${esc(source.source_id)}</small>`;
+  const relatedCount = visibleStoryEntries().filter(entry => (entry.citations || []).some(c => c.source_id === source.source_id)).length;
+  const jumpButton = relatedCount ? `<div class="source-story-jump"><button class="primary-button" type="button" data-jump-source="${esc(source.source_id)}">阅读本书整理的 ${relatedCount} 条知识卡 <span>↗</span></button></div>` : "";
+  byId("dialog-body").innerHTML = `<p class="eyebrow">SOURCE NOTES · ${esc(source.category)}</p><h2 id="detail-title">${esc(source.title)}</h2><p class="detail-subtitle">${esc(source.subtitle || "")}</p><dl class="detail-meta"><div><dt>资料处理进度</dt><dd>${statusChip(source.status)}</dd></div><div><dt>内容核验</dt><dd>待逐条复核</dd></div><div><dt>PDF 物理页数</dt><dd>${countLabel(source.page_count)}</dd></div><div><dt>提取图像数</dt><dd>${countLabel(source.images_count)}</dd></div><div><dt>出版年份</dt><dd>${year}</dd></div><div><dt>已整理卡片</dt><dd>${relatedCount ? `${relatedCount} 条` : "待整理"}</dd></div>${bibliographyRows}</dl>${jumpButton}${bibliographyEvidence.length ? `<h3>书目信息的核对依据</h3><ul class="citation-list">${bibliographyEvidence.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}<h3>计划从这份资料读到什么</h3><p class="detail-copy">${esc(source.description || "具体主题待阅读核对。")}</p><div class="card-tags">${(source.suggested_topics || []).map(topic => `<span>${esc(topic)}</span>`).join("")}</div><p class="detail-warning">“解析完成”只表示已产出文字、图片与页码对应关系。OCR 可能有误，具体历史信息仍需核对。本站当前仅展示来源目录，不提供整本扫描件或识别全文。</p><small class="detail-id">来源编号 ${esc(source.source_id)}</small>`;
   const dialog = byId("source-dialog");
   if (!dialog.open) dialog.showModal();
 }
@@ -115,17 +155,23 @@ function showSource(sourceId) {
 function renderStories() {
   const query = byId("story-search").value.trim().toLowerCase();
   const period = byId("story-period").value;
+  const recordFilter = byId("story-record-type")?.value || "all";
+  const sourceFilter = byId("story-source")?.value || "all";
   const visible = visibleStoryEntries();
   byId("story-mode-notice").hidden = !localMode;
   const entries = visible.filter(entry => {
-    const text = [entry.title, entry.summary, ...(entry.tags || []), ...(entry.place_names || [])].join(" ").toLowerCase();
+    const text = [entry.title, entry.summary, entry.type, ...(entry.tags || []), ...(entry.place_names || []), ...(entry.canonical_places || []), ...(entry.search_aliases || [])].join(" ").toLowerCase();
     const year = Number.isFinite(entry.start_year) ? entry.start_year : null;
     const endYear = Number.isFinite(entry.end_year) ? entry.end_year : year;
     const matchesPeriod = period === "all" || (period === "unknown" && year === null) || (period === "ancient" && year !== null && year < 0) || (period === "imperial" && year !== null && year <= 1911 && endYear >= 1) || (period === "modern" && year !== null && endYear >= 1912);
-    return matchesPeriod && (!query || text.includes(query));
+    const matchesRecord = recordFilter === "all" || (entry.record_type || "historical_record") === recordFilter;
+    const matchesSource = sourceFilter === "all" || (entry.citations || []).some(c => c.source_id === sourceFilter);
+    return matchesPeriod && matchesRecord && matchesSource && (!query || text.includes(query));
   });
+  const countEl = byId("story-result-count");
+  if (countEl) countEl.textContent = visible.length ? `显示 ${entries.length} / ${visible.length} 条` : "";
   byId("story-empty").hidden = entries.length > 0;
-  byId("story-list").innerHTML = entries.map(entry => `<article class="story-card">${isLocalDraft(entry) ? `<span class="draft-badge">整理草稿 · 待复核</span>` : ""}<p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h3>${esc(entry.title)}</h3><p>${esc(entry.summary)}</p><button class="text-button" type="button" data-story="${esc(entry.entry_id)}">${isLocalDraft(entry) ? "阅读草稿与出处" : "阅读故事与出处"} ↗</button></article>`).join("");
+  byId("story-list").innerHTML = entries.map(entry => `<article class="story-card"><div class="badge-row">${recordTypeBadge(entry.record_type)}${collationBadge(entry)}${isLocalDraft(entry) ? `<span class="draft-badge">整理草稿 · 待复核</span>` : ""}</div><p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h3>${esc(entry.title)}</h3><p>${esc(entry.summary)}</p><button class="text-button" type="button" data-story="${esc(entry.entry_id)}">${isLocalDraft(entry) ? "阅读草稿与出处" : "阅读故事与出处"} ↗</button></article>`).join("");
   if (!entries.length && visible.length) {
     byId("story-empty").querySelector("h2").textContent = "这个范围内，暂时没有故事。";
     byId("story-empty").querySelector("p:not(.eyebrow)").textContent = "调整关键词或时间范围，再试一次。";
@@ -163,7 +209,10 @@ function showStory(entryId) {
     return `<li>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>` : esc(label)}</li>`;
   }).join("");
   const uncertainties = Array.isArray(entry.uncertainties) ? entry.uncertainties : [];
-  byId("story-dialog-body").innerHTML = `${draft ? `<span class="draft-badge">整理草稿 · 待复核</span>` : ""}<p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h2 id="story-detail-title">${esc(entry.title)}</h2>${draft ? `<p class="detail-warning">仅供本地阅读与整理。来源抽样检查不等于内容已完整复核，这条草稿尚未发布。</p>` : ""}<div class="detail-story-body">${esc(entry.body || entry.summary || "")}</div><h3>资料出处</h3><ul class="citation-list">${citations}</ul>${uncertainties.length ? `<h3>仍需复核的地方</h3><ul class="citation-list">${uncertainties.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}<small class="detail-id">条目编号 ${esc(entry.entry_id)}</small>`;
+  const collationNotes = Array.isArray(entry.collation_notes) ? entry.collation_notes : [];
+  const collationBlock = collationNotes.length ? `<h3>跨卷校勘与互证提示</h3><ul class="citation-list">${collationNotes.map(note => `<li><strong>${esc(note.id)}（${esc(note.principle)}）</strong>：${esc(note.topic)}${note.warning ? `<br><small>${esc(note.warning)}</small>` : ""}</li>`).join("")}</ul>` : "";
+  const placesLine = Array.isArray(entry.place_names) && entry.place_names.length ? `<div class="card-tags">${entry.place_names.map(p => `<span>📍 ${esc(p)}</span>`).join("")}</div>` : "";
+  byId("story-dialog-body").innerHTML = `<div class="badge-row">${recordTypeBadge(entry.record_type)}${collationBadge(entry)}${draft ? `<span class="draft-badge">整理草稿 · 待复核</span>` : ""}</div><p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h2 id="story-detail-title">${esc(entry.title)}</h2>${placesLine}${draft ? `<p class="detail-warning">仅供本地阅读与整理。来源抽样检查不等于内容已完整复核，这条草稿尚未发布。</p>` : ""}<div class="detail-story-body">${esc(entry.body || entry.summary || "")}</div><h3>资料出处</h3><ul class="citation-list">${citations}</ul>${collationBlock}${uncertainties.length ? `<h3>仍需复核的地方</h3><ul class="citation-list">${uncertainties.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}<small class="detail-id">条目编号 ${esc(entry.entry_id)}</small>`;
   byId("story-dialog").showModal();
 }
 
@@ -193,6 +242,21 @@ byId("close-story-dialog").addEventListener("click", () => byId("story-dialog").
 ["source-dialog", "story-dialog"].forEach(id => byId(id).addEventListener("click", event => { if (event.target === byId(id)) { const rect = byId(id).getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) byId(id).close(); } }));
 byId("story-search").addEventListener("input", renderStories);
 byId("story-period").addEventListener("change", renderStories);
+byId("story-record-type")?.addEventListener("change", renderStories);
+byId("story-source")?.addEventListener("change", renderStories);
+byId("dialog-body").addEventListener("click", event => {
+  const btn = event.target.closest("[data-jump-source]");
+  if (!btn) return;
+  const sid = btn.dataset.jumpSource;
+  byId("source-dialog").close();
+  if (byId("story-source")) byId("story-source").value = sid;
+  if (byId("story-record-type")) byId("story-record-type").value = "all";
+  byId("story-period").value = "all";
+  byId("story-search").value = "";
+  location.hash = "stories";
+  route();
+  renderStories();
+});
 byId("place-search").addEventListener("input", renderPlaces);
 byId("retry-load").addEventListener("click", loadData);
 document.addEventListener("keydown", event => { if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) && !document.querySelector("dialog[open]")) { event.preventDefault(); location.hash = "sources"; route(); byId("source-search").focus(); } });

@@ -150,6 +150,15 @@ class CollationChecklistValidatorTests(unittest.TestCase):
             "ZQ-S032": "32-zhangqiu-dangshi-dashiji-1949-1992",
             "ZQ-S033": "33-zhangqiu-weishengzhi",
             "ZQ-S034": "34-xiaer-wenming-xiangzihao",
+            "ZQ-S035": "35-chengziya-1934",
+            "ZQ-S036": "36-shengdi-zhiguang-chengziya",
+            "ZQ-S037": "37-lichu-dongfang-jiaojia",
+            "ZQ-S038": "38-jiqing-gaosu-zhangqiu-kaogu",
+            "ZQ-S039": "39-haidai-kaogu-05",
+            "ZQ-S040": "40-haidai-kaogu-07",
+            "ZQ-S041": "41-jinan-kaogu-tuji",
+            "ZQ-S042": "42-fengyu-qichangcheng",
+            "ZQ-S043": "43-qichangcheng-manhua",
         }
         for sid, slug in expected.items():
             self.assertEqual(slug, VALIDATOR.CANONICAL_BOOK_SLUGS.get(sid))
@@ -180,6 +189,16 @@ class CollationChecklistValidatorTests(unittest.TestCase):
         _, drift_errors = VALIDATOR.validate_checklist_files(jsonl_path, markdown_path=md_path)
         self.assertTrue(any("summary JSON mismatch" in e for e in drift_errors), drift_errors)
         self.assertTrue(any("overview table IDs mismatch" in e for e in drift_errors), drift_errors)
+
+    def test_forbid_private_ids_allows_canonical_1x_book_slugs(self) -> None:
+        rec = copy.deepcopy(self.sample_items[1])
+        rec["volumes_involved"] = ["ZQ-S010", "ZQ-EXAMPLE-03"]
+        rec["variants"][0]["citations"][0]["source_id"] = "ZQ-S010"
+        rec["variants"][0]["citations"][0]["book_slug"] = "10-zhangqiu-wenshi-jicui-xia"
+        self.assertEqual(
+            [],
+            VALIDATOR.validate_record(rec, self.schema, line_no=1, forbid_private_ids=True),
+        )
 
 
 if __name__ == "__main__":

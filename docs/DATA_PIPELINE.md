@@ -53,6 +53,15 @@
 | `ZQ-S032` | `32-zhangqiu-dangshi-dashiji-1949-1992` | `20261202-zhangqiu-32-dangshi-dashiji` | 中共章丘党史大事记（1949.10—1992.10，264 页） |
 | `ZQ-S033` | `33-zhangqiu-weishengzhi` | `20261202-zhangqiu-33-weishengzhi` | 章丘卫生志（2007，646 页） |
 | `ZQ-S034` | `34-xiaer-wenming-xiangzihao` | `20261202-zhangqiu-34-xiangzihao` | 遐迩闻名的祥字号（1991，305 页） |
+| `ZQ-S035` | `35-chengziya-1934` | `20261202-zhangqiu-35-chengziya-1934` | 城子崖：山东历城县龙山镇之黑陶文化遗址（1934，190 页） |
+| `ZQ-S036` | `36-shengdi-zhiguang-chengziya` | `20261202-zhangqiu-36-shengdi-zhiguang` | 圣地之光：城子崖遗址发掘记（336 页） |
+| `ZQ-S037` | `37-lichu-dongfang-jiaojia` | `20261202-zhangqiu-37-lichu-dongfang-jiaojia` | 礼出东方：山东焦家遗址考古发现（323 页） |
+| `ZQ-S038` | `38-jiqing-gaosu-zhangqiu-kaogu` | `20261202-zhangqiu-38-jiqing-zhangqiu-kaogu` | 济青高级公路章丘工段考古发掘报告集（259 页） |
+| `ZQ-S039` | `39-haidai-kaogu-05` | `20261202-zhangqiu-39-haidai-kaogu-05` | 海岱考古（第5辑，490 页） |
+| `ZQ-S040` | `40-haidai-kaogu-07` | `20261202-zhangqiu-40-haidai-kaogu-07` | 海岱考古（第7辑，523 页） |
+| `ZQ-S041` | `41-jinan-kaogu-tuji` | `20261202-zhangqiu-41-jinan-kaogu-tuji` | 济南考古图记（238 页） |
+| `ZQ-S042` | `42-fengyu-qichangcheng` | `20261202-zhangqiu-42-fengyu-qichangcheng` | 风雨齐长城（224 页） |
+| `ZQ-S043` | `43-qichangcheng-manhua` | `20261202-zhangqiu-43-qichangcheng-manhua` | 齐长城漫话（120 页） |
 
 ## 2. 持续投递新材料的日常流程
 

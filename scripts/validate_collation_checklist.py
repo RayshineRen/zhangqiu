@@ -48,6 +48,15 @@ CANONICAL_BOOK_SLUGS: dict[str, str] = {
     "ZQ-S032": "32-zhangqiu-dangshi-dashiji-1949-1992",
     "ZQ-S033": "33-zhangqiu-weishengzhi",
     "ZQ-S034": "34-xiaer-wenming-xiangzihao",
+    "ZQ-S035": "35-chengziya-1934",
+    "ZQ-S036": "36-shengdi-zhiguang-chengziya",
+    "ZQ-S037": "37-lichu-dongfang-jiaojia",
+    "ZQ-S038": "38-jiqing-gaosu-zhangqiu-kaogu",
+    "ZQ-S039": "39-haidai-kaogu-05",
+    "ZQ-S040": "40-haidai-kaogu-07",
+    "ZQ-S041": "41-jinan-kaogu-tuji",
+    "ZQ-S042": "42-fengyu-qichangcheng",
+    "ZQ-S043": "43-qichangcheng-manhua",
 }
 
 AGENT_MODEL_MAP: dict[str, str] = {
@@ -302,6 +311,10 @@ def validate_record(
                         errors.append(
                             f"{c_pfx}.book_slug {cit['book_slug']!r} does not match canonical slug {CANONICAL_BOOK_SLUGS[sid]!r} for {sid}"
                         )
+                    elif sid.startswith("ZQ-S") and sid not in CANONICAL_BOOK_SLUGS:
+                        errors.append(
+                            f"{c_pfx}.source_id {sid!r} is not registered in CANONICAL_BOOK_SLUGS"
+                        )
                 if cit["source_layer"] not in set(cit_def["properties"]["source_layer"]["enum"]):
                     errors.append(f"{c_pfx}.source_layer invalid: {cit['source_layer']!r}")
                 for pg_field in ("physical_pages", "printed_pages"):
@@ -426,7 +439,8 @@ def validate_record(
 
     if forbid_private_ids:
         serialized = json.dumps(item, ensure_ascii=False)
-        if DRIVE_ID_RE.search(serialized):
+        known_slugs = set(CANONICAL_BOOK_SLUGS.values())
+        if any(m not in known_slugs for m in DRIVE_ID_RE.findall(serialized)):
             errors.append(f"{prefix}: private Google Drive file ID token detected in public fixture")
 
     return errors
