@@ -1,0 +1,1774 @@
+#!/usr/bin/env python3
+"""Loopback-only cited RAG Q&A and static preview server for AI 章丘 (pure Python stdlib)."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from dataclasses import dataclass
+from http import HTTPStatus
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+import math
+from pathlib import Path
+import re
+import socket
+import sqlite3
+import sys
+import threading
+from typing import Any
+from urllib.parse import urlsplit
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT = SCRIPT_DIR.parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from build_topic_pack import select_relevant_collations  # noqa: E402
+from catalog_specs import BOOK_CATALOG_SPECS, CANONICAL_BOOK_SLUGS  # noqa: E402
+from check_repo_boundary import FORBIDDEN_TEXT_PATTERNS  # noqa: E402
+from entity_aliases import (  # noqa: E402
+    CANONICAL_PLACE_ALIASES,
+    ENTITY_IDENTITY_ALIASES,
+    TOPIC_CLUSTER_EXPANSIONS,
+    expand_topic_terms,
+    normalize_place_name,
+)
+from merge_entry_shards import (  # noqa: E402
+    FORBIDDEN_SUBSTRINGS,
+    discover_default_collation_jsonl,
+    load_full_md_pages,
+)
+from validate_collation_checklist import DRIVE_ID_RE  # noqa: E402
+
+SERVICE_NAME = "zhangqiu-local-rag"
+ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+MAX_ASK_BODY_BYTES = 8 * 1024
+MAX_EXCERPT_CHARS = 160
+MAX_MATCHED_ENTRIES = 8
+MAX_PAGE_EVIDENCES = 6
+MAX_COLLATION_WARNINGS = 8
+ABSTENTION_TEXT = "现有已入库章丘文献中未检索到与该问题直接对应的页级证据，暂不作无依据推断。"
+
+ALLOWED_BOOK_SLUGS = frozenset(CANONICAL_BOOK_SLUGS.values())
+SLUG_TO_SOURCE_ID: dict[str, str] = {slug: sid for sid, slug in CANONICAL_BOOK_SLUGS.items()}
+DEFAULT_SPEC_TITLES: dict[str, str] = {
+    spec["source_id"]: str(spec.get("title") or spec["source_id"]) for spec in BOOK_CATALOG_SPECS
+}
+
+# Fallback chronological eras used only when site/data/eras.json is absent.
+DEFAULT_ERA_RANGES: dict[str, tuple[int, int]] = {
+    "prehistoric": (-6500, -1600),
+    "shang-zhou": (-1599, -222),
+    "qin-han": (-221, 220),
+    "weijin-suitang": (221, 907),
+    "song-jin-yuan": (908, 1367),
+    "ming": (1368, 1643),
+    "qing": (1644, 1911),
+    "republic": (1912, 1949),
+    "prc-1949-1985": (1950, 1985),
+    "contemporary": (1986, 2026),
+}
+
+MACRO_TERMS = frozenset({"章丘", "章丘县", "章丘市", "章丘区", "济南", "山东"})
+
+# Natural-language question intent synonyms (strictly bounded historical/cultural terminology).
+QUERY_INTENT_STRICT_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "县治": ("县治", "治所", "迁治"),
+    "治所": ("治所", "县治", "迁治"),
+    "迁治": ("迁治", "县治", "治所"),
+    "故迹": ("故迹", "故里", "故居", "里籍"),
+    "故里": ("故里", "故居", "里籍", "故迹"),
+    "故居": ("故居", "故里", "里籍", "故迹"),
+    "名泉": ("名泉", "泉群"),
+}
+QUERY_INTENT_CLUSTER_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "县治": ("旧章丘城", "高唐", "建置沿革", "县城"),
+    "治所": ("旧章丘城", "高唐", "建置沿革"),
+    "迁治": ("旧章丘城", "高唐", "建置沿革"),
+}
+
+STOP_PHRASES: tuple[str, ...] = (
+    "是什么关系",
+    "有什么关系",
+    "是怎么回事",
+    "是什么时候",
+    "什么时候",
+    "是什么原因",
+    "有哪些",
+    "有什么",
+    "有多少",
+    "哪几个",
+    "哪一年",
+    "多少年",
+    "是什么",
+    "什么是",
+    "在哪里",
+    "在哪儿",
+    "怎么样",
+    "为什么",
+    "是如何",
+    "有多长",
+    "有多高",
+    "有多大",
+    "有没有",
+    "哪年",
+    "何时",
+    "几年",
+    "怎么",
+    "如何",
+    "为何",
+    "哪里",
+    "哪儿",
+    "哪些",
+    "几个",
+    "什么",
+    "地方",
+    "关系",
+    "情况",
+    "关于",
+    "请问",
+    "介绍",
+    "一下",
+    "告诉",
+    "可以",
+    "能否",
+    "帮我",
+    "查询",
+    "检索",
+    "以及",
+    "还是",
+    "或者",
+    "这个",
+    "那个",
+    "这些",
+    "那些",
+    "多少",
+    "怎样",
+    "时候",
+    "资料",
+    "历史",
+    "记载",
+)
+STOP_CHARS = frozenset("的了吗呢啊吧呀与和及跟同在从到向被把将对为是有过着之于么啥哪谁几都也还就很最更请问查看")
+GENERIC_NOISE_TERMS = frozenset(
+    {
+        "中国",
+        "国家",
+        "发展",
+        "建设",
+        "建成",
+        "工作",
+        "文化",
+        "历史",
+        "地区",
+        "地方",
+        "年代",
+        "时期",
+        "传统",
+        "历代",
+        "古代",
+        "近代",
+        "现代",
+        "当代",
+        "兴起",
+        "起源",
+        "由来",
+        "变迁",
+        "海拔",
+        "高度",
+        "长度",
+    }
+)
+
+_STOP_PHRASES_RE = re.compile("|".join(re.escape(p) for p in sorted(STOP_PHRASES, key=len, reverse=True)))
+_PUNCT_RE = re.compile(r"[^\u3400-\u4dbf\u4e00-\u9fffA-Za-z0-9]+")
+_CJK_OR_ASCII_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+|[A-Za-z0-9]+")
+_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_MD_SYNTAX_RE = re.compile(r"[#*_`~>|]+")
+_WHITESPACE_RE = re.compile(r"\s+")
+_FORBIDDEN_SUBSTR_RE = re.compile("|".join(re.escape(s) for s in FORBIDDEN_SUBSTRINGS), re.IGNORECASE)
+_SENTENCE_BREAK_CHARS = frozenset("。！？；!?;")
+_CLAUSE_BREAK_CHARS = frozenset("。！？；，、,!?;:： ")
+
+
+@dataclass(frozen=True)
+class PageRecord:
+    doc_id: int
+    source_id: str
+    physical_page: int
+    clean_text: str
+
+
+@dataclass(frozen=True)
+class QueryPlan:
+    question: str
+    primary_terms: list[str]
+    alias_terms: list[str]
+    cluster_terms: list[str]
+    macro_terms: list[str]
+    expanded_terms: list[str]
+    focal_groups: list[set[str]]
+    has_recognized_domain_term: bool
+
+
+def validate_loopback_host(host: str) -> str:
+    """Enforce loopback-only binding; raise ValueError for any non-loopback host."""
+    cleaned = (host or "").strip().lower()
+    if cleaned not in ALLOWED_LOOPBACK_HOSTS:
+        raise ValueError(
+            f"Refusing to bind non-loopback host {host!r}; allowed hosts are {sorted(ALLOWED_LOOPBACK_HOSTS)}"
+        )
+    return cleaned
+
+
+def sanitize_page_text(raw_text: str) -> str:
+    """Strip markdown image refs, HTML tags, forbidden markers, and collapse whitespace."""
+    if not raw_text:
+        return ""
+    text = _MD_IMAGE_RE.sub(" ", raw_text)
+    text = _MD_LINK_RE.sub(r"\1", text)
+    text = _HTML_COMMENT_RE.sub(" ", text)
+    text = _HTML_TAG_RE.sub(" ", text)
+    for _label, pattern in FORBIDDEN_TEXT_PATTERNS:
+        text = pattern.sub(" ", text)
+    text = _FORBIDDEN_SUBSTR_RE.sub(" ", text)
+
+    def _scrub_drive_id(match: re.Match[str]) -> str:
+        tok = match.group(0)
+        return tok if tok in ALLOWED_BOOK_SLUGS else " "
+
+    text = DRIVE_ID_RE.sub(_scrub_drive_id, text)
+    text = _MD_SYNTAX_RE.sub(" ", text)
+    return _WHITESPACE_RE.sub(" ", text).strip()
+
+
+def tokenize_cjk_bigrams(text: str) -> list[str]:
+    """Tokenize mixed Chinese/ASCII text into CJK bigrams and lowercase ASCII words."""
+    tokens: list[str] = []
+    for match in _CJK_OR_ASCII_RE.finditer(text):
+        span = match.group(0)
+        if span[0] < "\u0080":
+            if len(span) >= 2:
+                tokens.append(span.lower())
+        else:
+            n = len(span)
+            if n == 1:
+                tokens.append(span)
+            else:
+                tokens.extend(span[i : i + 2] for i in range(n - 1))
+    return tokens
+
+
+def _term_to_fts_phrase(term: str) -> str | None:
+    toks = tokenize_cjk_bigrams(term)
+    if not toks:
+        return None
+    safe = [t.replace('"', "") for t in toks if t]
+    if not safe:
+        return None
+    return '"' + " ".join(safe) + '"'
+
+
+def _collect_known_lexicon() -> tuple[list[str], set[str]]:
+    """Build longest-first known place/entity/cluster lexicon from entity_aliases."""
+    terms: set[str] = set()
+    for head, variants in CANONICAL_PLACE_ALIASES.items():
+        if len(head) >= 2:
+            terms.add(head)
+        for v in variants:
+            if len(v) >= 2:
+                terms.add(v)
+    for head, variants in ENTITY_IDENTITY_ALIASES.items():
+        if len(head) >= 2:
+            terms.add(head)
+        for v in variants:
+            if len(v) >= 2:
+                terms.add(v)
+    for head, assocs in TOPIC_CLUSTER_EXPANSIONS.items():
+        if len(head) >= 2:
+            terms.add(head)
+        for a in assocs:
+            if len(a) >= 2:
+                terms.add(a)
+    for head in QUERY_INTENT_STRICT_SYNONYMS:
+        if len(head) >= 2:
+            terms.add(head)
+    ordered = sorted(terms, key=lambda s: (-len(s), s))
+    return ordered, terms
+
+
+def _strip_macro_edges(chunk: str) -> str:
+    cur = chunk
+    changed = True
+    while changed and len(cur) > 2:
+        changed = False
+        for macro in sorted(MACRO_TERMS, key=len, reverse=True):
+            if cur.startswith(macro) and len(cur) - len(macro) >= 2:
+                cur = cur[len(macro) :]
+                changed = True
+            elif cur.endswith(macro) and len(cur) - len(macro) >= 2:
+                cur = cur[: -len(macro)]
+                changed = True
+    return cur
+
+
+def _extract_cjk_keywords_from_span(span: str, known_in_span: list[str]) -> list[str]:
+    """Extract clean 2-4 char CJK keywords from a stop-word-stripped Chinese span."""
+    span = _strip_macro_edges(span)
+    if len(span) < 2 or span in MACRO_TERMS:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def _add(tok: str) -> None:
+        if 2 <= len(tok) <= 4 and tok not in MACRO_TERMS and tok not in seen:
+            seen.add(tok)
+            out.append(tok)
+
+    if 2 <= len(span) <= 4:
+        _add(span)
+        if len(span) == 4 and span not in known_in_span:
+            _add(span[:2])
+            _add(span[2:])
+        return out
+
+    # Subtract recognized entities first so residual words (e.g., 故迹 in 李清照故迹) emerge cleanly.
+    residual = span
+    for ent in sorted(known_in_span, key=len, reverse=True):
+        if ent in residual:
+            residual = residual.replace(ent, " ")
+    for piece in residual.split():
+        piece = _strip_macro_edges(piece)
+        n = len(piece)
+        if n < 2 or piece in MACRO_TERMS:
+            continue
+        if n <= 4:
+            _add(piece)
+            if n == 4:
+                _add(piece[:2])
+                _add(piece[2:])
+        else:
+            # Segment longer unrecognized CJK spans into 2-char chunks (+ tail pair if odd length).
+            for i in range(0, n - 1, 2):
+                _add(piece[i : i + 2])
+            if n % 2 == 1:
+                _add(piece[n - 2 : n])
+    return out
+
+
+def analyze_query(question: str, place_name: str | None = None) -> QueryPlan:
+    """Expand query terms via entity_aliases and extract natural-language CJK 2-4 char keywords."""
+    q = question.strip()
+    known_ordered, _known_set = _collect_known_lexicon()
+
+    primary_terms: list[str] = []
+    alias_terms: list[str] = []
+    cluster_terms: list[str] = []
+    macro_terms: list[str] = []
+    focal_groups: list[set[str]] = []
+    has_recognized = False
+
+    def _append_unique(target: list[str], value: str) -> None:
+        v = value.strip()
+        if v and v not in target:
+            target.append(v)
+
+    # 1. Direct entity_aliases expansion on whole query (and place_name if provided).
+    direct_all = expand_topic_terms(q, include_thematic_cluster=True)
+    direct_strict = expand_topic_terms(q, include_thematic_cluster=False)
+    for t in direct_strict:
+        if t == q:
+            continue
+        if t in MACRO_TERMS:
+            _append_unique(macro_terms, t)
+        else:
+            _append_unique(alias_terms, t)
+            has_recognized = True
+    for t in direct_all:
+        if t == q or t in direct_strict or t in MACRO_TERMS:
+            continue
+        _append_unique(cluster_terms, t)
+        has_recognized = True
+
+    # 2. Scan recognized places/entities/clusters embedded inside natural-language question.
+    recognized_hits: list[str] = []
+    for term in known_ordered:
+        if term not in q:
+            continue
+        if term in MACRO_TERMS:
+            _append_unique(macro_terms, term)
+            continue
+        # Avoid capturing shorter substrings already covered by a longer recognized entity unless distinct.
+        if any(term in longer and len(longer) > len(term) for longer in recognized_hits):
+            # Still allow distinct sub-concepts like 东平陵 inside 城子崖与东平陵 (not substring),
+            # while skipping 孟氏 inside 旧军孟氏 or 百脉泉 inside 百脉泉群 (already handled by canonicalization).
+            continue
+        recognized_hits.append(term)
+        has_recognized = True
+
+    if place_name and place_name.strip():
+        pn = place_name.strip()
+        pn_canon = normalize_place_name(pn)
+        if pn in MACRO_TERMS or pn_canon in MACRO_TERMS:
+            _append_unique(macro_terms, pn_canon)
+        else:
+            has_recognized = True
+            if pn not in recognized_hits:
+                recognized_hits.append(pn)
+
+    for hit in recognized_hits:
+        group: set[str] = set()
+        strict = expand_topic_terms(hit, include_thematic_cluster=False)
+        broad = expand_topic_terms(hit, include_thematic_cluster=True)
+        canon = normalize_place_name(hit)
+        for t in (hit, canon):
+            if t and t not in MACRO_TERMS:
+                _append_unique(primary_terms, t)
+                group.add(t)
+        for t in strict:
+            if t and t not in MACRO_TERMS:
+                if t not in primary_terms:
+                    _append_unique(alias_terms, t)
+                group.add(t)
+        for t in broad:
+            if t and t not in MACRO_TERMS and t not in primary_terms and t not in alias_terms:
+                _append_unique(cluster_terms, t)
+        if hit in QUERY_INTENT_STRICT_SYNONYMS:
+            for syn in QUERY_INTENT_STRICT_SYNONYMS[hit]:
+                if syn not in primary_terms:
+                    _append_unique(alias_terms, syn)
+                group.add(syn)
+            for cl in QUERY_INTENT_CLUSTER_SYNONYMS.get(hit, ()):
+                if cl not in primary_terms and cl not in alias_terms:
+                    _append_unique(cluster_terms, cl)
+        if group:
+            focal_groups.append(group)
+
+    # 3. Extract natural-language 2-4 char CJK keywords & ASCII tokens after stripping stop words.
+    stripped = _STOP_PHRASES_RE.sub(" ", q)
+    stripped = _PUNCT_RE.sub(" ", stripped)
+    # Split further on single-char Chinese function/particle words.
+    segments: list[str] = []
+    for raw_seg in stripped.split():
+        buf: list[str] = []
+        for ch in raw_seg:
+            if ch in STOP_CHARS:
+                if buf:
+                    segments.append("".join(buf))
+                    buf = []
+            else:
+                buf.append(ch)
+        if buf:
+            segments.append("".join(buf))
+
+    for seg in segments:
+        for match in _CJK_OR_ASCII_RE.finditer(seg):
+            token = match.group(0)
+            if token[0] < "\u0080":
+                if len(token) >= 2:
+                    _append_unique(primary_terms, token)
+                    focal_groups.append({token, token.lower()})
+                continue
+            if token in MACRO_TERMS:
+                _append_unique(macro_terms, token)
+                continue
+            extracted = _extract_cjk_keywords_from_span(token, recognized_hits)
+            for kw in extracted:
+                if kw in primary_terms or kw in alias_terms:
+                    continue
+                _append_unique(primary_terms, kw)
+                kw_group = {kw}
+                if kw in QUERY_INTENT_STRICT_SYNONYMS:
+                    has_recognized = True
+                    for syn in QUERY_INTENT_STRICT_SYNONYMS[kw]:
+                        if syn not in primary_terms:
+                            _append_unique(alias_terms, syn)
+                        kw_group.add(syn)
+                    for cl in QUERY_INTENT_CLUSTER_SYNONYMS.get(kw, ()):
+                        if cl not in primary_terms and cl not in alias_terms:
+                            _append_unique(cluster_terms, cl)
+                else:
+                    # Also check if extracted keyword triggers entity_aliases!
+                    kw_strict = expand_topic_terms(kw, include_thematic_cluster=False)
+                    kw_broad = expand_topic_terms(kw, include_thematic_cluster=True)
+                    if len(kw_strict) > 1 or len(kw_broad) > 1:
+                        has_recognized = True
+                    for t in kw_strict:
+                        if t != kw and t not in MACRO_TERMS:
+                            _append_unique(alias_terms, t)
+                            kw_group.add(t)
+                    for t in kw_broad:
+                        if t != kw and t not in MACRO_TERMS and t not in primary_terms and t not in alias_terms:
+                            _append_unique(cluster_terms, t)
+                focal_groups.append(kw_group)
+
+    # 4. If user ONLY queried a macro term (e.g., "章丘"), promote macro_terms into primary_terms.
+    if not primary_terms and macro_terms:
+        for m in macro_terms:
+            _append_unique(primary_terms, m)
+            for v in expand_topic_terms(m, include_thematic_cluster=False):
+                if v not in primary_terms:
+                    _append_unique(alias_terms, v)
+        focal_groups.append(set(primary_terms) | set(alias_terms))
+        has_recognized = True
+
+    # Deduplicate alias/cluster lists cleanly against higher-priority lists.
+    primary_set = set(primary_terms)
+    alias_terms = [t for t in alias_terms if t not in primary_set]
+    strict_set = primary_set | set(alias_terms)
+    cluster_terms = [t for t in cluster_terms if t not in strict_set]
+
+    expanded_terms: list[str] = []
+    for bucket in (primary_terms, alias_terms, cluster_terms, macro_terms):
+        for term in bucket:
+            if term not in expanded_terms:
+                expanded_terms.append(term)
+            if len(expanded_terms) >= 32:
+                break
+        if len(expanded_terms) >= 32:
+            break
+
+    return QueryPlan(
+        question=q,
+        primary_terms=primary_terms,
+        alias_terms=alias_terms,
+        cluster_terms=cluster_terms,
+        macro_terms=macro_terms,
+        expanded_terms=expanded_terms,
+        focal_groups=focal_groups,
+        has_recognized_domain_term=has_recognized,
+    )
+
+
+def build_bounded_excerpt(clean_text: str, highlight_terms: list[str], max_chars: int = MAX_EXCERPT_CHARS) -> str:
+    """Extract a concise, <= max_chars excerpt centered around the best matched term."""
+    if not clean_text:
+        return ""
+    if len(clean_text) <= max_chars:
+        return clean_text
+
+    lower_text = clean_text.lower()
+    hit_pos = -1
+    hit_len = 0
+    for term in highlight_terms:
+        if not term:
+            continue
+        pos = clean_text.find(term)
+        if pos == -1 and term.isascii():
+            pos = lower_text.find(term.lower())
+        if pos != -1:
+            hit_pos = pos
+            hit_len = len(term)
+            break
+
+    if hit_pos == -1:
+        hit_pos = 0
+
+    budget = max_chars - 2  # reserve up to 2 ellipsis chars
+    pre = min(44, budget // 3)
+    start = max(0, hit_pos - pre)
+    # Snap start slightly forward to a clean sentence/clause boundary when very close.
+    if start > 0:
+        for idx in range(start, min(hit_pos, start + 18)):
+            if clean_text[idx] in _SENTENCE_BREAK_CHARS:
+                start = idx + 1
+                break
+
+    end = min(len(clean_text), start + budget)
+    if end < len(clean_text) and end - hit_pos > hit_len + 12:
+        for idx in range(end, max(hit_pos + hit_len, end - 20), -1):
+            if clean_text[idx - 1] in _CLAUSE_BREAK_CHARS:
+                end = idx
+                break
+
+    snippet = clean_text[start:end].strip()
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(clean_text) else ""
+    combined = f"{prefix}{snippet}{suffix}"
+    if len(combined) > max_chars:
+        allowed = max_chars - len(prefix) - 1
+        combined = f"{prefix}{snippet[: max(1, allowed)].rstrip()}…"
+    return combined[:max_chars]
+
+
+class PageSearchIndex:
+    """In-memory SQLite FTS5 page index with automatic pure-Python Okapi BM25 fallback."""
+
+    def __init__(self, *, use_fts: bool = True) -> None:
+        self.pages: list[PageRecord] = []
+        self.indexed_book_ids: set[str] = set()
+        self.backend: str = "bm25_fallback"
+        self._conn: sqlite3.Connection | None = None
+        self._db_lock = threading.Lock()
+        self._postings: dict[str, list[tuple[int, int]]] = {}
+        self._doc_lengths: list[int] = []
+        self._avgdl: float = 0.0
+        self._doc_freq: Counter[str] = Counter()
+
+        if use_fts:
+            try:
+                conn = sqlite3.connect(":memory:", check_same_thread=False)
+                conn.execute("CREATE VIRTUAL TABLE pages_fts USING fts5(tokens, tokenize='unicode61')")
+                self._conn = conn
+                self.backend = "sqlite_fts5"
+            except sqlite3.OperationalError:
+                self._conn = None
+                self.backend = "bm25_fallback"
+
+    def close(self) -> None:
+        if self._conn is not None:
+            with self._db_lock:
+                self._conn.close()
+                self._conn = None
+
+    def build_from_parsed_root(
+        self,
+        parsed_root: Path | None,
+        *,
+        excluded_pages_by_source: dict[str, set[int]] | None = None,
+    ) -> None:
+        if parsed_root is None or not parsed_root.is_dir():
+            return
+        excluded_map = excluded_pages_by_source or {}
+        fts_rows: list[tuple[int, str]] = []
+
+        for book_dir in sorted(p for p in parsed_root.iterdir() if p.is_dir()):
+            md_path = book_dir / "full.md"
+            if not md_path.is_file():
+                continue
+            source_id, extra_excluded = self._resolve_book_meta(book_dir)
+            excluded_pages = set(excluded_map.get(source_id, set())) | extra_excluded
+            raw_pages = load_full_md_pages(md_path)
+            book_added = False
+
+            for page_no in sorted(raw_pages):
+                if page_no in excluded_pages:
+                    continue
+                cleaned = sanitize_page_text(raw_pages[page_no])
+                if len(cleaned) < 6:
+                    continue
+                tokens = tokenize_cjk_bigrams(cleaned)
+                if not tokens:
+                    continue
+                doc_id = len(self.pages) + 1
+                self.pages.append(
+                    PageRecord(
+                        doc_id=doc_id,
+                        source_id=source_id,
+                        physical_page=page_no,
+                        clean_text=cleaned,
+                    )
+                )
+                book_added = True
+
+                # Track token frequencies for IDF confidence & fallback BM25.
+                counts = Counter(tokens)
+                self._doc_freq.update(counts.keys())
+                if self._conn is not None:
+                    fts_rows.append((doc_id, " ".join(tokens)))
+                else:
+                    self._doc_lengths.append(len(tokens))
+                    for tok, tf in counts.items():
+                        self._postings.setdefault(tok, []).append((doc_id, tf))
+
+            if book_added:
+                self.indexed_book_ids.add(source_id)
+
+        if self._conn is not None and fts_rows:
+            with self._db_lock:
+                self._conn.executemany(
+                    "INSERT INTO pages_fts(rowid, tokens) VALUES (?, ?)",
+                    fts_rows,
+                )
+        elif self._doc_lengths:
+            self._avgdl = sum(self._doc_lengths) / len(self._doc_lengths)
+
+    @staticmethod
+    def _resolve_book_meta(book_dir: Path) -> tuple[str, set[int]]:
+        meta_path = book_dir / "metadata.json"
+        source_id = SLUG_TO_SOURCE_ID.get(book_dir.name)
+        extra_excluded: set[int] = set()
+        if meta_path.is_file():
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                if isinstance(meta, dict):
+                    meta_sid = meta.get("source_id")
+                    if isinstance(meta_sid, str) and meta_sid.strip():
+                        source_id = meta_sid.strip()
+                    excl = meta.get("excluded_from_knowledge_pages")
+                    if isinstance(excl, list):
+                        extra_excluded.update(
+                            p for p in excl if isinstance(p, int) and not isinstance(p, bool)
+                        )
+            except (OSError, json.JSONDecodeError):
+                pass
+        if not source_id:
+            source_id = book_dir.name
+        return source_id, extra_excluded
+
+    def _term_idf(self, term: str) -> float:
+        n_docs = max(len(self.pages), 1)
+        toks = tokenize_cjk_bigrams(term)
+        if not toks:
+            return 0.0
+        # Rare tokens in a phrase govern specificity.
+        min_df = min(self._doc_freq.get(t, 0) for t in toks)
+        return math.log(1.0 + (n_docs - min_df + 0.5) / (min_df + 0.5))
+
+    def search(
+        self,
+        plan: QueryPlan,
+        *,
+        place_variants: set[str] | None = None,
+        limit: int = MAX_PAGE_EVIDENCES,
+    ) -> list[tuple[PageRecord, float, list[str]]]:
+        """Return high-confidence ranked (PageRecord, positive_score, matched_terms) hits."""
+        if not self.pages:
+            return []
+        strict_terms = [t for t in (plan.primary_terms + plan.alias_terms) if len(t) >= 2]
+        if not strict_terms:
+            return []
+        cluster_terms = [t for t in plan.cluster_terms if len(t) >= 2]
+        search_terms = strict_terms[:16] + cluster_terms[:8]
+
+        raw_candidates: list[tuple[int, float]]
+        if self._conn is not None:
+            raw_candidates = self._search_fts5(search_terms, limit=max(60, limit * 12))
+        else:
+            raw_candidates = self._search_bm25_fallback(search_terms, limit=max(60, limit * 12))
+
+        if not raw_candidates:
+            return []
+
+        n_docs = len(self.pages)
+        non_generic_primaries = [t for t in plan.primary_terms if len(t) >= 2 and t not in GENERIC_NOISE_TERMS]
+        if not non_generic_primaries:
+            non_generic_primaries = [t for t in plan.primary_terms if len(t) >= 2]
+
+        scored_hits: list[tuple[float, PageRecord, list[str]]] = []
+        for doc_id, base_bm25 in raw_candidates:
+            page = self.pages[doc_id - 1]
+            text = page.clean_text
+            text_lower = text.lower()
+
+            def _contains(term: str) -> bool:
+                if term in text:
+                    return True
+                return term.isascii() and term.lower() in text_lower
+
+            matched_primary = [t for t in plan.primary_terms if len(t) >= 2 and _contains(t)]
+            matched_alias = [t for t in plan.alias_terms if len(t) >= 2 and _contains(t)]
+            matched_cluster = [t for t in cluster_terms if _contains(t)]
+            strict_hits = matched_primary + [t for t in matched_alias if t not in matched_primary]
+            if not strict_hits:
+                continue
+
+            # If place_name filter was requested, require page to mention that place or its aliases.
+            if place_variants and not any(_contains(pv) for pv in place_variants):
+                continue
+
+            # High-confidence abstention guard against incidental single-word collisions on OOD queries.
+            groups_hit = sum(1 for grp in plan.focal_groups if any(_contains(t) for t in grp))
+            if not plan.has_recognized_domain_term:
+                non_generic_hits = [t for t in matched_primary if t in non_generic_primaries]
+                if not non_generic_hits:
+                    continue
+                total_needed = len(non_generic_primaries)
+                coverage = len(non_generic_hits) / max(total_needed, 1)
+                best_hit_len = max(len(t) for t in non_generic_hits)
+                best_idf = max(self._term_idf(t) for t in non_generic_hits)
+                if total_needed >= 2 and len(non_generic_hits) < 2:
+                    # Single hit out of a multi-word unrecognized query -> reject unless an exact
+                    # 4+ char specific phrase matches with high rarity.
+                    min_idf = 4.0 if n_docs >= 100 else 0.5
+                    if best_hit_len < 4 or best_idf < min_idf or coverage < 0.4:
+                        continue
+                elif coverage < 0.5 and best_hit_len < 4:
+                    continue
+
+            specific_primary_hits = [t for t in matched_primary if t not in GENERIC_NOISE_TERMS]
+            generic_primary_hits = [t for t in matched_primary if t in GENERIC_NOISE_TERMS]
+            if not specific_primary_hits and not matched_alias:
+                continue
+
+            score = (
+                max(0.0, base_bm25)
+                + len(specific_primary_hits) * 4.5
+                + len(generic_primary_hits) * 1.0
+                + len(matched_alias) * 3.2
+                + min(len(matched_cluster), 4) * 1.2
+                + groups_hit * 5.0
+            )
+            if place_variants and any(_contains(pv) for pv in place_variants):
+                score += 6.0
+
+            highlight_order = specific_primary_hits + matched_alias + matched_cluster + generic_primary_hits
+            scored_hits.append((score, page, highlight_order))
+
+        scored_hits.sort(key=lambda tup: (-tup[0], tup[1].source_id, tup[1].physical_page))
+
+        # Diversify across sources (max 2 pages per book when >= 3 books have hits).
+        unique_books = {p.source_id for _, p, _ in scored_hits}
+        per_book_cap = 2 if len(unique_books) >= 3 else limit
+        per_book_counts: Counter[str] = Counter()
+        results: list[tuple[PageRecord, float, list[str]]] = []
+        for score, page, highlights in scored_hits:
+            if per_book_counts[page.source_id] >= per_book_cap:
+                continue
+            per_book_counts[page.source_id] += 1
+            results.append((page, score, highlights))
+            if len(results) >= limit:
+                break
+        return results
+
+    def _search_fts5(self, terms: list[str], *, limit: int) -> list[tuple[int, float]]:
+        phrases: list[str] = []
+        seen: set[str] = set()
+        for term in terms:
+            phrase = _term_to_fts_phrase(term)
+            if phrase and phrase not in seen:
+                seen.add(phrase)
+                phrases.append(phrase)
+        if not phrases or self._conn is None:
+            return []
+        match_expr = " OR ".join(phrases)
+        with self._db_lock:
+            try:
+                cur = self._conn.execute(
+                    "SELECT rowid, bm25(pages_fts) FROM pages_fts "
+                    "WHERE pages_fts MATCH ? ORDER BY bm25(pages_fts) LIMIT ?",
+                    (match_expr, limit),
+                )
+                rows = cur.fetchall()
+            except sqlite3.OperationalError:
+                return []
+        # SQLite FTS5 bm25() is negative (more negative = stronger match); invert to positive.
+        return [(int(rowid), max(0.01, -float(raw_bm25))) for rowid, raw_bm25 in rows]
+
+    def _search_bm25_fallback(self, terms: list[str], *, limit: int) -> list[tuple[int, float]]:
+        n_docs = len(self.pages)
+        if n_docs == 0:
+            return []
+        k1 = 1.5
+        b = 0.75
+        avgdl = self._avgdl or 1.0
+        scores: dict[int, float] = {}
+
+        for term in terms:
+            toks = tokenize_cjk_bigrams(term)
+            if not toks:
+                continue
+            # Intersect docs containing every token of the term.
+            posting_maps: list[dict[int, int]] = []
+            missing = False
+            for tok in toks:
+                plist = self._postings.get(tok)
+                if not plist:
+                    missing = True
+                    break
+                posting_maps.append(dict(plist))
+            if missing or not posting_maps:
+                continue
+            common_docs = set(posting_maps[0].keys())
+            for pmap in posting_maps[1:]:
+                common_docs &= pmap.keys()
+            if not common_docs:
+                continue
+
+            # Confirm literal substring match for multi-bigram phrases.
+            matched_docs: list[tuple[int, int]] = []
+            term_lower = term.lower()
+            is_ascii = term.isascii()
+            for doc_id in common_docs:
+                txt = self.pages[doc_id - 1].clean_text
+                if term in txt or (is_ascii and term_lower in txt.lower()):
+                    tf = min(pmap[doc_id] for pmap in posting_maps)
+                    matched_docs.append((doc_id, tf))
+            if not matched_docs:
+                continue
+
+            df = len(matched_docs)
+            idf = math.log(1.0 + (n_docs - df + 0.5) / (df + 0.5))
+            for doc_id, tf in matched_docs:
+                dl = self._doc_lengths[doc_id - 1]
+                denom = tf + k1 * (1.0 - b + b * (dl / avgdl))
+                bm25 = idf * ((tf * (k1 + 1.0)) / max(denom, 1e-6))
+                scores[doc_id] = scores.get(doc_id, 0.0) + max(0.01, bm25)
+
+        ranked = sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))
+        return ranked[:limit]
+
+
+class LocalRagEngine:
+    """In-memory cited RAG engine over entries, parsed pages, eras, and collation guardrails."""
+
+    def __init__(
+        self,
+        *,
+        site_dir: Path,
+        parsed_root: Path | None = None,
+        collation_path: Path | None = None,
+        entries_path: Path | None = None,
+        catalog_path: Path | None = None,
+        eras_path: Path | None = None,
+        use_fts: bool = True,
+    ) -> None:
+        self.site_dir = site_dir.resolve()
+        self.parsed_root = parsed_root.resolve() if parsed_root is not None else None
+        self.collation_path = collation_path.resolve() if collation_path is not None else None
+
+        self.catalog = self._load_catalog(catalog_path)
+        self.source_titles: dict[str, str] = dict(DEFAULT_SPEC_TITLES)
+        self.excluded_pages_by_source: dict[str, set[int]] = {}
+        for src in self.catalog.get("sources", []):
+            if not isinstance(src, dict):
+                continue
+            sid = src.get("source_id")
+            if not isinstance(sid, str) or not sid.strip():
+                continue
+            sid = sid.strip()
+            if src.get("title"):
+                self.source_titles[sid] = str(src["title"])
+            excl = src.get("excluded_from_knowledge_pages")
+            if isinstance(excl, list):
+                self.excluded_pages_by_source[sid] = {
+                    p for p in excl if isinstance(p, int) and not isinstance(p, bool)
+                }
+
+        self.entries: list[dict[str, Any]] = self._load_entries(entries_path)
+        self.eras: dict[str, tuple[int, int]] = self._load_eras(eras_path)
+        self.collation_items: list[dict[str, Any]] = self._load_collations(self.collation_path)
+
+        self.page_index = PageSearchIndex(use_fts=use_fts)
+        self.page_index.build_from_parsed_root(
+            self.parsed_root,
+            excluded_pages_by_source=self.excluded_pages_by_source,
+        )
+
+    def close(self) -> None:
+        self.page_index.close()
+
+    def _load_json_with_fallback(self, explicit: Path | None, local_name: str, public_name: str) -> Any:
+        candidates: list[Path] = []
+        if explicit is not None:
+            candidates.append(explicit)
+        else:
+            candidates.append(self.site_dir / "data" / local_name)
+            candidates.append(self.site_dir / "data" / public_name)
+        for path in candidates:
+            if path.is_file():
+                try:
+                    return json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+        return None
+
+    def _load_catalog(self, catalog_path: Path | None) -> dict[str, Any]:
+        payload = self._load_json_with_fallback(catalog_path, "catalog.local.json", "catalog.json")
+        return payload if isinstance(payload, dict) else {"sources": []}
+
+    def _load_entries(self, entries_path: Path | None) -> list[dict[str, Any]]:
+        payload = self._load_json_with_fallback(entries_path, "entries.local.json", "entries.json")
+        if isinstance(payload, dict) and isinstance(payload.get("entries"), list):
+            return [e for e in payload["entries"] if isinstance(e, dict)]
+        return []
+
+    def _load_eras(self, eras_path: Path | None) -> dict[str, tuple[int, int]]:
+        target = eras_path if eras_path is not None else (self.site_dir / "data" / "eras.json")
+        eras_map: dict[str, tuple[int, int]] = {}
+        if target.is_file():
+            try:
+                raw = json.loads(target.read_text(encoding="utf-8"))
+                items = raw.get("eras", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    eid = item.get("era_id")
+                    sy = item.get("start_year")
+                    ey = item.get("end_year")
+                    if (
+                        isinstance(eid, str)
+                        and eid.strip()
+                        and isinstance(sy, int)
+                        and not isinstance(sy, bool)
+                        and isinstance(ey, int)
+                        and not isinstance(ey, bool)
+                    ):
+                        eras_map[eid.strip()] = (sy, ey)
+            except (OSError, json.JSONDecodeError):
+                pass
+        if not eras_map:
+            return dict(DEFAULT_ERA_RANGES)
+        return eras_map
+
+    @staticmethod
+    def _load_collations(collation_path: Path | None) -> list[dict[str, Any]]:
+        if collation_path is None or not collation_path.is_file():
+            return []
+        items: list[dict[str, Any]] = []
+        for raw_line in collation_path.read_text(encoding="utf-8").splitlines():
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            try:
+                obj = json.loads(stripped)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict) or not obj.get("id"):
+                continue
+            if obj.get("item_type") == "index_or_seed_audit":
+                continue
+            items.append(obj)
+        return items
+
+    def health(self) -> dict[str, Any]:
+        return {
+            "ok": True,
+            "service": SERVICE_NAME,
+            "loopback_only": True,
+            "indexed_books": len(self.page_index.indexed_book_ids),
+            "indexed_pages": len(self.page_index.pages),
+            "loaded_entries": len(self.entries),
+            "collation_items": len(self.collation_items),
+        }
+
+    def _entry_matches_era(self, entry: dict[str, Any], era_id: str | None) -> bool:
+        if not era_id or era_id == "all":
+            return True
+        bounds = self.eras.get(era_id)
+        if bounds is None:
+            return False
+        era_start, era_end = bounds
+        sy = entry.get("start_year")
+        ey = entry.get("end_year")
+        has_sy = isinstance(sy, int) and not isinstance(sy, bool)
+        has_ey = isinstance(ey, int) and not isinstance(ey, bool)
+        if not has_sy and not has_ey:
+            return False
+        e_start = sy if has_sy else ey
+        e_end = ey if has_ey else sy
+        return e_start <= era_end and e_end >= era_start
+
+    @staticmethod
+    def _entry_matches_place(entry: dict[str, Any], place_variants: set[str]) -> bool:
+        if not place_variants:
+            return True
+        candidates: set[str] = set()
+        for key in ("place_names", "canonical_places", "search_aliases"):
+            for p in entry.get(key) or []:
+                if isinstance(p, str) and p.strip():
+                    candidates.add(p.strip())
+                    candidates.add(normalize_place_name(p.strip()))
+        for place_obj in entry.get("places") or []:
+            if isinstance(place_obj, dict) and place_obj.get("name"):
+                nm = str(place_obj["name"]).strip()
+                candidates.add(nm)
+                candidates.add(normalize_place_name(nm))
+        if candidates & place_variants:
+            return True
+        title_summary = f"{entry.get('title', '')} {entry.get('summary', '')}"
+        return any(pv in title_summary for pv in place_variants)
+
+    def _score_entry(
+        self,
+        entry: dict[str, Any],
+        plan: QueryPlan,
+        place_variants: set[str],
+    ) -> float:
+        title = str(entry.get("title") or "")
+        summary = str(entry.get("summary") or "")
+        body = str(entry.get("body") or "")
+        tags = " ".join(str(t) for t in (entry.get("tags") or []))
+        places = [str(p).strip() for p in (entry.get("place_names") or []) if str(p).strip()] + [
+            str(p).strip() for p in (entry.get("canonical_places") or []) if str(p).strip()
+        ]
+        places_set = set(places)
+        place_blob = " ".join(places)
+        full_blob = f"{title} {place_blob} {summary} {tags} {body}"
+        full_lower = full_blob.lower()
+
+        def _hit_in(term: str, haystack: str) -> bool:
+            if term in haystack:
+                return True
+            return term.isascii() and term.lower() in haystack.lower()
+
+        strict_terms = plan.primary_terms + plan.alias_terms
+        primary_set = set(plan.primary_terms)
+        has_specific_strict = any(t not in GENERIC_NOISE_TERMS for t in strict_terms if len(t) >= 2)
+        score = 0.0
+        matched_strict: list[str] = []
+        matched_specific_strict: list[str] = []
+
+        for term in strict_terms:
+            if len(term) < 2:
+                continue
+            is_generic = has_specific_strict and term in GENERIC_NOISE_TERMS
+            weight_scale = 0.2 if is_generic else (1.0 if term in primary_set else 0.78)
+            term_score = 0.0
+            if term in places_set:
+                term_score += 14.0
+            elif len(term) >= 3 and _hit_in(term, place_blob):
+                term_score += 8.0
+            if _hit_in(term, title):
+                term_score += 11.0
+            if _hit_in(term, summary) or _hit_in(term, tags):
+                if (
+                    term == "龙山"
+                    and "龙山文化" in summary
+                    and "龙山" not in places_set
+                    and "龙山镇" not in places_set
+                ):
+                    term_score += 2.0
+                else:
+                    term_score += 5.5
+            elif len(term) >= 3 and _hit_in(term, body):
+                term_score += 3.0
+            if term_score > 0:
+                matched_strict.append(term)
+                if not is_generic:
+                    matched_specific_strict.append(term)
+                score += term_score * weight_scale
+
+        if not matched_specific_strict:
+            # Allow pure cluster matches ONLY if query contained a recognized cluster entity
+            # (e.g. 百脉泉 -> 墨泉/漱玉泉 cards).
+            score = 0.0
+            if plan.has_recognized_domain_term and plan.cluster_terms:
+                for term in plan.cluster_terms:
+                    if term in places_set or _hit_in(term, title):
+                        score += 5.0
+                    elif len(term) >= 3 and (_hit_in(term, summary) or _hit_in(term, body)):
+                        score += 2.5
+                    elif len(term) == 2 and _hit_in(term, summary):
+                        score += 2.0
+            if score < 5.0:
+                return 0.0
+        else:
+            # Guard against OOD single-generic-word coincidence on entries too.
+            if not plan.has_recognized_domain_term:
+                non_generic_primaries = [
+                    t for t in plan.primary_terms if len(t) >= 2 and t not in GENERIC_NOISE_TERMS
+                ]
+                non_generic_hits = [t for t in matched_specific_strict if t in non_generic_primaries]
+                if not non_generic_hits:
+                    return 0.0
+                if len(non_generic_primaries) >= 2 and len(non_generic_hits) < 2:
+                    if max(len(t) for t in non_generic_hits) < 4 or score < 12.0:
+                        return 0.0
+
+            # Multi-concept diversity bonus when query asks about two topics (e.g. 城子崖 & 东平陵).
+            groups_hit = sum(
+                1
+                for grp in plan.focal_groups
+                if any((t in full_blob) or (t.isascii() and t.lower() in full_lower) for t in grp)
+            )
+            if groups_hit >= 2:
+                score += groups_hit * 12.0
+
+            for term in plan.cluster_terms:
+                if term in places_set or _hit_in(term, title):
+                    score += 2.0
+                elif _hit_in(term, summary):
+                    score += 1.0
+
+            if any(m in places_set or m in title for m in plan.macro_terms):
+                score += 1.0
+
+        if place_variants and (places_set & place_variants):
+            score += 6.0
+
+        return score if score >= 4.5 else 0.0
+
+    def _serialize_entry(self, entry: dict[str, Any]) -> dict[str, Any]:
+        citations_out: list[dict[str, Any]] = []
+        for cit in entry.get("citations") or []:
+            if not isinstance(cit, dict):
+                continue
+            sid = str(cit.get("source_id") or "")
+            cleaned_cit = {k: v for k, v in cit.items() if k != "anchor"}
+            cleaned_cit["source_title"] = self.source_titles.get(sid, sid)
+            citations_out.append(cleaned_cit)
+        return {
+            "entry_id": str(entry.get("entry_id") or ""),
+            "title": str(entry.get("title") or ""),
+            "summary": str(entry.get("summary") or ""),
+            "type": str(entry.get("type") or ""),
+            "record_type": str(entry.get("record_type") or "historical_record"),
+            "status": str(entry.get("status") or "draft"),
+            "verification_status": str(entry.get("verification_status") or "pending_review"),
+            "time_label": str(entry.get("time_label") or ""),
+            "start_year": entry.get("start_year"),
+            "end_year": entry.get("end_year"),
+            "place_names": [str(p) for p in (entry.get("place_names") or []) if str(p).strip()],
+            "citations": citations_out,
+        }
+
+    @staticmethod
+    def _format_collation_warning(item: dict[str, Any]) -> dict[str, str]:
+        principle = str(item.get("principle") or "")
+        topic = str(item.get("topic") or "")
+        vm = item.get("visible_mark_spec")
+        warning = ""
+        if principle == "P1" and isinstance(vm, dict):
+            err = str(vm.get("erroneous_reading") or "").strip()
+            prop = str(vm.get("proposed_reading") or "").strip()
+            target_sid = str(vm.get("target_source_id") or "").strip()
+            target_locus = str(vm.get("target_locus") or "").strip()
+            locus = " ".join(x for x in (target_sid, target_locus) if x)
+            if err or prop:
+                warning = f"P1 纠错留痕：{err} -> {prop}" + (f"（{locus}）" if locus else "")
+        if not warning:
+            action = str(item.get("proposed_action") or "").strip()
+            if not action:
+                labels = [
+                    str(v.get("label") or "").strip()
+                    for v in (item.get("variants") or [])[:2]
+                    if isinstance(v, dict) and v.get("label")
+                ]
+                action = "；".join(labels) if labels else topic
+            prefix = (
+                "P1 纠错留痕："
+                if principle == "P1"
+                else ("P2 歧说并存：" if principle == "P2" else "P3 同源线索：")
+            )
+            compact = _WHITESPACE_RE.sub(" ", action)
+            if len(compact) > 160:
+                compact = compact[:159] + "…"
+            warning = f"{prefix}{compact}" if not compact.startswith(principle) else compact
+        return {
+            "id": str(item.get("id") or ""),
+            "principle": principle,
+            "topic": topic,
+            "warning": warning,
+        }
+
+    @staticmethod
+    def _format_citation_tag(cit: dict[str, Any]) -> str:
+        sid = cit.get("source_id") or ""
+        pg = cit.get("physical_page")
+        if sid and isinstance(pg, int):
+            return f"[{sid} · 物理第 {pg} 页]"
+        return f"[{sid}]" if sid else ""
+
+    def _synthesize_answer(
+        self,
+        *,
+        matched_entries: list[dict[str, Any]],
+        page_evidences: list[dict[str, Any]],
+        collation_warnings: list[dict[str, str]],
+    ) -> tuple[list[dict[str, str]], str, str]:
+        blocks: list[dict[str, str]] = []
+
+        hist = [e for e in matched_entries if e["record_type"] == "historical_record"]
+        oral = [e for e in matched_entries if e["record_type"] == "oral_history"]
+        folk = [e for e in matched_entries if e["record_type"] == "folklore"]
+
+        def _entry_line(entry: dict[str, Any]) -> str:
+            cits = " ".join(
+                self._format_citation_tag(c)
+                for c in (entry.get("citations") or [])[:2]
+                if isinstance(c, dict)
+            )
+            time_part = f"（{entry['time_label']}）" if entry.get("time_label") else ""
+            return f"· {entry['title']}{time_part}：{entry['summary']} {cits}".strip()
+
+        if hist:
+            blocks.append(
+                {
+                    "heading": f"史料记载（historical_record · {len(hist)} 条）",
+                    "text": "\n".join(_entry_line(e) for e in hist[:5]),
+                }
+            )
+        if oral:
+            blocks.append(
+                {
+                    "heading": f"口述回忆（oral_history · {len(oral)} 条）",
+                    "text": "\n".join(_entry_line(e) for e in oral[:4]),
+                }
+            )
+        if folk:
+            blocks.append(
+                {
+                    "heading": f"民间传说与风物掌故（folklore · 非信史 · {len(folk)} 条）",
+                    "text": "以下内容属民间传说，仅供文化掌故参考，不作信史定论：\n"
+                    + "\n".join(_entry_line(e) for e in folk[:4]),
+                }
+            )
+        if page_evidences:
+            ev_lines = [
+                f"· 《{ev['source_title']}》[{ev['source_id']} · 物理第 {ev['physical_page']} 页]：{ev['excerpt']}"
+                for ev in page_evidences[:4]
+            ]
+            blocks.append(
+                {
+                    "heading": f"原书页级证据切片（{len(page_evidences)} 处）",
+                    "text": "\n".join(ev_lines),
+                }
+            )
+        if collation_warnings:
+            cl_lines = [f"· [{cw['id']} · {cw['principle']}] {cw['warning']}" for cw in collation_warnings[:4]]
+            blocks.append(
+                {
+                    "heading": f"跨卷校勘提示（{len(collation_warnings)} 条）",
+                    "text": "\n".join(cl_lines),
+                }
+            )
+
+        answer_text = "\n\n".join(f"【{b['heading']}】\n{b['text']}" for b in blocks)
+
+        notices: list[str] = []
+        if folk:
+            notices.append("包含民间传说（folklore）条目，仅供风物掌故参考，不作信史定论。")
+        if oral:
+            notices.append("包含口述回忆（oral_history）条目，阅读时建议与方志或档案文献互证。")
+        has_draft_or_unreviewed = any(
+            e.get("status") != "published" or e.get("verification_status") != "reviewed"
+            for e in matched_entries
+        )
+        if has_draft_or_unreviewed or (page_evidences and not matched_entries):
+            notices.append("当前结果含本地整理草稿或待复核原书页切片（尚未核对原书影像公开发布），请核对物理页码出处。")
+        record_type_notice = " ".join(notices)
+        return blocks, answer_text, record_type_notice
+
+    def ask(
+        self,
+        *,
+        question: str,
+        era_id: str | None = None,
+        place_name: str | None = None,
+        record_type: str | None = None,
+        max_citations: int | None = None,
+    ) -> dict[str, Any]:
+        q = question.strip()
+        era_clean = era_id.strip() if isinstance(era_id, str) and era_id.strip() else None
+        place_clean = place_name.strip() if isinstance(place_name, str) and place_name.strip() else None
+        rtype_clean = record_type.strip() if isinstance(record_type, str) and record_type.strip() else None
+        if rtype_clean == "all":
+            rtype_clean = None
+        if era_clean == "all":
+            era_clean = None
+
+        page_limit = MAX_PAGE_EVIDENCES
+        if isinstance(max_citations, int) and not isinstance(max_citations, bool):
+            page_limit = max(1, min(max_citations, MAX_PAGE_EVIDENCES))
+
+        plan = analyze_query(q, place_name=place_clean)
+        place_variants: set[str] = set()
+        if place_clean:
+            place_variants = set(expand_topic_terms(place_clean, include_thematic_cluster=False))
+            place_variants.add(normalize_place_name(place_clean))
+
+        # Score and filter knowledge entries.
+        scored_entries: list[tuple[float, dict[str, Any]]] = []
+        for entry in self.entries:
+            if rtype_clean and (entry.get("record_type") or "historical_record") != rtype_clean:
+                continue
+            if not self._entry_matches_era(entry, era_clean):
+                continue
+            if place_variants and not self._entry_matches_place(entry, place_variants):
+                continue
+            sc = self._score_entry(entry, plan, place_variants)
+            if sc > 0:
+                scored_entries.append((sc, entry))
+
+        scored_entries.sort(
+            key=lambda pair: (
+                -pair[0],
+                0 if isinstance(pair[1].get("start_year"), int) else 1,
+                pair[1].get("start_year") if isinstance(pair[1].get("start_year"), int) else 99999,
+                str(pair[1].get("entry_id") or ""),
+            )
+        )
+
+        # Ensure multi-concept questions (e.g., 城子崖 & 东平陵) surface cards for each focal group if available.
+        selected_raw_entries: list[dict[str, Any]] = []
+        if len(plan.focal_groups) >= 2 and len(scored_entries) > 1:
+            selected_ids: set[str] = set()
+            for _, entry in scored_entries[:4]:
+                eid = str(entry.get("entry_id") or "")
+                if eid not in selected_ids:
+                    selected_ids.add(eid)
+                    selected_raw_entries.append(entry)
+            for grp in plan.focal_groups:
+                if len(selected_raw_entries) >= MAX_MATCHED_ENTRIES:
+                    break
+                already = any(
+                    any(t in f"{e.get('title', '')} {e.get('summary', '')} {' '.join(e.get('place_names') or [])}" for t in grp)
+                    for e in selected_raw_entries
+                )
+                if not already:
+                    for _, entry in scored_entries:
+                        eid = str(entry.get("entry_id") or "")
+                        if eid in selected_ids:
+                            continue
+                        blob = f"{entry.get('title', '')} {entry.get('summary', '')} {' '.join(entry.get('place_names') or [])}"
+                        if any(t in blob for t in grp):
+                            selected_ids.add(eid)
+                            selected_raw_entries.append(entry)
+                            break
+            for _, entry in scored_entries:
+                if len(selected_raw_entries) >= MAX_MATCHED_ENTRIES:
+                    break
+                eid = str(entry.get("entry_id") or "")
+                if eid not in selected_ids:
+                    selected_ids.add(eid)
+                    selected_raw_entries.append(entry)
+        else:
+            selected_raw_entries = [entry for _, entry in scored_entries[:MAX_MATCHED_ENTRIES]]
+
+        matched_entries = [self._serialize_entry(e) for e in selected_raw_entries]
+
+        # Retrieve high-confidence page evidences from FTS5 / BM25 index.
+        raw_page_hits = self.page_index.search(plan, place_variants=place_variants, limit=page_limit)
+        page_evidences: list[dict[str, Any]] = []
+        for page, score, highlights in raw_page_hits:
+            excerpt = build_bounded_excerpt(page.clean_text, highlights, max_chars=MAX_EXCERPT_CHARS)
+            page_evidences.append(
+                {
+                    "source_id": page.source_id,
+                    "source_title": self.source_titles.get(page.source_id, page.source_id),
+                    "physical_page": page.physical_page,
+                    "excerpt": excerpt,
+                    "score": round(score, 4),
+                }
+            )
+
+        # Strict abstention when neither entries nor high-confidence page evidence exist.
+        if not matched_entries and not page_evidences:
+            return {
+                "ok": True,
+                "question": q,
+                "abstained": True,
+                "expanded_terms": plan.expanded_terms,
+                "answer_blocks": [],
+                "answer_text": ABSTENTION_TEXT,
+                "matched_entries": [],
+                "page_evidences": [],
+                "collation_warnings": [],
+                "record_type_notice": "",
+            }
+
+        # Select relevant cross-volume collation warnings (P1/P2/P3).
+        collation_terms = plan.primary_terms + plan.alias_terms
+        if not collation_terms:
+            collation_terms = plan.expanded_terms
+        relevant_cl = select_relevant_collations(self.collation_items, selected_raw_entries, collation_terms)
+        collation_warnings = [self._format_collation_warning(it) for it in relevant_cl[:MAX_COLLATION_WARNINGS]]
+
+        answer_blocks, answer_text, record_type_notice = self._synthesize_answer(
+            matched_entries=matched_entries,
+            page_evidences=page_evidences,
+            collation_warnings=collation_warnings,
+        )
+
+        return {
+            "ok": True,
+            "question": q,
+            "abstained": False,
+            "expanded_terms": plan.expanded_terms,
+            "answer_blocks": answer_blocks,
+            "answer_text": answer_text,
+            "matched_entries": matched_entries,
+            "page_evidences": page_evidences,
+            "collation_warnings": collation_warnings,
+            "record_type_notice": record_type_notice,
+        }
+
+
+class LoopbackHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+class LoopbackHTTPServerV6(LoopbackHTTPServer):
+    address_family = socket.AF_INET6
+
+
+def make_request_handler(
+    *,
+    engine: LocalRagEngine,
+    site_dir: Path,
+    quiet: bool = False,
+) -> type[SimpleHTTPRequestHandler]:
+    site_root_str = str(site_dir.resolve())
+
+    class LocalRagRequestHandler(SimpleHTTPRequestHandler):
+        extensions_map = {
+            **SimpleHTTPRequestHandler.extensions_map,
+            ".html": "text/html; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".js": "text/javascript; charset=utf-8",
+            ".mjs": "text/javascript; charset=utf-8",
+            ".json": "application/json; charset=utf-8",
+            ".geojson": "application/geo+json; charset=utf-8",
+            ".svg": "image/svg+xml",
+        }
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, directory=site_root_str, **kwargs)
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            if not quiet:
+                super().log_message(format, *args)
+
+        def end_headers(self) -> None:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            super().end_headers()
+
+        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:  # noqa: N802
+            path = urlsplit(self.path).path
+            if path == "/api/health":
+                self._send_json(HTTPStatus.OK, engine.health())
+                return
+            if path == "/api/ask":
+                self._send_json(
+                    HTTPStatus.METHOD_NOT_ALLOWED,
+                    {"ok": False, "error": "Use POST /api/ask with JSON payload."},
+                )
+                return
+            if path.startswith("/api/"):
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"Unknown endpoint: {path}"})
+                return
+            super().do_GET()
+
+        def do_POST(self) -> None:  # noqa: N802
+            path = urlsplit(self.path).path
+            if path == "/api/health":
+                self._send_json(
+                    HTTPStatus.METHOD_NOT_ALLOWED,
+                    {"ok": False, "error": "Use GET /api/health."},
+                )
+                return
+            if path != "/api/ask":
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"Unknown endpoint: {path}"})
+                return
+
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None:
+                self._send_json(
+                    HTTPStatus.LENGTH_REQUIRED,
+                    {"ok": False, "error": "Content-Length header is required."},
+                )
+                return
+            try:
+                content_length = int(raw_len)
+            except ValueError:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "Invalid Content-Length header."},
+                )
+                return
+            if content_length < 0:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "Negative Content-Length header."},
+                )
+                return
+            if content_length > MAX_ASK_BODY_BYTES:
+                self._send_json(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    {"ok": False, "error": f"Request body exceeds {MAX_ASK_BODY_BYTES} bytes limit."},
+                )
+                return
+
+            raw_body = self.rfile.read(content_length)
+            if len(raw_body) > MAX_ASK_BODY_BYTES:
+                self._send_json(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    {"ok": False, "error": f"Request body exceeds {MAX_ASK_BODY_BYTES} bytes limit."},
+                )
+                return
+
+            try:
+                req = json.loads(raw_body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": f"Invalid UTF-8 JSON body: {exc}"},
+                )
+                return
+
+            if not isinstance(req, dict):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "Request body must be a JSON object."},
+                )
+                return
+
+            question = req.get("question")
+            if not isinstance(question, str) or not question.strip():
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "Field 'question' must be a non-empty string."},
+                )
+                return
+
+            era_id = req.get("era_id")
+            if era_id is not None and not isinstance(era_id, str):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "Field 'era_id' must be a string or null."},
+                )
+                return
+
+            place_name = req.get("place_name")
+            if place_name is not None and not isinstance(place_name, str):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "Field 'place_name' must be a string or null."},
+                )
+                return
+
+            record_type = req.get("record_type")
+            if record_type is not None and not isinstance(record_type, str):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "Field 'record_type' must be a string or null."},
+                )
+                return
+
+            max_citations = req.get("max_citations")
+            if max_citations is not None and (
+                not isinstance(max_citations, int) or isinstance(max_citations, bool) or max_citations < 1
+            ):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "Field 'max_citations' must be a positive integer or null."},
+                )
+                return
+
+            response = engine.ask(
+                question=question,
+                era_id=era_id,
+                place_name=place_name,
+                record_type=record_type,
+                max_citations=max_citations,
+            )
+            self._send_json(HTTPStatus.OK, response)
+
+    return LocalRagRequestHandler
+
+
+def create_server(
+    *,
+    engine: LocalRagEngine,
+    site_dir: Path,
+    host: str = "127.0.0.1",
+    port: int = 8080,
+    quiet: bool = False,
+) -> LoopbackHTTPServer:
+    """Create a loopback-enforced ThreadingHTTPServer serving static site + cited RAG API."""
+    safe_host = validate_loopback_host(host)
+    handler_cls = make_request_handler(engine=engine, site_dir=site_dir, quiet=quiet)
+    server_cls = LoopbackHTTPServerV6 if safe_host == "::1" else LoopbackHTTPServer
+    return server_cls((safe_host, port), handler_cls)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Loopback bind host (only 127.0.0.1, localhost, ::1 allowed; default: 127.0.0.1)",
+    )
+    parser.add_argument("--port", type=int, default=8080, help="Port to bind (default: 8080)")
+    parser.add_argument("--site", type=Path, default=ROOT / "site", help="Static site directory")
+    parser.add_argument(
+        "--parsed-root",
+        type=Path,
+        default=ROOT / "data" / "private" / "drive_mirror" / "parsed",
+        help="Private MinerU parsed/<slug>/full.md directory",
+    )
+    parser.add_argument(
+        "--collation",
+        type=Path,
+        default=None,
+        help="Collation checklist JSONL (auto-discovered canonical path when omitted)",
+    )
+    parser.add_argument(
+        "--entries",
+        type=Path,
+        default=None,
+        help="Optional override path for entries JSON (default: site/data/entries.local.json -> entries.json)",
+    )
+    parser.add_argument(
+        "--catalog",
+        type=Path,
+        default=None,
+        help="Optional override path for catalog JSON (default: site/data/catalog.local.json -> catalog.json)",
+    )
+    parser.add_argument(
+        "--no-fts",
+        action="store_true",
+        help="Disable SQLite FTS5 and force pure-Python BM25 fallback index",
+    )
+    parser.add_argument("--quiet", action="store_true", help="Suppress per-request access logs")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+    args = parse_args(argv)
+    try:
+        safe_host = validate_loopback_host(args.host)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+    if not args.site.is_dir():
+        print(f"ERROR: Site directory not found: {args.site}", file=sys.stderr)
+        return 1
+
+    collation_path = args.collation or discover_default_collation_jsonl(ROOT)
+    engine = LocalRagEngine(
+        site_dir=args.site,
+        parsed_root=args.parsed_root,
+        collation_path=collation_path,
+        entries_path=args.entries,
+        catalog_path=args.catalog,
+        use_fts=not args.no_fts,
+    )
+    health = engine.health()
+    server = create_server(
+        engine=engine,
+        site_dir=args.site,
+        host=safe_host,
+        port=args.port,
+        quiet=args.quiet,
+    )
+    bound_host, bound_port = server.server_address[:2]
+    url_host = f"[{bound_host}]" if ":" in str(bound_host) else str(bound_host)
+    print(
+        f"[{SERVICE_NAME}] Listening on http://{url_host}:{bound_port}/?local=1 "
+        f"(backend={engine.page_index.backend}, books={health['indexed_books']}, "
+        f"pages={health['indexed_pages']}, entries={health['loaded_entries']}, "
+        f"collations={health['collation_items']})"
+    )
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down loopback RAG server.")
+    finally:
+        server.server_close()
+        engine.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -183,14 +183,49 @@ python3 scripts/merge_entry_shards.py \
   --validate-shard data/private/shards/ZQ-S001.entries.jsonl \
   --require-anchors
 
-# 2. 合并种子草稿与全部单书分片到本地预览库（自动剥离内部校验 anchor，自动做地名同义归并并挂接 ZQ-CL 校勘记）
+# 2. 合并种子草稿与全部单书分片到本地预览库（自动剥离内部校验 anchor，自动做地名同义归并、WGS84 坐标关联并挂接 ZQ-CL 校勘记）
 python3 scripts/merge_entry_shards.py \
   --catalog site/data/catalog.local.json \
   --parsed-root data/private/drive_mirror/parsed \
   --seed-entries data/private/drive_mirror/research/首批知识条目草稿.json \
   --shards-dir data/private/shards \
+  --gazetteer data/private/places_gazetteer.jsonl \
   --require-anchors \
   --output site/data/entries.local.json
+```
+
+### 标准地名 WGS84 坐标注册表（`places_registry.py`）与自动地理编码
+
+- `scripts/places_registry.py` 维护章丘境内（WGS84 边界 `117.15..117.75, 36.35..37.20`）的标准地名坐标表 `PLACES_REGISTRY`，覆盖现行 18 个镇街、历史并入镇乡、历代县治/郡治故城、考古遗址与古村落、泉群水系及齐长城关隘；宏观泛指的“章丘”明确不打伪坐标（`MACRO_UNPINNED_PLACES`）。
+- 可将注册表导出为本地私有地名表 JSONL，供人工校订或作为 `--gazetteer` 覆写源传入 `merge_entry_shards.py`：
+  ```bash
+  python3 scripts/places_registry.py --export data/private/places_gazetteer.jsonl
+  ```
+- `merge_entry_shards.py` 在 `enrich_entry_metadata(...)` 阶段自动调用 `resolve_entry_places(...)`（叠加可选 `--gazetteer` JSONL），为 `places[]` 为空的条目补齐带 `crs: "WGS84"`、`precision`、`evidence` 与 `location_note` 的坐标点位（已有手工 `places[]` 原样保留）；同时将跨年条目的 `time_precision: "year"` 规范为 `"range"`、计算 `span_years`，并在汇总日志中输出 `entries_with_coordinates` 与 `unique_geocoded_places`。
+
+## 本地回环循证问答与预览服务（`serve_local_rag.py`）
+
+`scripts/serve_local_rag.py` 基于纯 Python 3 标准库（`http.server`、`sqlite3`、`json`、`re`、`pathlib`，零额外 pip 依赖），复用 `entity_aliases.py` 与 `build_topic_pack.py`，在同一本地回环端口同时提供静态站点预览与只读页级循证检索接口：
+
+```bash
+# 默认仅监听 127.0.0.1:8080，启动后访问 http://127.0.0.1:8080/?local=1
+python3 scripts/serve_local_rag.py \
+  --host 127.0.0.1 \
+  --port 8080 \
+  --site site \
+  --parsed-root data/private/drive_mirror/parsed
+```
+
+| 参数 / 端点 | 说明 |
+| --- | --- |
+| `--host` / `--port` | 强制回环门禁：仅允许 `127.0.0.1`、`localhost`、`::1`，传入非回环地址（如 `0.0.0.0` 或局域网 IP）直接拒绝绑定并以退出码 `2` 结束 |
+| `--site` / `--parsed-root` / `--collation` | 静态站点目录、私有 MinerU `parsed/<slug>/full.md` 目录，以及自动探测或指定的规范校勘清单 JSONL；亦支持 `--no-fts` 强制切换纯 Python Okapi BM25 回退索引 |
+| `GET /api/health` | 返回只读服务健康状态与索引统计（`indexed_books`、`indexed_pages`、`loaded_entries`、`collation_items`），响应头固定携带 `X-Content-Type-Options: nosniff` 与 `Cache-Control: no-store` |
+| `POST /api/ask` | 请求体上限 `8 KiB`；支持 `question` 及可选 `era_id`（读取 `site/data/eras.json`）、`place_name`、`record_type`、`max_citations`。通过 CJK 关键词抽取与 `entity_aliases` 别名展开检索 `entries.local.json`（回退 `entries.json`）及内存 SQLite FTS5（CJK 二元切词 + 纯 Python BM25 自动回退）页级索引，自动跳过 `excluded_from_knowledge_pages`、剔除 Markdown 图片引用与私有来源标记、严格截断每条 `excerpt <= 160` 字、挂接 P1/P2 `collation_warnings`、分轨呈现 `historical_record`/`oral_history`/`folklore`，无直接证据时严格拒答（`abstained: true`） |
+
+```bash
+# 运行回环安全门禁、FTS5/BM25 检索、校勘警示、拒答与 127.0.0.1:0 实时 HTTP 往返测试
+python3 -m unittest tests/test_local_rag.py -v
 ```
 
 ## 渲染长期校勘总表与拼装写作选题素材包

@@ -1,0 +1,555 @@
+"""Unit and live loopback HTTP tests for scripts/serve_local_rag.py."""
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = ROOT / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+SPEC = importlib.util.spec_from_file_location("serve_local_rag", SCRIPTS_DIR / "serve_local_rag.py")
+RAG_MOD = importlib.util.module_from_spec(SPEC)
+sys.modules["serve_local_rag"] = RAG_MOD
+SPEC.loader.exec_module(RAG_MOD)
+
+
+def _http_json(url: str, *, method: str = "GET", payload: bytes | dict | None = None):
+    data: bytes | None = None
+    headers: dict[str, str] = {}
+    if isinstance(payload, dict):
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json; charset=utf-8"
+    elif isinstance(payload, bytes):
+        data = payload
+        headers["Content-Type"] = "application/json; charset=utf-8"
+    req = Request(url, data=data, headers=headers, method=method)
+    try:
+        with urlopen(req, timeout=5) as resp:
+            return resp.status, dict(resp.headers.items()), json.loads(resp.read().decode("utf-8"))
+    except HTTPError as err:
+        body = err.read().decode("utf-8")
+        return err.code, dict(err.headers.items()), json.loads(body)
+
+
+class LocalRagTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory(prefix="zq-local-rag-")
+        self.root = Path(self.tmp.name)
+        self.site_dir = self.root / "site"
+        (self.site_dir / "data").mkdir(parents=True)
+        (self.site_dir / "layers").mkdir(parents=True)
+        (self.site_dir / "index.html").write_text("<!doctype html><title>AI 章丘</title>", encoding="utf-8")
+        (self.site_dir / "layers" / "sample.geojson").write_text(
+            json.dumps({"type": "FeatureCollection", "features": []}),
+            encoding="utf-8",
+        )
+
+        # Synthetic eras.json matching Sprint 0 contract.
+        eras_payload = {
+            "schema_version": 1,
+            "eras": [
+                {
+                    "era_id": "prehistoric",
+                    "label": "史前文明",
+                    "short_label": "史前",
+                    "start_year": -6500,
+                    "end_year": -1600,
+                },
+                {
+                    "era_id": "qin-han",
+                    "label": "秦汉时期",
+                    "short_label": "秦汉",
+                    "start_year": -221,
+                    "end_year": 220,
+                },
+                {
+                    "era_id": "weijin-suitang",
+                    "label": "魏晋隋唐",
+                    "short_label": "隋唐",
+                    "start_year": 221,
+                    "end_year": 907,
+                },
+                {
+                    "era_id": "prc-1949-1985",
+                    "label": "建国至1985",
+                    "short_label": "1950-1985",
+                    "start_year": 1950,
+                    "end_year": 1985,
+                },
+            ],
+        }
+        (self.site_dir / "data" / "eras.json").write_text(
+            json.dumps(eras_payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+        # Synthetic catalog.local.json with excluded_from_knowledge_pages on ZQ-S001.
+        catalog_payload = {
+            "schema_version": 1,
+            "sources": [
+                {
+                    "source_id": "ZQ-S001",
+                    "title": "示例章丘县志",
+                    "page_count": 200,
+                    "public_fulltext": False,
+                    "excluded_from_knowledge_pages": [1, 2],
+                },
+                {
+                    "source_id": "ZQ-S005",
+                    "title": "示例章丘民间故事集",
+                    "page_count": 80,
+                    "public_fulltext": False,
+                },
+                {
+                    "source_id": "ZQ-S023",
+                    "title": "示例旧军孟氏文史",
+                    "page_count": 120,
+                    "public_fulltext": False,
+                },
+            ],
+        }
+        (self.site_dir / "data" / "catalog.local.json").write_text(
+            json.dumps(catalog_payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+        # Synthetic entries.local.json spanning historical_record, oral_history, folklore.
+        entries_payload = {
+            "schema_version": 1,
+            "entries": [
+                {
+                    "entry_id": "syn-seat-migration-596",
+                    "title": "北齐高唐迁治女郎山与隋开皇十六年改名章丘县",
+                    "summary": "北齐天保七年高唐县治迁至女郎山南旧章丘城（今绣惠），隋开皇十六年（596）改称章丘县；1958年县治再迁明水。",
+                    "body": "合成测试正文：记载章丘历代县治迁徙与治所演变。",
+                    "type": "建置沿革",
+                    "record_type": "historical_record",
+                    "status": "draft",
+                    "verification_status": "source_checked",
+                    "time_label": "北齐至1958年",
+                    "start_year": 556,
+                    "end_year": 596,
+                    "time_precision": "range",
+                    "place_names": ["绣惠", "女郎山", "明水"],
+                    "canonical_places": ["绣惠", "女郎山", "明水"],
+                    "places": [],
+                    "citations": [
+                        {
+                            "source_id": "ZQ-S001",
+                            "physical_page": 90,
+                            "printed_page": None,
+                            "section": "建置沿革",
+                            "anchor": "高唐县改名章丘县",
+                        }
+                    ],
+                    "uncertainties": ["合成测试条目，待影像核验。"],
+                },
+                {
+                    "entry_id": "syn-chengziya-dongpingling",
+                    "title": "城子崖龙山遗址与汉代东平陵故城空间关系",
+                    "summary": "城子崖遗址位于东平陵故城西南约二公里处，东平陵为西汉济南郡治所与铁官驻地。",
+                    "body": "合成测试正文：城子崖龙山文化黑陶遗址紧邻平陵城遗址。",
+                    "type": "遗址考古",
+                    "record_type": "historical_record",
+                    "status": "draft",
+                    "verification_status": "source_checked",
+                    "time_label": "龙山至西汉",
+                    "start_year": -200,
+                    "end_year": 200,
+                    "time_precision": "range",
+                    "place_names": ["城子崖", "东平陵"],
+                    "canonical_places": ["城子崖", "东平陵"],
+                    "places": [],
+                    "citations": [
+                        {
+                            "source_id": "ZQ-S001",
+                            "physical_page": 112,
+                            "printed_page": None,
+                            "section": "文物古迹",
+                        }
+                    ],
+                    "uncertainties": ["合成测试条目。"],
+                },
+                {
+                    "entry_id": "syn-baimai-folklore",
+                    "title": "百脉泉群珍珠涌与民间传说",
+                    "summary": "相传明水百脉泉与墨泉、漱玉泉泉眼相通，民间流传龙王点泉的动人传说。",
+                    "body": "合成测试民间故事正文：属于风物掌故与口耳传说。",
+                    "type": "民间传说",
+                    "record_type": "folklore",
+                    "status": "draft",
+                    "verification_status": "source_checked",
+                    "time_label": "年代待考",
+                    "start_year": None,
+                    "end_year": None,
+                    "time_precision": "unknown",
+                    "place_names": ["百脉泉", "明水"],
+                    "canonical_places": ["百脉泉", "明水"],
+                    "places": [],
+                    "citations": [
+                        {
+                            "source_id": "ZQ-S005",
+                            "physical_page": 18,
+                            "printed_page": None,
+                            "section": "名泉传说",
+                        }
+                    ],
+                    "uncertainties": ["民间传说，不作信史定论。"],
+                },
+                {
+                    "entry_id": "syn-jiujun-oral",
+                    "title": "旧军孟氏瑞蚨祥商帮口述回忆",
+                    "summary": "据旧军老店员口述，孟氏祥字号以瑞蚨祥、谦祥益闻名京津济青，讲究货真价实。",
+                    "body": "合成口述史正文：记述旧军孟氏祥字号兴起与经营规矩。",
+                    "type": "商帮口述",
+                    "record_type": "oral_history",
+                    "status": "draft",
+                    "verification_status": "source_checked",
+                    "time_label": "清末民国",
+                    "start_year": 1893,
+                    "end_year": 1937,
+                    "time_precision": "range",
+                    "place_names": ["旧军"],
+                    "canonical_places": ["旧军"],
+                    "places": [],
+                    "citations": [
+                        {
+                            "source_id": "ZQ-S023",
+                            "physical_page": 34,
+                            "printed_page": None,
+                            "section": "口述回忆",
+                        }
+                    ],
+                    "uncertainties": ["口述史需与商号档案互证。"],
+                },
+            ],
+        }
+        (self.site_dir / "data" / "entries.local.json").write_text(
+            json.dumps(entries_payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+        # Synthetic parsed full.md files.
+        self.parsed_root = self.root / "parsed"
+        s001_dir = self.parsed_root / "02-zhangqiu-xianzhi-1992"
+        s001_dir.mkdir(parents=True)
+        long_padding = "章丘建置沿革源远流长，历代郡县分合详载于志书典籍。" * 25
+        (s001_dir / "full.md").write_text(
+            "\n".join(
+                [
+                    "<!-- page: 1 -->",
+                    "文件转换说明页 禁用加密测试暗语 绝不能进入索引库",
+                    "<!-- page: 2 -->",
+                    "版权扫描页 绝不能返回的高唐县县治目录杂项",
+                    "<!-- page: 90 -->",
+                    "![县治迁徙图](images/map_seat.jpg)",
+                    "Downloaded via z-library.sk sample watermark.",
+                    f"{long_padding} 北齐天保七年，高唐县治迁至女郎山南旧章丘城（今绣惠）。"
+                    f"隋开皇十六年（596年）高唐县改名章丘县。1958年县治由绣惠迁至明水镇。{long_padding}",
+                    "<!-- page: 112 -->",
+                    "城子崖遗址位于东平陵故城西南约二公里处，东平陵为汉代济南郡治所，出土龙山黑陶与铁官遗迹。",
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        s005_dir = self.parsed_root / "05-zhangqiu-minjian-gushi-100"
+        s005_dir.mkdir(parents=True)
+        (s005_dir / "full.md").write_text(
+            "<!-- page: 18 -->\n相传明水百脉泉群百脉沸腾，墨泉、梅花泉、漱玉泉皆为名泉，并与李清照故迹相传甚广。\n",
+            encoding="utf-8",
+        )
+
+        s023_dir = self.parsed_root / "23-zhangqiu-wenshi-04"
+        s023_dir.mkdir(parents=True)
+        (s023_dir / "full.md").write_text(
+            "<!-- page: 34 -->\n旧军孟氏以布业起家，陆续在济南、北京开设瑞蚨祥、谦祥益等祥字号老店。\n",
+            encoding="utf-8",
+        )
+
+        # Synthetic collation checklist JSONL with P1, P2, and ignored index_or_seed_audit.
+        self.collation_path = self.root / "collation.jsonl"
+        collation_records = [
+            {
+                "schema_version": 1,
+                "id": "ZQ-CL-901",
+                "item_type": "variant_conflict",
+                "principle": "P1",
+                "topic": "章丘置县周年算术排印误差（1398年实为1396年）",
+                "entities": ["章丘县", "高唐县", "县治", "绣惠"],
+                "volumes_involved": ["ZQ-S001"],
+                "variants": [{"label": "原书误作1398年", "summary": "算术多算二年", "record_layer": "compiled"}],
+                "proposed_action": "保留原文并显式订正为1396年。",
+                "visible_mark_spec": {
+                    "erroneous_reading": "1398年",
+                    "proposed_reading": "1396年（596年至1992年）",
+                    "target_source_id": "ZQ-S001",
+                    "target_locus": "p.90",
+                },
+            },
+            {
+                "schema_version": 1,
+                "id": "ZQ-CL-902",
+                "item_type": "variant_conflict",
+                "principle": "P2",
+                "topic": "隋改高唐县为章丘县年份异说（开皇十六年596 vs 十八年598）",
+                "entities": ["高唐县", "章丘县", "女郎山", "县治"],
+                "volumes_involved": ["ZQ-S001"],
+                "variants": [
+                    {"label": "主流方志作596年", "summary": "开皇十六年改名", "record_layer": "official"},
+                    {"label": "古志异文作598年", "summary": "开皇十八年改名", "record_layer": "compiled"},
+                ],
+                "proposed_action": "按P2两说并存交代。",
+                "visible_mark_spec": None,
+            },
+            {
+                "schema_version": 1,
+                "id": "ZQ-CL-999",
+                "item_type": "index_or_seed_audit",
+                "principle": "P3",
+                "topic": "高唐县内部审计项（不应暴露）",
+                "entities": ["高唐县", "县治"],
+                "volumes_involved": ["ZQ-S001"],
+                "variants": [],
+                "proposed_action": "内部审计项。",
+                "visible_mark_spec": None,
+            },
+        ]
+        self.collation_path.write_text(
+            "\n".join(json.dumps(r, ensure_ascii=False) for r in collation_records) + "\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _make_engine(self, *, use_fts: bool = True):
+        return RAG_MOD.LocalRagEngine(
+            site_dir=self.site_dir,
+            parsed_root=self.parsed_root,
+            collation_path=self.collation_path,
+            use_fts=use_fts,
+        )
+
+    def test_loopback_bind_guard_rejects_non_loopback_hosts(self) -> None:
+        for allowed in ("127.0.0.1", "localhost", "::1"):
+            self.assertEqual(RAG_MOD.validate_loopback_host(allowed), allowed)
+
+        for forbidden in ("0.0.0.0", "192.168.1.1", "::", "10.0.0.5", "example.com", ""):
+            with self.assertRaises(ValueError):
+                RAG_MOD.validate_loopback_host(forbidden)
+
+        engine = self._make_engine()
+        try:
+            with self.assertRaises(ValueError):
+                RAG_MOD.create_server(engine=engine, site_dir=self.site_dir, host="0.0.0.0", port=0, quiet=True)
+            with self.assertRaises(ValueError):
+                RAG_MOD.create_server(engine=engine, site_dir=self.site_dir, host="192.168.1.1", port=0, quiet=True)
+        finally:
+            engine.close()
+
+        self.assertEqual(RAG_MOD.main(["--host", "0.0.0.0", "--site", str(self.site_dir)]), 2)
+        self.assertEqual(RAG_MOD.main(["--host", "192.168.1.1", "--site", str(self.site_dir)]), 2)
+
+    def test_excluded_pages_skipped_and_excerpt_sanitized_and_capped(self) -> None:
+        for use_fts in (True, False):
+            with self.subTest(use_fts=use_fts):
+                engine = self._make_engine(use_fts=use_fts)
+                try:
+                    health = engine.health()
+                    # ZQ-S001 pages 1 & 2 are excluded -> only pages 90, 112 (ZQ-S001), 18 (ZQ-S005), 34 (ZQ-S023) = 4 pages.
+                    self.assertEqual(health["indexed_books"], 3)
+                    self.assertEqual(health["indexed_pages"], 4)
+                    self.assertEqual(health["loaded_entries"], 4)
+                    self.assertEqual(health["collation_items"], 2)  # excludes index_or_seed_audit
+
+                    # Query matching excluded page 1 text must abstain completely.
+                    excl_res = engine.ask(question="禁用加密测试暗语是什么？")
+                    self.assertTrue(excl_res["abstained"])
+                    self.assertEqual(excl_res["page_evidences"], [])
+
+                    # Query matching long page 90 must sanitize image/private marker and cap excerpt <= 160 chars.
+                    seat_res = engine.ask(question="章丘历代县治迁徙过哪几个地方？")
+                    self.assertFalse(seat_res["abstained"])
+                    self.assertTrue(seat_res["matched_entries"])
+                    self.assertTrue(seat_res["page_evidences"])
+                    for ev in seat_res["page_evidences"]:
+                        self.assertNotIn((ev["source_id"], ev["physical_page"]), {("ZQ-S001", 1), ("ZQ-S001", 2)})
+                        self.assertLessEqual(len(ev["excerpt"]), 160)
+                        self.assertNotIn("![", ev["excerpt"])
+                        self.assertNotIn("z-library", ev["excerpt"].lower())
+                        self.assertGreater(ev["score"], 0)
+                    # Verify source_title attached and internal anchor stripped from citations.
+                    first_cit = seat_res["matched_entries"][0]["citations"][0]
+                    self.assertEqual(first_cit["source_title"], "示例章丘县志")
+                    self.assertNotIn("anchor", first_cit)
+                finally:
+                    engine.close()
+
+    def test_collation_p1_p2_warnings_and_folklore_notice(self) -> None:
+        engine = self._make_engine()
+        try:
+            seat_res = engine.ask(question="章丘历代县治迁徙过哪几个地方？")
+            warnings = seat_res["collation_warnings"]
+            ids = [w["id"] for w in warnings]
+            self.assertIn("ZQ-CL-901", ids)
+            self.assertIn("ZQ-CL-902", ids)
+            self.assertNotIn("ZQ-CL-999", ids)
+            p1 = next(w for w in warnings if w["id"] == "ZQ-CL-901")
+            self.assertEqual(p1["principle"], "P1")
+            self.assertIn("1398年 -> 1396年", p1["warning"])
+            # P1 must precede P2.
+            self.assertLess(ids.index("ZQ-CL-901"), ids.index("ZQ-CL-902"))
+
+            folk_res = engine.ask(question="百脉泉群有哪些名泉与民间传说？")
+            self.assertFalse(folk_res["abstained"])
+            self.assertIn("民间传说", folk_res["record_type_notice"])
+            self.assertIn("草稿", folk_res["record_type_notice"])
+            self.assertTrue(any("folklore" in blk["heading"] for blk in folk_res["answer_blocks"]))
+
+            # Test filters: era_id, place_name, record_type, max_citations.
+            era_res = engine.ask(question="城子崖与东平陵是什么关系？", era_id="qin-han", max_citations=1)
+            self.assertFalse(era_res["abstained"])
+            self.assertEqual([e["entry_id"] for e in era_res["matched_entries"]], ["syn-chengziya-dongpingling"])
+            self.assertLessEqual(len(era_res["page_evidences"]), 1)
+
+            oral_res = engine.ask(question="旧军孟氏祥字号如何兴起？", place_name="旧军镇", record_type="oral_history")
+            self.assertFalse(oral_res["abstained"])
+            self.assertEqual([e["entry_id"] for e in oral_res["matched_entries"]], ["syn-jiujun-oral"])
+            self.assertIn("口述回忆", oral_res["record_type_notice"])
+        finally:
+            engine.close()
+
+    def test_strict_abstention_on_out_of_domain_queries(self) -> None:
+        engine = self._make_engine()
+        try:
+            for ood_q in ("火星殖民地量子引力黑洞怎么建？", "章丘外星人飞碟基地在哪里？"):
+                res = engine.ask(question=ood_q)
+                self.assertTrue(res["ok"])
+                self.assertTrue(res["abstained"])
+                self.assertEqual(res["answer_blocks"], [])
+                self.assertEqual(res["answer_text"], RAG_MOD.ABSTENTION_TEXT)
+                self.assertEqual(res["matched_entries"], [])
+                self.assertEqual(res["page_evidences"], [])
+                self.assertEqual(res["collation_warnings"], [])
+        finally:
+            engine.close()
+
+    def test_live_loopback_http_roundtrip_and_body_limit(self) -> None:
+        engine = self._make_engine()
+        server = RAG_MOD.create_server(engine=engine, site_dir=self.site_dir, host="127.0.0.1", port=0, quiet=True)
+        port = server.server_address[1]
+        base_url = f"http://127.0.0.1:{port}"
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            # 1. GET /api/health
+            status, headers, body = _http_json(f"{base_url}/api/health")
+            self.assertEqual(status, 200)
+            self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(headers.get("Cache-Control"), "no-store")
+            self.assertIn("application/json", headers.get("Content-Type", ""))
+            self.assertEqual(
+                body,
+                {
+                    "ok": True,
+                    "service": "zhangqiu-local-rag",
+                    "loopback_only": True,
+                    "indexed_books": 3,
+                    "indexed_pages": 4,
+                    "loaded_entries": 4,
+                    "collation_items": 2,
+                },
+            )
+
+            # 2. POST /api/ask grounded roundtrip
+            status, headers, ask_body = _http_json(
+                f"{base_url}/api/ask",
+                method="POST",
+                payload={
+                    "question": "城子崖与东平陵是什么关系？",
+                    "era_id": None,
+                    "place_name": None,
+                    "record_type": None,
+                    "max_citations": 3,
+                },
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(headers.get("Cache-Control"), "no-store")
+            expected_keys = {
+                "ok",
+                "question",
+                "abstained",
+                "expanded_terms",
+                "answer_blocks",
+                "answer_text",
+                "matched_entries",
+                "page_evidences",
+                "collation_warnings",
+                "record_type_notice",
+            }
+            self.assertEqual(set(ask_body.keys()), expected_keys)
+            self.assertTrue(ask_body["ok"])
+            self.assertFalse(ask_body["abstained"])
+            self.assertTrue(ask_body["answer_blocks"])
+            self.assertTrue(ask_body["matched_entries"])
+            self.assertTrue(ask_body["page_evidences"])
+
+            # 3. POST /api/ask out-of-domain abstention
+            status, _headers, ood_body = _http_json(
+                f"{base_url}/api/ask",
+                method="POST",
+                payload={"question": "木星冰卫星深海探测器何时发射？"},
+            )
+            self.assertEqual(status, 200)
+            self.assertTrue(ood_body["abstained"])
+            self.assertEqual(ood_body["answer_blocks"], [])
+            self.assertEqual(ood_body["answer_text"], RAG_MOD.ABSTENTION_TEXT)
+
+            # 4. POST /api/ask body size limit (> 8 KiB)
+            oversized = json.dumps({"question": "章丘" * 3000}, ensure_ascii=False).encode("utf-8")
+            self.assertGreater(len(oversized), RAG_MOD.MAX_ASK_BODY_BYTES)
+            status, headers, err_body = _http_json(f"{base_url}/api/ask", method="POST", payload=oversized)
+            self.assertEqual(status, 413)
+            self.assertFalse(err_body["ok"])
+            self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+
+            # 5. Bad requests & wrong methods
+            status, _, bad_body = _http_json(f"{base_url}/api/ask", method="POST", payload={"question": "   "})
+            self.assertEqual(status, 400)
+            self.assertFalse(bad_body["ok"])
+
+            status, _, method_body = _http_json(f"{base_url}/api/ask", method="GET")
+            self.assertEqual(status, 405)
+            self.assertFalse(method_body["ok"])
+
+            # 6. Static file serving (index, eras.json, geojson)
+            with urlopen(f"{base_url}/data/eras.json", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+                eras_data = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(len(eras_data["eras"]), 4)
+
+            with urlopen(f"{base_url}/layers/sample.geojson", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                geo = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(geo["type"], "FeatureCollection")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+            engine.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
