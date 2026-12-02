@@ -55,9 +55,11 @@
 
 ## 链接和照片
 
-链接可直接写进 `.txt`、`.md`、Google Doc 或 [`templates/link-inbox.md`](../templates/link-inbox.md) 的副本。先记录精确 URL、标题、收集日期和用户备注，再获取可访问正文与来源信息。无法访问时标 `unavailable`，不能仅凭标题补正文；付费或登录限制交由用户提供有权使用的内容。
+链接可直接写进 `.txt`、`.md`、Google Doc 或 [`templates/link-inbox.md`](../templates/link-inbox.md) 的副本。先记录精确 URL、标题、收集日期、拍摄/发生年代与用户备注，再获取可访问正文与来源信息。无法访问时标 `unavailable`，不能仅凭标题补正文；付费或登录限制交由用户提供有权使用的内容。
 
 照片先保留原图与拍摄时间/地点（若用户提供），不从人脸或背景猜私人身份。识别文字、图注、裁剪图与原件分别保存。是否用于网站由公开字段控制。
+
+音视频与抖音/B 站图文素材须执行“三查 + 专名热词转写 + 预挂接”流程：投料按 `(platform, video_id)`、规范化 URL 与关键帧 dHash 去重；使用 `scripts/transcribe_zhangqiu_media.py` 加载源自 `scripts/entity_aliases.py` 与章丘专名库的 Whisper `hotwords` 及 `initial_prompt` 执行转写与留痕同音校对（原始识别文本保留在 `raw_text`）；对 `is_image_note` 图文轮播配乐或纯 BGM 视频强制隔离至 `bgm_raw_segments`，避免将歌曲歌词/网络热梗误入逐字稿；同步在私有区生成 `data/private/media/media_manifest.jsonl` 记录三查结论、`captured_year`、`canonical_places` 与候选条目挂接关系，并默认保持 `license="copyrighted_reference_only"` / `public_status="not_cleared"`。
 
 ## 从材料变成知识条目
 
