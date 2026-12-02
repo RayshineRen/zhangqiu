@@ -4,9 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f4f0e7">
-  <meta name="description" content="AI 章丘：从地方文献出发，慢慢读懂家乡。探索地点、故事与可追溯的资料来源。">
+  <meta name="description" content="AI 章丘：从地方文献出发，慢慢读懂家乡。探索时空地图、朝代沿革、地点故事与可追溯的资料来源。">
   <title>AI 章丘 · 一起读懂家乡</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="css/spacetime.css">
+  <script src="js/share-card.js" defer></script>
+  <script src="js/spacetime-map.js" defer></script>
+  <script src="js/rag-assistant.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -22,7 +26,13 @@
       <a href="#sources" data-view="sources" class="active" aria-current="page">资料书房</a>
       <a href="#about" data-view="about">关于计划</a>
     </nav>
-    <span class="preview-label"><i></i><span id="mode-label">通用站点模板</span></span>
+    <div class="header-actions">
+      <button type="button" id="open-rag-btn" class="header-rag-btn" aria-haspopup="dialog" aria-controls="rag-dialog">
+        <span class="rag-seal-dot" aria-hidden="true">问</span>
+        <span>循证问答</span>
+      </button>
+      <span class="preview-label"><i></i><span id="mode-label">通用站点模板</span></span>
+    </div>
   </header>
 
   <main id="main" tabindex="-1">
@@ -67,21 +77,145 @@
     </section>
 
     <section id="view-map" class="view" hidden>
-      <div class="page-width view-intro"><p class="eyebrow"><span class="tiny-line"></span>从地点认识家乡</p><h1>把故事，放回<br><span>它发生的地方。</span></h1><p>以章丘为中心，连接地方文献中的地点与记忆。</p></div>
-      <div class="page-width map-layout">
-        <section class="map-stage" aria-labelledby="map-title">
-          <div class="map-topline"><span>章丘 · 地点探索</span><span class="light-tag">坐标核验后显示</span></div>
-          <div class="map-empty-content"><svg viewBox="0 0 80 90" aria-hidden="true"><path d="M40 75S14 51 14 31a26 26 0 1 1 52 0C66 51 40 75 40 75Z"></path><circle cx="40" cy="31" r="9"></circle><ellipse cx="40" cy="82" rx="23" ry="4"></ellipse></svg><h2 id="map-title">每一个点，都需要有据可查。</h2><p>这里还没有已核验的地点。<br>确认地点与坐标后，故事会在这里相遇。</p><a href="#sources" class="primary-button">先去资料书房 <span>↗</span></a></div>
-          <p class="map-bottomline">当前为地图功能预览，尚未加载地理底图或历史边界。</p>
+      <div class="page-width view-intro spacetime-intro">
+        <div>
+          <p class="eyebrow"><span class="tiny-line"></span>章丘时空舆图 · 从山川治所到一村一页</p>
+          <h1>把故事，放回<br><span>它发生的地方。</span></h1>
+        </div>
+        <p class="spacetime-intro-note">拖动时间轴看历代县治迁徙与齐长城水系；点击镇街、遗址或文献点位，逐页回溯章丘记忆。</p>
+      </div>
+
+      <div class="page-width">
+        <section id="map-timeline-bar" class="timeline-deck" aria-label="章丘历史时间轴与断代控制">
+          <div class="timeline-context-row">
+            <div class="timeline-context-main">
+              <button type="button" id="map-play-btn" class="timeline-play-btn" aria-pressed="false">▶ 演变巡礼</button>
+              <div class="timeline-era-heading">
+                <strong id="map-era-title">全时段 · 章丘通览</strong>
+                <span id="map-era-seat" class="era-seat-chip">历代治所：东平陵 → 女郎山 → 绣惠 → 明水</span>
+              </div>
+              <span id="map-year-readout" class="year-readout">约公元前6500—2026年</span>
+            </div>
+            <div class="timeline-context-meta">
+              <span id="map-era-stats" class="era-stats-readout" aria-live="polite">已核验文献地点 0</span>
+              <div id="map-focus-toggle" class="focus-switch" role="group" aria-label="时间跨度聚焦模式">
+                <button type="button" data-focus="all" class="active" aria-pressed="true">含跨代长存遗址</button>
+                <button type="button" data-focus="focal" aria-pressed="false">仅看焦点事件</button>
+              </div>
+            </div>
+          </div>
+
+          <p id="map-era-headline" class="timeline-headline">选择任一朝代或拖动下方年份标尺，查看该时期的县治中心、地理格局与对应地方文献。</p>
+
+          <div id="map-era-pills" class="era-pills-row" role="group" aria-label="历史断代切换"></div>
+
+          <div class="scrubber-row">
+            <label class="scrubber-label" for="map-year-scrubber">年份标尺</label>
+            <div class="scrubber-track-wrap">
+              <input id="map-year-scrubber" type="range" min="0" max="1000" step="1" value="1000" aria-label="章丘历史年份分段滑块（跳过公元零年）">
+              <div id="map-scrubber-ticks" class="scrubber-ticks" aria-hidden="true"></div>
+            </div>
+            <button type="button" id="map-reset-era" class="scrubber-reset-btn">回到全时段</button>
+          </div>
         </section>
-        <aside class="map-sidebar"><p class="eyebrow">PLACE INDEX</p><h2>地点索引 <span id="place-count">0</span></h2><label class="search-box small"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 5 5"></path></svg><input id="place-search" type="search" placeholder="搜索地点、旧名或别名" aria-label="搜索地点"></label><div id="place-list"></div><div class="sidebar-note"><h3>名字，也有自己的历史。</h3><p>旧地名与今天的地点并不总能直接对应。无法确认的地点保留文字线索，等待进一步核对。</p></div></aside>
+
+        <div class="spacetime-workspace">
+          <section class="spacetime-stage" id="spacetime-stage" aria-labelledby="map-stage-heading">
+            <h2 id="map-stage-heading" class="sr-only">章丘交互矢量时空地图</h2>
+
+            <div class="map-toolbar">
+              <div id="map-layer-bar" class="layer-pills" role="group" aria-label="地图图层开关">
+                <button type="button" data-layer="townships" class="active" aria-pressed="true">18镇街分区</button>
+                <button type="button" data-layer="water" class="active" aria-pressed="true">泉群与水系</button>
+                <button type="button" data-layer="greatwall" class="active" aria-pressed="true">古齐长城</button>
+                <button type="button" data-layer="seats" class="active" aria-pressed="true">历代治所迁徙</button>
+                <button type="button" data-layer="places" class="active" aria-pressed="true">文献故事点位</button>
+              </div>
+              <div id="map-legend" class="map-legend" aria-label="图例说明">
+                <span><i class="lg-dot lg-seat"></i>当期古治所</span>
+                <span><i class="lg-dot lg-verified"></i>已核验点位</span>
+                <span id="legend-draft-item" hidden><i class="lg-dot lg-draft"></i>草稿坐标 · 待复核</span>
+              </div>
+            </div>
+
+            <div class="svg-viewport-wrap">
+              <svg id="spacetime-svg" class="spacetime-svg" viewBox="0 0 900 760" tabindex="0" role="application" aria-label="章丘 WGS84 矢量历史地图：滚轮缩放、拖拽平移、方向键移动、加减号缩放、按 0 复位">
+                <defs>
+                  <marker id="seat-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 1 2 L 8 5 L 1 8 z" fill="#a54c31"></path>
+                  </marker>
+                  <marker id="seat-arrow-muted" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                    <path d="M 1 2 L 8 5 L 1 8 z" fill="#9a8b77"></path>
+                  </marker>
+                </defs>
+                <g id="map-viewport">
+                  <g id="layer-graticule" aria-hidden="true"></g>
+                  <g id="layer-townships"></g>
+                  <g id="layer-water"></g>
+                  <g id="layer-greatwall"></g>
+                  <g id="layer-seats"></g>
+                  <g id="layer-places"></g>
+                </g>
+              </svg>
+
+              <div class="map-compass" aria-hidden="true" title="正北">
+                <svg viewBox="0 0 36 44">
+                  <path d="M18 4 L23 22 L18 18 L13 22 Z" fill="#a54c31" stroke="none"></path>
+                  <path d="M18 40 L23 22 L18 26 L13 22 Z" fill="#8b9482" stroke="none"></path>
+                  <circle cx="18" cy="22" r="2.2" fill="#fbf9f4" stroke="#262e29" stroke-width="1"></circle>
+                </svg>
+                <span>北</span>
+              </div>
+
+              <div class="map-zoom-controls" role="group" aria-label="地图缩放控制">
+                <button type="button" id="map-zoom-in" title="放大（+）" aria-label="放大地图">＋</button>
+                <button type="button" id="map-zoom-out" title="缩小（-）" aria-label="缩小地图">－</button>
+                <button type="button" id="map-zoom-reset" title="复位全境（0）" aria-label="复位章丘全境">全境</button>
+              </div>
+
+              <div class="map-hud-bottom">
+                <div class="map-scale-widget" aria-label="地图比例尺">
+                  <span id="map-scale-bar" class="scale-bar-line"></span>
+                  <span id="map-scale-label">5 km</span>
+                </div>
+                <span id="map-coords-readout" class="map-coords-readout">WGS84 117.52°E, 36.72°N</span>
+              </div>
+
+              <div id="map-tooltip" class="map-tooltip" role="tooltip" hidden></div>
+            </div>
+
+            <p id="map-status-line" class="map-bottomline">WGS84 本地矢量投影（36.72°N 等距校准）· 仅基于已加载的公开底图与授权/本地文献坐标绘制。</p>
+          </section>
+
+          <aside class="map-sidebar spacetime-sidebar" aria-label="地点索引与详情检查器">
+            <div id="place-index-panel">
+              <p class="eyebrow">PLACE INDEX</p>
+              <h2>地点索引 <span id="place-count">0</span></h2>
+              <p id="place-count-note" class="place-count-note">已核验文献地点 0 个</p>
+              <label class="search-box small">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 5 5"></path></svg>
+                <input id="place-search" type="search" placeholder="搜索地点、旧名、镇街或别名" aria-label="搜索地点">
+              </label>
+              <div id="place-list" class="place-list-scroll" aria-live="polite"></div>
+              <div class="sidebar-note">
+                <h3>名字，也有自己的历史。</h3>
+                <p>旧地名与今天的地点并不总能直接对应。无法确认的地点保留文字线索，不强行标点。</p>
+              </div>
+            </div>
+
+            <div id="place-inspector" class="place-inspector" hidden>
+              <button type="button" id="place-inspector-back" class="inspector-back-btn">← 返回地点索引</button>
+              <div id="place-inspector-body"></div>
+            </div>
+          </aside>
+        </div>
       </div>
     </section>
 
     <section id="view-stories" class="view" hidden>
       <div class="page-width view-intro"><p class="eyebrow"><span class="tiny-line"></span>地方故事 · 有迹可循</p><h1>家乡的故事，<br><span>值得认真讲。</span></h1><p>从一条地名、一处遗址、一段口述，读懂更具体的章丘。</p></div>
       <section class="page-width story-section" aria-label="故事列表">
-        <p id="story-mode-notice" class="story-mode-notice" hidden>本地整理草稿可供阅读，内容与引用仍待复核，不计入已核验故事。地点需完成独立核验后才进入地图。</p>
+        <p id="story-mode-notice" class="story-mode-notice" hidden>本地整理草稿可供阅读，内容与引用仍待复核，不计入已核验故事。草稿坐标在地图中以虚线光环标示“待复核”。</p>
         <div class="story-controls"><label class="search-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 5 5"></path></svg><input id="story-search" type="search" placeholder="搜索故事、人物、村镇或关键词" aria-label="搜索故事"></label><div class="story-filter-row"><label class="select-label">记录性质<select id="story-record-type"><option value="all">全部性质</option><option value="historical_record">史料记载</option><option value="oral_history">口述回忆</option><option value="folklore">民间传说</option></select></label><label class="select-label">资料来源<select id="story-source"><option value="all">全部来源</option></select></label><label class="select-label">时间范围<select id="story-period"><option value="all">全部时间</option><option value="ancient">公元前</option><option value="imperial">公元 1—1911 年</option><option value="modern">1912 年以后</option><option value="unknown">年代待考</option></select></label><span id="story-result-count" class="result-count" aria-live="polite"></span></div></div>
         <div id="story-list" class="story-grid"></div>
         <div id="story-empty" class="empty-state story-empty"><span class="empty-book" aria-hidden="true">书</span><p class="eyebrow">A PLACE FOR LOCAL STORIES</p><h2>故事尚在书页间，<br>这里等待下一篇。</h2><p>当前没有已发布的故事。<br>经过复核、有明确来源的内容，将在这里与读者相见。</p><a class="primary-button" href="#sources">走进资料书房 <span>↗</span></a></div>
@@ -102,6 +236,69 @@
 
   <dialog id="source-dialog" class="detail-dialog" aria-labelledby="detail-title"><button class="dialog-close" id="close-dialog" aria-label="关闭详情">×</button><div id="dialog-body"></div></dialog>
   <dialog id="story-dialog" class="detail-dialog" aria-labelledby="story-detail-title"><button class="dialog-close" id="close-story-dialog" aria-label="关闭故事">×</button><div id="story-dialog-body"></div></dialog>
-  <noscript><div class="load-error">请启用 JavaScript 以浏览资料目录和筛选内容。这个本地预览不需要登录或外部服务。</div></noscript>
+
+  <dialog id="rag-dialog" class="detail-dialog rag-dialog" aria-labelledby="rag-title">
+    <button class="dialog-close" id="close-rag-dialog" aria-label="关闭循证问答">×</button>
+    <div class="rag-header">
+      <p class="eyebrow">EVIDENCE-GROUNDED Q&amp;A</p>
+      <div class="rag-title-row">
+        <h2 id="rag-title">章丘文献循证问答</h2>
+        <span id="rag-mode-badge" class="rag-mode-badge">检测模式中</span>
+      </div>
+      <p id="rag-tip-banner" class="rag-tip-banner" hidden></p>
+    </div>
+
+    <div class="rag-starters-wrap">
+      <span class="rag-starters-label">试试这样问</span>
+      <div id="rag-starters" class="rag-starters" role="group" aria-label="示例问题">
+        <button type="button" class="rag-starter-chip" data-q="章丘历代县治迁徙过哪几个地方？">章丘历代县治迁徙过哪几个地方？</button>
+        <button type="button" class="rag-starter-chip" data-q="城子崖与东平陵是什么关系？">城子崖与东平陵是什么关系？</button>
+        <button type="button" class="rag-starter-chip" data-q="百脉泉群有哪些名泉与李清照故迹？">百脉泉群有哪些名泉与李清照故迹？</button>
+        <button type="button" class="rag-starter-chip" data-q="旧军孟氏祥字号如何兴起？">旧军孟氏祥字号如何兴起？</button>
+      </div>
+    </div>
+
+    <form id="rag-form" class="rag-form">
+      <div class="rag-input-row">
+        <input id="rag-question" type="search" maxlength="200" placeholder="输入关于章丘古地名、遗址、人物、民俗或治所的问题" aria-label="输入循证问题" required>
+        <button type="submit" id="rag-submit" class="primary-button rag-submit-btn">检索证据 <span>↗</span></button>
+      </div>
+      <div class="rag-filter-row">
+        <label class="select-label">断代限定
+          <select id="rag-era-filter"><option value="">全部时期</option></select>
+        </label>
+        <label class="select-label">地点限定
+          <input id="rag-place-filter" type="text" maxlength="40" placeholder="如：明水 / 东平陵" aria-label="限定地点">
+        </label>
+        <label class="select-label">记录性质
+          <select id="rag-record-filter">
+            <option value="">全部性质</option>
+            <option value="historical_record">史料记载</option>
+            <option value="oral_history">口述回忆</option>
+            <option value="folklore">民间传说</option>
+          </select>
+        </label>
+      </div>
+    </form>
+
+    <div id="rag-results" class="rag-results" aria-live="polite"></div>
+  </dialog>
+
+  <dialog id="share-dialog" class="detail-dialog share-dialog" aria-labelledby="share-title">
+    <button class="dialog-close" id="close-share-dialog" aria-label="关闭分享卡片">×</button>
+    <p class="eyebrow">ARCHIVAL SHARE CARD</p>
+    <h2 id="share-title">章丘记忆分享卡片</h2>
+    <p id="share-status-note" class="share-status-note">已按 2× 高清宣纸卡片排版，保留书名与 PDF 物理页码出处，适合分享到论坛与家族群。</p>
+    <div class="share-canvas-wrap">
+      <canvas id="share-card-canvas" width="1500" height="1000" aria-label="章丘文献分享卡片预览"></canvas>
+    </div>
+    <div class="share-actions">
+      <button type="button" id="share-download-btn" class="primary-button">下载 PNG 图片 <span>↓</span></button>
+      <button type="button" id="share-copy-text-btn" class="secondary-button">复制带出处摘要</button>
+    </div>
+  </dialog>
+
+  <div id="site-toast" class="site-toast" role="status" aria-live="polite" hidden></div>
+  <noscript><div class="load-error">请启用 JavaScript 以浏览资料目录、交互时空地图与循证检索。这个本地预览不需要登录或外部服务。</div></noscript>
 </body>
 </html>

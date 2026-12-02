@@ -1,6 +1,19 @@
 "use strict";
 
-const state = { catalog: null, entries: [], category: "全部资料", query: "", view: "sources" };
+const DEFAULT_ERAS = [
+  { era_id: "prehistoric", label: "史前 · 后李至龙山文化", short_label: "史前龙山", start_year: -6500, end_year: -1600, active_seat_place_ids: ["zq-place-chengziya"], seat_label: "城子崖 / 焦家中心聚落", headline: "从后李、大汶口到城子崖龙山黑陶，章丘是海岱早期文明核心腹地。", summary: "" },
+  { era_id: "shang-zhou", label: "商周 · 谭国与齐国东境", short_label: "商周齐国", start_year: -1599, end_year: -222, active_seat_place_ids: ["zq-place-chengziya", "zq-place-dongpingling"], seat_label: "谭国城子崖 / 齐平陵邑", headline: "谭国故城与东周齐国平陵邑、南部齐长城共同构成章丘早期山河格局。", summary: "" },
+  { era_id: "qin-han", label: "秦汉 · 东平陵郡国时代", short_label: "秦汉平陵", start_year: -221, end_year: 220, active_seat_place_ids: ["zq-place-dongpingling"], seat_label: "东平陵故城（济南郡治）", headline: "东平陵成为济南郡与济南国治所，洛庄、危山汉墓见证两汉繁盛。", summary: "" },
+  { era_id: "weijin-suitang", label: "魏晋隋唐 · 定名章丘", short_label: "魏晋隋唐", start_year: 221, end_year: 907, active_seat_place_ids: ["zq-place-gaotang", "zq-place-nvlangshan"], seat_label: "高唐 → 女郎山北章丘故城", headline: "隋开皇十六年（596年）高唐改名章丘，县治由女郎山北逐步奠定。", summary: "" },
+  { era_id: "song-jin-yuan", label: "宋金元 · 绣惠建城与百脉文风", short_label: "宋金元", start_year: 908, end_year: 1367, active_seat_place_ids: ["zq-place-xiuhui"], seat_label: "绣惠旧县城", headline: "北宋景德三年（1006年）移治绣惠，李清照、辛弃疾文脉流芳百世。", summary: "" },
+  { era_id: "ming", label: "明代 · 中麓戏曲与绣惠兴盛", short_label: "明代", start_year: 1368, end_year: 1643, active_seat_place_ids: ["zq-place-xiuhui"], seat_label: "绣惠县城", headline: "明代绣惠城池定型，李开先曲学与地方宗族书院兴盛一时。", summary: "" },
+  { era_id: "qing", label: "清代 · 铁匠之乡与旧军祥字号", short_label: "清代", start_year: 1644, end_year: 1911, active_seat_place_ids: ["zq-place-xiuhui"], seat_label: "绣惠县城", headline: "章丘铁匠与旧军孟氏瑞蚨祥、谦祥益商帮辐射全国，胶济铁路开通。", summary: "" },
+  { era_id: "republic", label: "民国 · 城子崖发掘与烽火岁月", short_label: "民国", start_year: 1912, end_year: 1949, active_seat_place_ids: ["zq-place-xiuhui"], seat_label: "绣惠县城", headline: "1930年城子崖科学发掘震惊中外，章丘军民历经抗战与解放风雨。", summary: "" },
+  { era_id: "prc-1949-1985", label: "1949—1985 · 移治明水与县域建设", short_label: "1949-1985", start_year: 1950, end_year: 1985, active_seat_place_ids: ["zq-place-mingshui"], seat_label: "明水镇（1958年移治）", headline: "1958年章丘与历城合县后分置并迁治明水，水利煤矿与乡镇全面建设。", summary: "" },
+  { era_id: "contemporary", label: "1986—今 · 撤县设市至济南章丘区", short_label: "1986-今", start_year: 1986, end_year: 2026, active_seat_place_ids: ["zq-place-mingshui", "zq-place-shuangshan"], seat_label: "明水 / 双山新城", headline: "1992年撤县设市、2016年撤市设区，焦家等新考古不断续写千年章丘。", summary: "" }
+];
+
+const state = { catalog: null, entries: [], eras: [...DEFAULT_ERAS], category: "全部资料", query: "", view: "sources", dataLoaded: false };
 const views = new Set(["sources", "map", "stories", "about"]);
 const localRequested = new URLSearchParams(location.search).get("local") === "1";
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
@@ -17,6 +30,75 @@ const byId = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const countLabel = value => Number.isFinite(value) ? value.toLocaleString("zh-CN") : "待统计";
 const safeUrl = value => { try { const u = new URL(value); return ["http:", "https:"].includes(u.protocol) ? u.href : null; } catch { return null; } };
+
+let toastTimer = null;
+let pendingHashStory = null;
+
+function showToast(message) {
+  const el = byId("site-toast");
+  if (!el || !message) return;
+  el.textContent = message;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2400);
+}
+
+async function copyText(text, successMsg) {
+  const val = String(text || "");
+  if (!val) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(val);
+      if (successMsg) showToast(successMsg);
+      return true;
+    }
+  } catch {
+    // Fallback below for non-HTTPS loopback browsers
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = val;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    if (ok && successMsg) showToast(successMsg);
+    return ok;
+  } catch {
+    showToast("复制失败，请手动选中复制");
+    return false;
+  }
+}
+
+function parseHash() {
+  const raw = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
+  const qIndex = raw.indexOf("?");
+  const viewRaw = qIndex >= 0 ? raw.slice(0, qIndex) : raw;
+  const queryRaw = qIndex >= 0 ? raw.slice(qIndex + 1) : "";
+  const view = views.has(viewRaw) ? viewRaw : "sources";
+  return { view, params: new URLSearchParams(queryRaw) };
+}
+
+function updateHash(view, paramsObj = {}, replace = true) {
+  const safeView = views.has(view) ? view : "sources";
+  const sp = new URLSearchParams();
+  Object.entries(paramsObj || {}).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && String(v).trim() !== "") {
+      sp.set(k, String(v));
+    }
+  });
+  const qs = sp.toString();
+  const nextHash = `#${safeView}${qs ? `?${qs}` : ""}`;
+  if (location.hash === nextHash) return;
+  if (replace && history.replaceState) {
+    history.replaceState(null, "", `${location.pathname}${location.search}${nextHash}`);
+  } else {
+    location.hash = nextHash;
+  }
+}
 
 function readableEntries() {
   return state.entries.filter(entry => entry.status === "published" && entry.verification_status === "reviewed" && Array.isArray(entry.citations) && entry.citations.length > 0);
@@ -47,6 +129,26 @@ function collationBadge(entry) {
   return `<span class="collation-badge ${hasP1 ? "collation-p1" : ""}">${hasP1 ? "校勘纠错留痕" : "跨卷互证"} · ${notes.length}</span>`;
 }
 
+function populateStoryPeriodOptions() {
+  const select = byId("story-period");
+  if (!select) return;
+  const current = select.value || "all";
+  const broadOptions = [
+    ["all", "全部时间"],
+    ["ancient", "公元前"],
+    ["imperial", "公元 1—1911 年"],
+    ["modern", "1912 年以后"],
+    ["unknown", "年代待考"]
+  ].map(([val, label]) => `<option value="${val}">${label}</option>`).join("");
+
+  const eraOptions = (state.eras || [])
+    .map(era => `<option value="era:${esc(era.era_id)}">${esc(era.short_label || era.label)}（${era.start_year < 0 ? `前${Math.abs(era.start_year)}` : era.start_year}—${era.end_year < 0 ? `前${Math.abs(era.end_year)}` : era.end_year}）</option>`)
+    .join("");
+
+  select.innerHTML = `<optgroup label="宏观时段">${broadOptions}</optgroup>${eraOptions ? `<optgroup label="按历史断代">${eraOptions}</optgroup>` : ""}`;
+  if ([...select.options].some(opt => opt.value === current)) select.value = current;
+}
+
 function populateStorySourceOptions() {
   const select = byId("story-source");
   if (!select || !state.catalog) return;
@@ -67,11 +169,28 @@ function populateStorySourceOptions() {
   if ([...select.options].some(opt => opt.value === current)) select.value = current;
 }
 
+async function loadOptionalEras() {
+  try {
+    const resp = await fetch("data/eras.json", { cache: "no-store" });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (data && Array.isArray(data.eras) && data.eras.length) {
+      state.eras = data.eras;
+    }
+  } catch {
+    // Keep DEFAULT_ERAS fallback so #sources/#stories never break
+  }
+}
+
 async function loadData() {
   byId("load-error").hidden = true;
   byId("mode-label").textContent = localMode ? "本地资料预览" : "通用站点模板";
   try {
-    const [catalogResponse, entriesResponse] = await Promise.all([fetch(catalogPath, { cache: "no-store" }), fetch(entriesPath, { cache: "no-store" })]);
+    const [catalogResponse, entriesResponse] = await Promise.all([
+      fetch(catalogPath, { cache: "no-store" }),
+      fetch(entriesPath, { cache: "no-store" }),
+      loadOptionalEras()
+    ]);
     if (!catalogResponse.ok || !entriesResponse.ok) throw new Error("Data response failed");
     const catalog = await catalogResponse.json();
     const content = await entriesResponse.json();
@@ -79,12 +198,28 @@ async function loadData() {
     if (catalog.sources.some(source => !source.source_id || !source.title)) throw new Error("Invalid source catalog");
     state.catalog = catalog;
     state.entries = content.entries;
+    state.dataLoaded = true;
+
     renderStats();
     renderCategories();
     renderSources();
+    populateStoryPeriodOptions();
     populateStorySourceOptions();
+    applyRouteFiltersFromHash();
     renderStories();
-    renderPlaces();
+
+    window.ZhangqiuSpacetimeMap?.onDataLoaded?.();
+    window.ZhangqiuRagAssistant?.onDataLoaded?.();
+
+    const { view, params } = parseHash();
+    if (view === "map") {
+      window.ZhangqiuSpacetimeMap?.applyRouteParams?.(params);
+    }
+    if (pendingHashStory) {
+      const targetId = pendingHashStory;
+      pendingHashStory = null;
+      showStory(targetId);
+    }
   } catch (error) {
     byId("load-error").hidden = false;
     byId("load-error-message").textContent = localMode ? "本地资料模式尚未找到有效数据。请检查 data/catalog.local.json 与 data/entries.local.json，并通过仅绑定本机的 HTTP 服务打开。" : "请通过 HTTP 服务打开本站，或检查公共目录与条目文件是否有效。";
@@ -152,6 +287,23 @@ function showSource(sourceId) {
   if (!dialog.open) dialog.showModal();
 }
 
+function matchesStoryPeriod(entry, period) {
+  if (!period || period === "all") return true;
+  const year = Number.isFinite(entry.start_year) ? entry.start_year : null;
+  const endYear = Number.isFinite(entry.end_year) ? entry.end_year : year;
+  if (period === "unknown") return year === null;
+  if (period === "ancient") return year !== null && year < 0;
+  if (period === "imperial") return year !== null && year <= 1911 && endYear >= 1;
+  if (period === "modern") return year !== null && endYear >= 1912;
+  if (period.startsWith("era:")) {
+    const eraId = period.slice(4);
+    const era = (state.eras || []).find(item => item.era_id === eraId);
+    if (!era) return true;
+    return year !== null && year <= era.end_year && endYear >= era.start_year;
+  }
+  return true;
+}
+
 function renderStories() {
   const query = byId("story-search").value.trim().toLowerCase();
   const period = byId("story-period").value;
@@ -161,9 +313,7 @@ function renderStories() {
   byId("story-mode-notice").hidden = !localMode;
   const entries = visible.filter(entry => {
     const text = [entry.title, entry.summary, entry.type, ...(entry.tags || []), ...(entry.place_names || []), ...(entry.canonical_places || []), ...(entry.search_aliases || [])].join(" ").toLowerCase();
-    const year = Number.isFinite(entry.start_year) ? entry.start_year : null;
-    const endYear = Number.isFinite(entry.end_year) ? entry.end_year : year;
-    const matchesPeriod = period === "all" || (period === "unknown" && year === null) || (period === "ancient" && year !== null && year < 0) || (period === "imperial" && year !== null && year <= 1911 && endYear >= 1) || (period === "modern" && year !== null && endYear >= 1912);
+    const matchesPeriod = matchesStoryPeriod(entry, period);
     const matchesRecord = recordFilter === "all" || (entry.record_type || "historical_record") === recordFilter;
     const matchesSource = sourceFilter === "all" || (entry.citations || []).some(c => c.source_id === sourceFilter);
     return matchesPeriod && matchesRecord && matchesSource && (!query || text.includes(query));
@@ -181,22 +331,6 @@ function renderStories() {
   }
 }
 
-function verifiedPlaces() {
-  const index = new Map();
-  readableEntries().forEach(entry => (entry.places || []).forEach(place => {
-    if (place.place_id && place.name && place.verification_status === "reviewed") index.set(place.place_id, place);
-  }));
-  return [...index.values()];
-}
-
-function renderPlaces() {
-  const query = byId("place-search").value.trim().toLowerCase();
-  const all = verifiedPlaces();
-  const places = all.filter(place => [place.name, ...(place.aliases || [])].join(" ").toLowerCase().includes(query));
-  byId("place-count").textContent = all.length;
-  byId("place-list").innerHTML = places.length ? places.map(place => `<article class="place-item"><h3>${esc(place.name)}</h3><p>${esc((place.aliases || []).join(" / ") || "暂无别名记录")}</p><p>${esc(place.location_note || "定位依据待补充")}</p></article>`).join("") : `<p class="place-empty">${all.length ? "没有匹配的地点。" : "暂无已核验地点。<br>先从书页中寻找线索。"}</p>`;
-}
-
 function showStory(entryId) {
   const entry = visibleStoryEntries().find(item => item.entry_id === entryId);
   if (!entry) return;
@@ -211,14 +345,71 @@ function showStory(entryId) {
   const uncertainties = Array.isArray(entry.uncertainties) ? entry.uncertainties : [];
   const collationNotes = Array.isArray(entry.collation_notes) ? entry.collation_notes : [];
   const collationBlock = collationNotes.length ? `<h3>跨卷校勘与互证提示</h3><ul class="citation-list">${collationNotes.map(note => `<li><strong>${esc(note.id)}（${esc(note.principle)}）</strong>：${esc(note.topic)}${note.warning ? `<br><small>${esc(note.warning)}</small>` : ""}</li>`).join("")}</ul>` : "";
-  const placesLine = Array.isArray(entry.place_names) && entry.place_names.length ? `<div class="card-tags">${entry.place_names.map(p => `<span>📍 ${esc(p)}</span>`).join("")}</div>` : "";
-  byId("story-dialog-body").innerHTML = `<div class="badge-row">${recordTypeBadge(entry.record_type)}${collationBadge(entry)}${draft ? `<span class="draft-badge">整理草稿 · 待复核</span>` : ""}</div><p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h2 id="story-detail-title">${esc(entry.title)}</h2>${placesLine}${draft ? `<p class="detail-warning">仅供本地阅读与整理。来源抽样检查不等于内容已完整复核，这条草稿尚未发布。</p>` : ""}<div class="detail-story-body">${esc(entry.body || entry.summary || "")}</div><h3>资料出处</h3><ul class="citation-list">${citations}</ul>${collationBlock}${uncertainties.length ? `<h3>仍需复核的地方</h3><ul class="citation-list">${uncertainties.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}<small class="detail-id">条目编号 ${esc(entry.entry_id)}</small>`;
-  byId("story-dialog").showModal();
+
+  const geoPlaces = (entry.places || []).filter(p => p?.place_id && p.name && Array.isArray(p.coordinates) && p.coordinates.length === 2);
+  let placesLine = "";
+  if (geoPlaces.length) {
+    placesLine = `<div class="card-tags">${geoPlaces.map(p => `<button type="button" class="place-jump-chip" data-jump-place="${esc(p.place_id)}">📍 ${esc(p.name)} ↗</button>`).join("")}</div>`;
+  } else if (Array.isArray(entry.place_names) && entry.place_names.length) {
+    placesLine = `<div class="card-tags">${entry.place_names.map(p => `<span>📍 ${esc(p)}</span>`).join("")}</div>`;
+  }
+
+  const actionBar = `<div class="story-action-bar"><button type="button" class="secondary-button" data-copy-story-link="${esc(entry.entry_id)}">复制本条链接</button><button type="button" class="secondary-button" data-copy-story-summary="${esc(entry.entry_id)}">复制带出处摘要</button><button type="button" class="primary-button" style="margin-top:0;min-height:36px;padding:7px 14px;gap:8px;" data-share-story="${esc(entry.entry_id)}">生成分享卡片 <span>↗</span></button></div>`;
+
+  byId("story-dialog-body").innerHTML = `<div class="badge-row">${recordTypeBadge(entry.record_type)}${collationBadge(entry)}${draft ? `<span class="draft-badge">整理草稿 · 待复核</span>` : ""}</div><p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h2 id="story-detail-title">${esc(entry.title)}</h2>${placesLine}${draft ? `<p class="detail-warning">仅供本地阅读与整理。来源抽样检查不等于内容已完整复核，这条草稿尚未发布。</p>` : ""}<div class="detail-story-body">${esc(entry.body || entry.summary || "")}</div>${actionBar}<h3>资料出处</h3><ul class="citation-list">${citations}</ul>${collationBlock}${uncertainties.length ? `<h3>仍需复核的地方</h3><ul class="citation-list">${uncertainties.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}<small class="detail-id">条目编号 ${esc(entry.entry_id)}</small>`;
+  const dialog = byId("story-dialog");
+  if (!dialog.open) dialog.showModal();
+}
+
+function applyRouteFiltersFromHash() {
+  const { view, params } = parseHash();
+  if (view === "stories") {
+    const q = params.get("q");
+    const era = params.get("era");
+    const source = params.get("source");
+    const record = params.get("record");
+    const story = params.get("story");
+    if (q !== null) byId("story-search").value = q;
+    if (era) {
+      const val = era.startsWith("era:") ? era : `era:${era}`;
+      const periodEl = byId("story-period");
+      if (periodEl && [...periodEl.options].some(o => o.value === val)) periodEl.value = val;
+    }
+    if (source && byId("story-source") && [...byId("story-source").options].some(o => o.value === source)) {
+      byId("story-source").value = source;
+    }
+    if (record && byId("story-record-type") && [...byId("story-record-type").options].some(o => o.value === record)) {
+      byId("story-record-type").value = record;
+    }
+    if (story) {
+      if (state.dataLoaded) showStory(story);
+      else pendingHashStory = story;
+    }
+  } else if (view === "sources") {
+    const q = params.get("q");
+    if (q !== null) {
+      state.query = q;
+      byId("source-search").value = q;
+    }
+  }
+}
+
+function syncStoriesHash() {
+  if (state.view !== "stories") return;
+  const params = {};
+  const q = byId("story-search").value.trim();
+  const period = byId("story-period").value;
+  const source = byId("story-source")?.value || "all";
+  const record = byId("story-record-type")?.value || "all";
+  if (q) params.q = q;
+  if (period && period.startsWith("era:")) params.era = period.slice(4);
+  if (source !== "all") params.source = source;
+  if (record !== "all") params.record = record;
+  updateHash("stories", params, true);
 }
 
 function route() {
-  const name = location.hash.slice(1).split("?")[0] || "sources";
-  const nextView = views.has(name) ? name : "sources";
+  const { view: nextView, params } = parseHash();
   const changed = nextView !== state.view;
   state.view = nextView;
   views.forEach(view => { byId(`view-${view}`).hidden = view !== nextView; });
@@ -229,8 +420,38 @@ function route() {
   });
   const names = { sources: "资料书房", map: "探索地图", stories: "地方故事", about: "关于计划" };
   document.title = `${names[nextView]} · AI 章丘`;
+  window.ZhangqiuSpacetimeMap?.onViewChange?.(nextView);
+
+  if (state.dataLoaded) {
+    applyRouteFiltersFromHash();
+    if (nextView === "stories") renderStories();
+    if (nextView === "sources") renderSources();
+    if (nextView === "map") window.ZhangqiuSpacetimeMap?.applyRouteParams?.(params);
+  } else if (nextView === "stories" && params.get("story")) {
+    pendingHashStory = params.get("story");
+  } else if (nextView === "map" && [...params.keys()].length) {
+    window.ZhangqiuSpacetimeMap?.applyRouteParams?.(params);
+  }
+
   if (changed) window.scrollTo({ top: 0, behavior: "instant" });
 }
+
+window.ZhangqiuApp = {
+  state,
+  localMode,
+  esc,
+  safeUrl,
+  recordTypeBadge,
+  collationBadge,
+  readableEntries,
+  isLocalDraft,
+  visibleStoryEntries,
+  showSource,
+  showStory,
+  updateHash,
+  copyText,
+  showToast
+};
 
 byId("source-search").addEventListener("input", event => { state.query = event.target.value; renderSources(); });
 byId("category-filters").addEventListener("click", event => { const button = event.target.closest("[data-category]"); if (button) { state.category = button.dataset.category; renderCategories(); renderSources(); } });
@@ -240,10 +461,11 @@ byId("story-list").addEventListener("click", event => { const button = event.tar
 byId("close-dialog").addEventListener("click", () => byId("source-dialog").close());
 byId("close-story-dialog").addEventListener("click", () => byId("story-dialog").close());
 ["source-dialog", "story-dialog"].forEach(id => byId(id).addEventListener("click", event => { if (event.target === byId(id)) { const rect = byId(id).getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) byId(id).close(); } }));
-byId("story-search").addEventListener("input", renderStories);
-byId("story-period").addEventListener("change", renderStories);
-byId("story-record-type")?.addEventListener("change", renderStories);
-byId("story-source")?.addEventListener("change", renderStories);
+byId("story-search").addEventListener("input", () => { renderStories(); syncStoriesHash(); });
+byId("story-period").addEventListener("change", () => { renderStories(); syncStoriesHash(); });
+byId("story-record-type")?.addEventListener("change", () => { renderStories(); syncStoriesHash(); });
+byId("story-source")?.addEventListener("change", () => { renderStories(); syncStoriesHash(); });
+
 byId("dialog-body").addEventListener("click", event => {
   const btn = event.target.closest("[data-jump-source]");
   if (!btn) return;
@@ -253,13 +475,44 @@ byId("dialog-body").addEventListener("click", event => {
   if (byId("story-record-type")) byId("story-record-type").value = "all";
   byId("story-period").value = "all";
   byId("story-search").value = "";
-  location.hash = "stories";
+  updateHash("stories", { source: sid }, false);
   route();
   renderStories();
 });
-byId("place-search").addEventListener("input", renderPlaces);
+
+byId("story-dialog-body").addEventListener("click", event => {
+  const copyLinkBtn = event.target.closest("[data-copy-story-link]");
+  if (copyLinkBtn) {
+    const eid = copyLinkBtn.dataset.copyStoryLink;
+    const url = `${location.origin}${location.pathname}${location.search}#stories?story=${encodeURIComponent(eid)}`;
+    copyText(url, "已复制本条文献深链");
+    return;
+  }
+  const copySummaryBtn = event.target.closest("[data-copy-story-summary]");
+  if (copySummaryBtn) {
+    const entry = visibleStoryEntries().find(e => e.entry_id === copySummaryBtn.dataset.copyStorySummary);
+    if (entry) window.ZhangqiuShareCard?.copyStorySummary?.(entry);
+    return;
+  }
+  const shareBtn = event.target.closest("[data-share-story]");
+  if (shareBtn) {
+    const entry = visibleStoryEntries().find(e => e.entry_id === shareBtn.dataset.shareStory);
+    if (entry) window.ZhangqiuShareCard?.openForStory?.(entry);
+    return;
+  }
+  const placeBtn = event.target.closest("[data-jump-place]");
+  if (placeBtn) {
+    const pid = placeBtn.dataset.jumpPlace;
+    byId("story-dialog").close();
+    location.hash = `#map?place=${encodeURIComponent(pid)}`;
+  }
+});
+
 byId("retry-load").addEventListener("click", loadData);
 document.addEventListener("keydown", event => { if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) && !document.querySelector("dialog[open]")) { event.preventDefault(); location.hash = "sources"; route(); byId("source-search").focus(); } });
 window.addEventListener("hashchange", route);
+
+window.ZhangqiuSpacetimeMap?.init?.();
+window.ZhangqiuRagAssistant?.init?.();
 route();
 loadData();

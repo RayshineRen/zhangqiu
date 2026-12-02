@@ -1,0 +1,1617 @@
+"use strict";
+
+(function () {
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const VIEW_W = 900;
+  const VIEW_H = 760;
+  const PAD_X = 54;
+  const PAD_Y = 46;
+  const REF_LAT_DEG = 36.72;
+  const COS_LAT = Math.cos((REF_LAT_DEG * Math.PI) / 180);
+  const KM_PER_DEG_LAT = 111.32;
+
+  const PRECISION_LABELS = {
+    exact_site: "精确遗址/点位",
+    village_center: "村落中心定位",
+    township_center: "镇街驻地中心",
+    approximate_area: "区域概略定位"
+  };
+
+  const CATEGORY_LABELS = {
+    township: "现行镇街",
+    historic_town: "历史古镇/旧治",
+    ancient_seat: "历代治所",
+    archaeological_site: "考古遗址",
+    heritage: "文物古迹",
+    village: "历史村落",
+    spring: "泉群名泉",
+    water: "河湖水系",
+    river: "河流水系",
+    lake: "湖泊湿地",
+    mountain: "山岳地标",
+    great_wall: "古齐长城",
+    pass: "齐长城关隘",
+    landmark: "地方地标"
+  };
+
+  const DEFAULT_BOUNDS = { minLon: 117.13, maxLon: 117.77, minLat: 36.34, maxLat: 37.22 };
+
+  const mapState = {
+    initialized: false,
+    layersLoaded: false,
+    layers: {
+      townships: null,
+      seats: null,
+      water: null,
+      greatwall: null
+    },
+    layerVisibility: {
+      townships: true,
+      water: true,
+      greatwall: true,
+      seats: true,
+      places: true
+    },
+    bounds: { ...DEFAULT_BOUNDS },
+    proj: { minLon: 117.13, maxLat: 37.22, scalePxPerDegLat: 700, offsetX: 54, offsetY: 46 },
+    viewport: { scale: 1, tx: 0, ty: 0 },
+    eraMode: "all", // "all" | "era" | "year"
+    activeEraId: "all",
+    activeYear: 2026,
+    focusMode: "all", // "all" | "focal"
+    selectedKey: null, // place_id or feature key
+    selectedFeature: null,
+    aggregatedPlaces: new Map(), // place_id -> place record + matched entries
+    featureLookup: new Map(), // place_id -> GeoJSON feature info (townships/seats/springs/passes)
+    playTimer: null,
+    pointers: new Map(),
+    dragOrigin: null,
+    pinchStart: null,
+    didDrag: false,
+    pendingRouteParams: null
+  };
+
+  const byId = id => document.getElementById(id);
+
+  function getApp() {
+    return window.ZhangqiuApp || null;
+  }
+
+  function esc(val) {
+    const app = getApp();
+    if (app?.esc) return app.esc(val);
+    return String(val ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  }
+
+  function getEras() {
+    return getApp()?.state?.eras || [];
+  }
+
+  function formatHistYear(year) {
+    if (!Number.isFinite(year) || year === 0) return "年代待考";
+    return year < 0 ? `公元前 ${Math.abs(year)} 年` : `公元 ${year} 年`;
+  }
+
+  function formatYearRange(start, end) {
+    if (!Number.isFinite(start) && !Number.isFinite(end)) return "全时段";
+    const s = Number.isFinite(start) ? start : end;
+    const e = Number.isFinite(end) ? end : start;
+    if (s === e) return formatHistYear(s);
+    const sStr = s < 0 ? `前${Math.abs(s)}` : `${s}`;
+    const eStr = e < 0 ? `前${Math.abs(e)}` : `${e}`;
+    return `${s < 0 ? "公元" : "公元 "}${sStr}—${eStr}年`;
+  }
+
+  function calcSpanYears(entry) {
+    if (Number.isFinite(entry.span_years)) return Math.abs(entry.span_years);
+    const s = Number.isFinite(entry.start_year) ? entry.start_year : null;
+    const e = Number.isFinite(entry.end_year) ? entry.end_year : s;
+    if (s === null || e === null) return Infinity;
+    let span = e - s;
+    if (s < 0 && e > 0) span -= 1; // no year 0
+    return Math.max(0, span);
+  }
+
+  function yearCountNoZero(start, end) {
+    if (start < 0 && end > 0) return Math.abs(start) + end;
+    return Math.max(1, end - start + 1);
+  }
+
+  function addYearsNoZero(start, offset) {
+    let y = start + offset;
+    if (start < 0 && y >= 0) y += 1;
+    if (y === 0) y = 1;
+    return y;
+  }
+
+  function sliderToYear(sliderVal) {
+    const eras = getEras();
+    if (!eras.length) {
+      const ratio = Math.max(0, Math.min(1, sliderVal / 1000));
+      const total = yearCountNoZero(-6500, 2026);
+      return addYearsNoZero(-6500, Math.round(ratio * (total - 1)));
+    }
+    const clamped = Math.max(0, Math.min(1000, Number(sliderVal) || 0));
+    const segSize = 1000 / eras.length;
+    const idx = Math.min(eras.length - 1, Math.floor(clamped / segSize));
+    const era = eras[idx];
+    const localRatio = Math.max(0, Math.min(1, (clamped - idx * segSize) / segSize));
+    const count = yearCountNoZero(era.start_year, era.end_year);
+    const offset = Math.round(localRatio * (count - 1));
+    const y = addYearsNoZero(era.start_year, offset);
+    return y === 0 ? 1 : y;
+  }
+
+  function yearToSlider(year) {
+    const eras = getEras();
+    const safeYear = year === 0 ? 1 : year;
+    if (!eras.length) return 1000;
+    const segSize = 1000 / eras.length;
+    let idx = eras.findIndex(e => safeYear >= e.start_year && safeYear <= e.end_year);
+    if (idx < 0) {
+      idx = safeYear < eras[0].start_year ? 0 : eras.length - 1;
+    }
+    const era = eras[idx];
+    const count = yearCountNoZero(era.start_year, era.end_year);
+    let offset = 0;
+    if (safeYear <= era.start_year) {
+      offset = 0;
+    } else if (safeYear >= era.end_year) {
+      offset = count - 1;
+    } else {
+      offset = yearCountNoZero(era.start_year, safeYear) - 1;
+    }
+    const ratio = count > 1 ? offset / (count - 1) : 0.5;
+    return Math.round(idx * segSize + ratio * segSize);
+  }
+
+  function eraForYear(year) {
+    const eras = getEras();
+    if (!eras.length) return null;
+    const safeYear = year === 0 ? 1 : year;
+    return eras.find(e => safeYear >= e.start_year && safeYear <= e.end_year) || eras[eras.length - 1];
+  }
+
+  function currentEraObj() {
+    const eras = getEras();
+    if (mapState.eraMode === "all") return null;
+    if (mapState.eraMode === "year") return eraForYear(mapState.activeYear);
+    return eras.find(e => e.era_id === mapState.activeEraId) || null;
+  }
+
+  function svgEl(tag, attrs = {}) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v !== undefined && v !== null) el.setAttribute(k, String(v));
+    }
+    return el;
+  }
+
+  function computeProjection() {
+    let minLon = Infinity;
+    let maxLon = -Infinity;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+
+    function visitCoords(coords) {
+      if (!Array.isArray(coords)) return;
+      if (typeof coords[0] === "number" && typeof coords[1] === "number") {
+        if (coords[0] >= 116.5 && coords[0] <= 118.5 && coords[1] >= 35.8 && coords[1] <= 37.8) {
+          minLon = Math.min(minLon, coords[0]);
+          maxLon = Math.max(maxLon, coords[0]);
+          minLat = Math.min(minLat, coords[1]);
+          maxLat = Math.max(maxLat, coords[1]);
+        }
+        return;
+      }
+      coords.forEach(visitCoords);
+    }
+
+    Object.values(mapState.layers).forEach(fc => {
+      if (!fc || !Array.isArray(fc.features)) return;
+      fc.features.forEach(f => {
+        if (f?.geometry?.coordinates) visitCoords(f.geometry.coordinates);
+      });
+    });
+
+    if (!Number.isFinite(minLon) || maxLon - minLon < 0.05) {
+      ({ minLon, maxLon, minLat, maxLat } = DEFAULT_BOUNDS);
+    } else {
+      const lonPad = (maxLon - minLon) * 0.05;
+      const latPad = (maxLat - minLat) * 0.05;
+      minLon -= lonPad;
+      maxLon += lonPad;
+      minLat -= latPad;
+      maxLat += latPad;
+    }
+
+    mapState.bounds = { minLon, maxLon, minLat, maxLat };
+    const spanXDeg = (maxLon - minLon) * COS_LAT;
+    const spanYDeg = maxLat - minLat;
+    const usableW = VIEW_W - PAD_X * 2;
+    const usableH = VIEW_H - PAD_Y * 2;
+    const scalePxPerDegLat = Math.min(usableW / spanXDeg, usableH / spanYDeg);
+    const drawnW = spanXDeg * scalePxPerDegLat;
+    const drawnH = spanYDeg * scalePxPerDegLat;
+    mapState.proj = {
+      minLon,
+      maxLat,
+      scalePxPerDegLat,
+      offsetX: (VIEW_W - drawnW) / 2,
+      offsetY: (VIEW_H - drawnH) / 2
+    };
+  }
+
+  function project(lon, lat) {
+    const p = mapState.proj;
+    const x = p.offsetX + (lon - p.minLon) * COS_LAT * p.scalePxPerDegLat;
+    const y = p.offsetY + (p.maxLat - lat) * p.scalePxPerDegLat;
+    return [x, y];
+  }
+
+  function unproject(x, y) {
+    const p = mapState.proj;
+    const lon = p.minLon + (x - p.offsetX) / (COS_LAT * p.scalePxPerDegLat);
+    const lat = p.maxLat - (y - p.offsetY) / p.scalePxPerDegLat;
+    return [lon, lat];
+  }
+
+  function ringToPath(ring) {
+    if (!Array.isArray(ring) || !ring.length) return "";
+    return ring
+      .map((pt, idx) => {
+        const [x, y] = project(pt[0], pt[1]);
+        return `${idx === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
+      })
+      .join(" ");
+  }
+
+  function geometryToPath(geom) {
+    if (!geom) return "";
+    if (geom.type === "Polygon") {
+      return (geom.coordinates || []).map(r => `${ringToPath(r)} Z`).join(" ");
+    }
+    if (geom.type === "MultiPolygon") {
+      return (geom.coordinates || [])
+        .map(poly => poly.map(r => `${ringToPath(r)} Z`).join(" "))
+        .join(" ");
+    }
+    if (geom.type === "LineString") {
+      return ringToPath(geom.coordinates || []);
+    }
+    if (geom.type === "MultiLineString") {
+      return (geom.coordinates || []).map(line => ringToPath(line)).join(" ");
+    }
+    return "";
+  }
+
+  function geometryCenter(geom, fallbackCenter) {
+    if (Array.isArray(fallbackCenter) && fallbackCenter.length === 2 && Number.isFinite(fallbackCenter[0])) {
+      return fallbackCenter;
+    }
+    if (!geom) return [117.52, 36.72];
+    if (geom.type === "Point") return geom.coordinates;
+    const pts = [];
+    function collect(c) {
+      if (!Array.isArray(c)) return;
+      if (typeof c[0] === "number" && typeof c[1] === "number") pts.push(c);
+      else c.forEach(collect);
+    }
+    collect(geom.coordinates);
+    if (!pts.length) return [117.52, 36.72];
+    const sum = pts.reduce((acc, p) => [acc[0] + p[0], acc[1] + p[1]], [0, 0]);
+    return [sum[0] / pts.length, sum[1] / pts.length];
+  }
+
+  function applyViewportTransform() {
+    const vp = byId("map-viewport");
+    if (!vp) return;
+    const { scale, tx, ty } = mapState.viewport;
+    vp.setAttribute("transform", `translate(${tx.toFixed(2)} ${ty.toFixed(2)}) scale(${scale.toFixed(4)})`);
+
+    // Counter-scale point symbols & labels so pins stay legible at every zoom level
+    const inv = Math.max(0.24, Math.min(1.1, 1 / Math.pow(scale, 0.78)));
+    vp.querySelectorAll(".map-point-group").forEach(group => {
+      const gx = group.dataset.x;
+      const gy = group.dataset.y;
+      group.setAttribute("transform", `translate(${gx} ${gy}) scale(${inv.toFixed(3)})`);
+    });
+    vp.querySelectorAll(".township-label").forEach(lbl => {
+      lbl.style.fontSize = `${(11 * inv).toFixed(2)}px`;
+      lbl.style.strokeWidth = `${(3 * inv).toFixed(2)}px`;
+    });
+    vp.querySelectorAll("#layer-water > .water-label").forEach(lbl => {
+      lbl.style.fontSize = `${(9.5 * inv).toFixed(2)}px`;
+      lbl.style.strokeWidth = `${(2.5 * inv).toFixed(2)}px`;
+    });
+
+    // Dynamically reveal secondary labels when zoomed in
+    vp.querySelectorAll(".pin-name-label[data-minor='1']").forEach(lbl => {
+      lbl.style.display = scale >= 1.85 ? "" : "none";
+    });
+    vp.querySelectorAll(".water-label[data-minor='1']").forEach(lbl => {
+      lbl.style.display = scale >= 1.45 ? "" : "none";
+    });
+
+    updateScaleBar();
+  }
+
+  function updateScaleBar() {
+    const svg = byId("spacetime-svg");
+    const barEl = byId("map-scale-bar");
+    const labelEl = byId("map-scale-label");
+    if (!svg || !barEl || !labelEl) return;
+    const rect = svg.getBoundingClientRect();
+    const cssPxPerSvgUnit = rect.width > 0 ? rect.width / VIEW_W : 1;
+    const svgUnitsPerKm = mapState.proj.scalePxPerDegLat / KM_PER_DEG_LAT;
+    const cssPxPerKm = svgUnitsPerKm * mapState.viewport.scale * cssPxPerSvgUnit;
+    if (!Number.isFinite(cssPxPerKm) || cssPxPerKm <= 0) return;
+
+    const candidates = [0.5, 1, 2, 5, 10, 20, 50];
+    let bestKm = 5;
+    for (const km of candidates) {
+      const px = km * cssPxPerKm;
+      if (px >= 42 && px <= 120) {
+        bestKm = km;
+        break;
+      }
+      if (px < 42) bestKm = km;
+    }
+    const barWidth = Math.max(28, Math.min(130, Math.round(bestKm * cssPxPerKm)));
+    barEl.style.width = `${barWidth}px`;
+    labelEl.textContent = bestKm < 1 ? `${Math.round(bestKm * 1000)} m` : `${bestKm} km`;
+  }
+
+  function zoomAtSvgPoint(sx, sy, factor) {
+    const v = mapState.viewport;
+    const nextScale = Math.max(0.85, Math.min(10, v.scale * factor));
+    if (Math.abs(nextScale - v.scale) < 0.0001) return;
+    const wx = (sx - v.tx) / v.scale;
+    const wy = (sy - v.ty) / v.scale;
+    v.scale = nextScale;
+    v.tx = sx - wx * nextScale;
+    v.ty = sy - wy * nextScale;
+    applyViewportTransform();
+  }
+
+  function resetViewport() {
+    mapState.viewport = { scale: 1, tx: 0, ty: 0 };
+    applyViewportTransform();
+  }
+
+  function focusLonLat(lon, lat, targetMinScale) {
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
+    const [wx, wy] = project(lon, lat);
+    const scale = Math.max(mapState.viewport.scale, targetMinScale || 2.3);
+    mapState.viewport.scale = Math.min(6, scale);
+    mapState.viewport.tx = VIEW_W / 2 - wx * mapState.viewport.scale;
+    mapState.viewport.ty = VIEW_H / 2 - wy * mapState.viewport.scale;
+    applyViewportTransform();
+  }
+
+  function clientToSvgPoint(clientX, clientY) {
+    const svg = byId("spacetime-svg");
+    if (!svg) return [VIEW_W / 2, VIEW_H / 2];
+    const ctm = svg.getScreenCTM?.();
+    if (ctm) {
+      const inv = ctm.inverse();
+      return [clientX * inv.a + clientY * inv.c + inv.e, clientX * inv.b + clientY * inv.d + inv.f];
+    }
+    const rect = svg.getBoundingClientRect();
+    return [((clientX - rect.left) / Math.max(1, rect.width)) * VIEW_W, ((clientY - rect.top) / Math.max(1, rect.height)) * VIEW_H];
+  }
+
+  function showTooltip(clientX, clientY, title, subtitle) {
+    const tip = byId("map-tooltip");
+    const stage = byId("spacetime-stage")?.querySelector(".svg-viewport-wrap");
+    if (!tip || !stage) return;
+    const rect = stage.getBoundingClientRect();
+    tip.innerHTML = `<strong>${esc(title)}</strong>${subtitle ? `<span>${esc(subtitle)}</span>` : ""}`;
+    tip.hidden = false;
+    const x = Math.min(rect.width - 210, Math.max(10, clientX - rect.left + 14));
+    const y = Math.min(rect.height - 64, Math.max(10, clientY - rect.top - 12));
+    tip.style.left = `${x}px`;
+    tip.style.top = `${y}px`;
+  }
+
+  function hideTooltip() {
+    const tip = byId("map-tooltip");
+    if (tip) tip.hidden = true;
+  }
+
+  function entryMatchesTime(entry) {
+    const s = Number.isFinite(entry.start_year) ? entry.start_year : null;
+    const e = Number.isFinite(entry.end_year) ? entry.end_year : s;
+    const span = calcSpanYears(entry);
+
+    if (mapState.eraMode === "all") {
+      if (mapState.focusMode === "focal") {
+        return s !== null && span <= 120;
+      }
+      return true;
+    }
+
+    if (mapState.eraMode === "era") {
+      const era = currentEraObj();
+      if (!era) return true;
+      if (s === null) return false;
+      const overlaps = s <= era.end_year && e >= era.start_year;
+      if (!overlaps) return false;
+      if (mapState.focusMode === "focal") {
+        return span <= 120 || (s >= era.start_year && s <= era.end_year && span <= 400);
+      }
+      return true;
+    }
+
+    // Exact year scrubber mode
+    const y = mapState.activeYear;
+    if (s === null) return false;
+    const era = eraForYear(y);
+    const exactOverlap = s <= y && e >= y;
+    const nearWindow = era ? Math.max(12, Math.round(yearCountNoZero(era.start_year, era.end_year) * 0.08)) : 25;
+    const nearMatch = Math.abs(s - y) <= nearWindow || Math.abs(e - y) <= nearWindow;
+    if (!exactOverlap && !nearMatch) return false;
+    if (mapState.focusMode === "focal") {
+      return span <= 120 || nearMatch;
+    }
+    return true;
+  }
+
+  function rebuildAggregatedPlaces() {
+    const app = getApp();
+    const visible = app ? app.visibleStoryEntries() : [];
+    const readable = app ? app.readableEntries() : [];
+    const readableSet = new Set(readable.map(e => e.entry_id));
+
+    const map = new Map();
+    const matchedEntriesSet = new Set();
+
+    visible.forEach(entry => {
+      if (!entryMatchesTime(entry)) return;
+      const places = Array.isArray(entry.places) ? entry.places : [];
+      let entryHasGeo = false;
+      places.forEach(place => {
+        if (!place || !place.place_id || !place.name) return;
+        const coords = place.coordinates;
+        if (!Array.isArray(coords) || coords.length !== 2 || !Number.isFinite(coords[0]) || !Number.isFinite(coords[1])) return;
+        entryHasGeo = true;
+        const isReviewedPin = readableSet.has(entry.entry_id) && place.verification_status === "reviewed";
+        let bucket = map.get(place.place_id);
+        if (!bucket) {
+          bucket = {
+            place_id: place.place_id,
+            name: place.name,
+            aliases: Array.isArray(place.aliases) ? [...place.aliases] : [],
+            category: place.category || "landmark",
+            township: place.township || "",
+            coordinates: [coords[0], coords[1]],
+            crs: place.crs || "WGS84",
+            precision: place.precision || "approximate_area",
+            evidence: place.evidence || "",
+            location_note: place.location_note || "",
+            verification_status: isReviewedPin ? "reviewed" : (place.verification_status || "source_checked"),
+            verified: isReviewedPin,
+            isDraft: !isReviewedPin,
+            entries: []
+          };
+          map.set(place.place_id, bucket);
+        } else {
+          if (isReviewedPin) {
+            bucket.verified = true;
+            bucket.isDraft = false;
+            bucket.verification_status = "reviewed";
+          }
+          if (Array.isArray(place.aliases)) {
+            place.aliases.forEach(a => {
+              if (a && !bucket.aliases.includes(a)) bucket.aliases.push(a);
+            });
+          }
+        }
+        if (!bucket.entries.some(x => x.entry_id === entry.entry_id)) {
+          bucket.entries.push(entry);
+        }
+      });
+      if (entryHasGeo) matchedEntriesSet.add(entry.entry_id);
+    });
+
+    mapState.aggregatedPlaces = map;
+
+    // Count verified literature places across readableEntries (always truthful in public mode!)
+    const verifiedIds = new Set();
+    readable.forEach(entry => {
+      (entry.places || []).forEach(p => {
+        if (p?.place_id && p.verification_status === "reviewed" && Array.isArray(p.coordinates) && p.coordinates.length === 2) {
+          verifiedIds.add(p.place_id);
+        }
+      });
+    });
+
+    return {
+      totalPins: map.size,
+      matchedEntries: matchedEntriesSet.size,
+      verifiedCount: verifiedIds.size
+    };
+  }
+
+  function renderGraticule() {
+    const g = byId("layer-graticule");
+    if (!g) return;
+    g.innerHTML = "";
+    const { minLon, maxLon, minLat, maxLat } = mapState.bounds;
+    const step = 0.1;
+    const startLon = Math.ceil(minLon / step) * step;
+    const startLat = Math.ceil(minLat / step) * step;
+
+    for (let lon = startLon; lon <= maxLon; lon += step) {
+      const [x1, y1] = project(lon, minLat);
+      const [x2, y2] = project(lon, maxLat);
+      g.appendChild(svgEl("line", { x1: x1.toFixed(1), y1: y1.toFixed(1), x2: x2.toFixed(1), y2: y2.toFixed(1), class: "graticule-line" }));
+      const lbl = svgEl("text", { x: (x1 + 3).toFixed(1), y: (VIEW_H - 12).toFixed(1), class: "graticule-label" });
+      lbl.textContent = `${lon.toFixed(1)}°E`;
+      g.appendChild(lbl);
+    }
+
+    for (let lat = startLat; lat <= maxLat; lat += step) {
+      const [x1, y1] = project(minLon, lat);
+      const [x2, y2] = project(maxLon, lat);
+      g.appendChild(svgEl("line", { x1: x1.toFixed(1), y1: y1.toFixed(1), x2: x2.toFixed(1), y2: y2.toFixed(1), class: "graticule-line" }));
+      const lbl = svgEl("text", { x: 10, y: (y1 - 3).toFixed(1), class: "graticule-label" });
+      lbl.textContent = `${lat.toFixed(1)}°N`;
+      g.appendChild(lbl);
+    }
+  }
+
+  function registerFeature(key, info) {
+    if (key) mapState.featureLookup.set(key, info);
+  }
+
+  function renderBaseLayers() {
+    mapState.featureLookup.clear();
+    renderGraticule();
+
+    // 1. Townships
+    const tg = byId("layer-townships");
+    if (tg) {
+      tg.innerHTML = "";
+      const fc = mapState.layers.townships;
+      (fc?.features || []).forEach((f, idx) => {
+        const props = f.properties || {};
+        const d = geometryToPath(f.geometry);
+        if (!d) return;
+        const pid = props.place_id || `township-${idx}`;
+        const center = geometryCenter(f.geometry, props.center);
+        const [cx, cy] = project(center[0], center[1]);
+        const name = props.name || props.short_name || `镇街 ${idx + 1}`;
+        const shortName = props.short_name || name.replace(/(街道办事处|街道|镇)$/, "");
+
+        registerFeature(pid, {
+          place_id: pid,
+          name,
+          short_name: shortName,
+          aliases: props.aliases || (shortName !== name ? [shortName] : []),
+          category: "township",
+          coordinates: center,
+          crs: "WGS84",
+          precision: "township_center",
+          evidence: props.geometry_note || "章丘区 18 镇街公开矢量分区示意底图",
+          location_note: props.summary || props.geometry_note || "",
+          verified: false,
+          isBaseFeature: true
+        });
+
+        const path = svgEl("path", {
+          d,
+          class: `township-poly${mapState.selectedKey === pid ? " is-selected" : ""}`,
+          "vector-effect": "non-scaling-stroke",
+          "data-feature-key": pid,
+          "data-tip-title": name,
+          "data-tip-sub": "章丘镇街分区 · 点击查看详情"
+        });
+        tg.appendChild(path);
+
+        const label = svgEl("text", {
+          x: cx.toFixed(1),
+          y: cy.toFixed(1),
+          class: `township-label${mapState.selectedKey === pid ? " is-selected" : ""}`
+        });
+        label.textContent = shortName;
+        tg.appendChild(label);
+      });
+    }
+
+    // 2. Water & Springs
+    const wg = byId("layer-water");
+    if (wg) {
+      wg.innerHTML = "";
+      const fc = mapState.layers.water;
+      (fc?.features || []).forEach((f, idx) => {
+        const props = f.properties || {};
+        const kind = props.feature_kind || (f.geometry?.type === "Point" ? "spring" : f.geometry?.type?.includes("Polygon") ? "lake" : "river");
+        const name = props.name || props.label || "";
+        const pid = props.place_id || `water-${kind}-${idx}`;
+        const center = geometryCenter(f.geometry, props.center);
+
+        registerFeature(pid, {
+          place_id: pid,
+          name: name || "章丘水系",
+          aliases: props.aliases || [],
+          category: kind,
+          coordinates: center,
+          crs: "WGS84",
+          precision: kind === "spring" ? "exact_site" : "approximate_area",
+          evidence: props.evidence || "章丘水系与泉群公开地理底图",
+          location_note: props.summary || props.note || "",
+          verified: false,
+          isBaseFeature: true
+        });
+
+        if (kind === "lake") {
+          const d = geometryToPath(f.geometry);
+          if (d) {
+            wg.appendChild(svgEl("path", {
+              d,
+              class: "water-lake",
+              "vector-effect": "non-scaling-stroke",
+              "data-feature-key": pid,
+              "data-tip-title": name || "湖泊湿地",
+              "data-tip-sub": props.summary || "章丘湖泊水系"
+            }));
+            if (name) {
+              const [cx, cy] = project(center[0], center[1]);
+              const lbl = svgEl("text", { x: cx.toFixed(1), y: cy.toFixed(1), class: "water-label", "text-anchor": "middle" });
+              lbl.textContent = name;
+              wg.appendChild(lbl);
+            }
+          }
+        } else if (kind === "river") {
+          const d = geometryToPath(f.geometry);
+          if (d) {
+            wg.appendChild(svgEl("path", {
+              d,
+              class: "water-river",
+              "vector-effect": "non-scaling-stroke",
+              "data-feature-key": pid,
+              "data-tip-title": name || "河流",
+              "data-tip-sub": props.summary || "章丘水系"
+            }));
+            if (name) {
+              const [cx, cy] = project(center[0], center[1]);
+              const lbl = svgEl("text", { x: (cx + 4).toFixed(1), y: (cy - 4).toFixed(1), class: "water-label", "data-minor": "1" });
+              lbl.textContent = name;
+              wg.appendChild(lbl);
+            }
+          }
+        } else if (kind === "spring" && f.geometry?.type === "Point") {
+          const [x, y] = project(f.geometry.coordinates[0], f.geometry.coordinates[1]);
+          const grp = svgEl("g", {
+            class: "water-spring map-point-group",
+            "data-x": x.toFixed(1),
+            "data-y": y.toFixed(1),
+            "data-feature-key": pid,
+            "data-tip-title": name || "泉点",
+            "data-tip-sub": props.summary || "百脉泉群 / 名泉"
+          });
+          grp.appendChild(svgEl("circle", { cx: 0, cy: 0, r: 6.5, class: "spring-ring" }));
+          grp.appendChild(svgEl("circle", { cx: 0, cy: 0, r: 3.3, class: "spring-core" }));
+          if (name) {
+            const lbl = svgEl("text", { x: 8, y: 3, class: "water-label", "data-minor": "1" });
+            lbl.textContent = name;
+            grp.appendChild(lbl);
+          }
+          wg.appendChild(grp);
+        }
+      });
+    }
+
+    // 3. Qi Great Wall
+    const gg = byId("layer-greatwall");
+    if (gg) {
+      gg.innerHTML = "";
+      const fc = mapState.layers.greatwall;
+      (fc?.features || []).forEach((f, idx) => {
+        const props = f.properties || {};
+        const kind = props.feature_kind || (f.geometry?.type === "Point" ? "pass" : "wall");
+        const name = props.name || props.label || (kind === "wall" ? "古齐长城（章丘段）" : "齐长城关隘");
+        const pid = props.place_id || `greatwall-${kind}-${idx}`;
+        const center = geometryCenter(f.geometry, props.center);
+
+        registerFeature(pid, {
+          place_id: pid,
+          name,
+          aliases: props.aliases || [],
+          category: kind === "wall" ? "great_wall" : "pass",
+          coordinates: center,
+          crs: "WGS84",
+          precision: kind === "pass" ? "exact_site" : "approximate_area",
+          evidence: props.evidence || "古齐长城章丘段公开地理线位示意",
+          location_note: props.summary || props.note || "",
+          verified: false,
+          isBaseFeature: true
+        });
+
+        if (kind === "wall") {
+          const d = geometryToPath(f.geometry);
+          if (d) {
+            gg.appendChild(svgEl("path", {
+              d,
+              class: "wall-line",
+              "vector-effect": "non-scaling-stroke",
+              "data-feature-key": pid,
+              "data-tip-title": name,
+              "data-tip-sub": props.summary || "春秋战国齐长城南线遗存"
+            }));
+            gg.appendChild(svgEl("path", { d, class: "wall-crest", "vector-effect": "non-scaling-stroke" }));
+          }
+        } else if (f.geometry?.type === "Point") {
+          const [x, y] = project(f.geometry.coordinates[0], f.geometry.coordinates[1]);
+          const grp = svgEl("g", {
+            class: "wall-pass map-point-group",
+            "data-x": x.toFixed(1),
+            "data-y": y.toFixed(1),
+            "data-feature-key": pid,
+            "data-tip-title": name,
+            "data-tip-sub": props.summary || "齐长城关隘/隘口"
+          });
+          grp.appendChild(svgEl("polygon", { points: "0,-5.5 5.5,0 0,5.5 -5.5,0" }));
+          const lbl = svgEl("text", { x: 8, y: 3, class: "pin-name-label", "data-minor": "1" });
+          lbl.textContent = name;
+          grp.appendChild(lbl);
+          gg.appendChild(grp);
+        }
+      });
+    }
+  }
+
+  function renderSeatsLayer() {
+    const sg = byId("layer-seats");
+    if (!sg) return;
+    sg.innerHTML = "";
+    const fc = mapState.layers.seats;
+    if (!fc || !Array.isArray(fc.features)) return;
+
+    const era = currentEraObj();
+    const activeSeatIds = new Set(era?.active_seat_place_ids || []);
+    const activeYear = mapState.eraMode === "year" ? mapState.activeYear : era ? era.end_year : 2026;
+
+    // Draw migration arrows first (under seat symbols)
+    fc.features.forEach(f => {
+      const props = f.properties || {};
+      if (props.feature_kind !== "migration" && f.geometry?.type !== "LineString") return;
+      const d = geometryToPath(f.geometry);
+      if (!d) return;
+      const tYear = Number.isFinite(props.transition_year) ? props.transition_year : null;
+      const isFuture = mapState.eraMode !== "all" && tYear !== null && tYear > activeYear;
+      sg.appendChild(svgEl("path", {
+        d,
+        class: `seat-migration${isFuture ? " is-future" : ""}`,
+        "vector-effect": "non-scaling-stroke",
+        "marker-end": isFuture ? "url(#seat-arrow-muted)" : "url(#seat-arrow)"
+      }));
+    });
+
+    // Draw ancient seat points
+    fc.features.forEach((f, idx) => {
+      const props = f.properties || {};
+      if (props.feature_kind === "migration" || f.geometry?.type !== "Point") return;
+      const pid = props.place_id || `seat-${idx}`;
+      const name = props.name || "古治所";
+      const [lon, lat] = f.geometry.coordinates;
+      const [x, y] = project(lon, lat);
+
+      const sYear = Number.isFinite(props.start_year) ? props.start_year : null;
+      const eYear = Number.isFinite(props.end_year) ? props.end_year : null;
+      const seatEraIds = Array.isArray(props.era_ids) ? props.era_ids : [];
+
+      let isActive = false;
+      if (mapState.eraMode === "all") {
+        isActive = true;
+      } else if (mapState.eraMode === "year") {
+        isActive = (sYear !== null && eYear !== null && mapState.activeYear >= sYear && mapState.activeYear <= eYear) || activeSeatIds.has(pid);
+      } else if (era) {
+        isActive = activeSeatIds.has(pid) || seatEraIds.includes(era.era_id);
+      }
+
+      registerFeature(pid, {
+        place_id: pid,
+        name,
+        aliases: props.aliases || [],
+        category: "ancient_seat",
+        coordinates: [lon, lat],
+        crs: "WGS84",
+        precision: "exact_site",
+        period_label: props.period_label || formatYearRange(sYear, eYear),
+        evidence: props.evidence || "章丘历代治所沿革底图",
+        location_note: props.summary || "",
+        summary: props.summary || "",
+        verified: false,
+        isBaseFeature: true
+      });
+
+      const grp = svgEl("g", {
+        class: `seat-marker map-point-group${isActive ? " is-active" : ""}`,
+        "data-x": x.toFixed(1),
+        "data-y": y.toFixed(1),
+        "data-feature-key": pid,
+        "data-tip-title": `${name}（古治所）`,
+        "data-tip-sub": props.period_label || formatYearRange(sYear, eYear)
+      });
+
+      if (isActive && mapState.eraMode !== "all") {
+        grp.appendChild(svgEl("circle", { cx: 0, cy: 0, r: 12.5, class: "seat-halo" }));
+      }
+      grp.appendChild(svgEl("rect", { x: -6.5, y: -6.5, width: 13, height: 13, rx: 1.5, class: "seat-box" }));
+      grp.appendChild(svgEl("rect", { x: -2.6, y: -2.6, width: 5.2, height: 5.2, class: "seat-inner" }));
+
+      const lbl = svgEl("text", { x: 10, y: 4, class: "seat-label" });
+      lbl.textContent = name;
+      grp.appendChild(lbl);
+
+      sg.appendChild(grp);
+    });
+  }
+
+  function renderPlacesLayer() {
+    const pg = byId("layer-places");
+    if (!pg) return;
+    pg.innerHTML = "";
+
+    const places = [...mapState.aggregatedPlaces.values()].sort((a, b) => a.entries.length - b.entries.length);
+    let anyDraft = false;
+
+    places.forEach((place, idx) => {
+      if (place.isDraft) anyDraft = true;
+      const [lon, lat] = place.coordinates;
+      const [x, y] = project(lon, lat);
+      const count = place.entries.length;
+      const radius = Math.max(5.2, Math.min(12.5, 4.6 + Math.sqrt(count) * 1.45));
+      const isSelected = mapState.selectedKey === place.place_id;
+      const isMajor = isSelected || count >= 6 || idx >= places.length - 8;
+
+      const grp = svgEl("g", {
+        class: `pin-marker map-point-group ${place.verified ? "pin-verified" : "pin-draft"}${isSelected ? " pin-selected" : ""}`,
+        "data-x": x.toFixed(1),
+        "data-y": y.toFixed(1),
+        "data-feature-key": place.place_id,
+        "data-tip-title": place.name,
+        "data-tip-sub": `${count} 条文献${place.isDraft ? " · 草稿坐标待复核" : " · 已核验"}`
+      });
+
+      if (isSelected) {
+        grp.appendChild(svgEl("circle", { cx: 0, cy: 0, r: radius + 6.5, class: "pin-selected-ring" }));
+      }
+      if (place.isDraft) {
+        grp.appendChild(svgEl("circle", { cx: 0, cy: 0, r: radius + 3.2, class: "pin-halo-draft" }));
+      }
+      grp.appendChild(svgEl("circle", { cx: 0, cy: 0, r: radius.toFixed(1), class: "pin-dot" }));
+
+      if (count >= 2) {
+        const cntTxt = svgEl("text", { x: 0, y: 0.4, class: "pin-count-text" });
+        cntTxt.textContent = count > 99 ? "99+" : String(count);
+        grp.appendChild(cntTxt);
+      }
+
+      const lbl = svgEl("text", {
+        x: (radius + 5).toFixed(1),
+        y: 3.5,
+        class: "pin-name-label",
+        "data-minor": isMajor ? "0" : "1"
+      });
+      lbl.textContent = place.name;
+      grp.appendChild(lbl);
+
+      pg.appendChild(grp);
+    });
+
+    const draftLegend = byId("legend-draft-item");
+    if (draftLegend) draftLegend.hidden = !anyDraft;
+  }
+
+  function applyLayerVisibility() {
+    const mapIds = {
+      townships: "layer-townships",
+      water: "layer-water",
+      greatwall: "layer-greatwall",
+      seats: "layer-seats",
+      places: "layer-places"
+    };
+    Object.entries(mapIds).forEach(([key, domId]) => {
+      const el = byId(domId);
+      if (el) el.style.display = mapState.layerVisibility[key] ? "" : "none";
+    });
+    document.querySelectorAll("#map-layer-bar [data-layer]").forEach(btn => {
+      const active = Boolean(mapState.layerVisibility[btn.dataset.layer]);
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  function renderTimelineControls(stats) {
+    const eras = getEras();
+    const pillsWrap = byId("map-era-pills");
+    if (pillsWrap) {
+      const allActive = mapState.eraMode === "all";
+      const pills = [
+        `<button type="button" class="era-pill${allActive ? " active" : ""}" data-era="all" aria-pressed="${allActive}">全时段</button>`
+      ];
+      eras.forEach(era => {
+        const isActive = (mapState.eraMode === "era" && mapState.activeEraId === era.era_id) ||
+          (mapState.eraMode === "year" && eraForYear(mapState.activeYear)?.era_id === era.era_id);
+        pills.push(
+          `<button type="button" class="era-pill${isActive ? " active" : ""}" data-era="${esc(era.era_id)}" title="${esc(era.label)}" aria-pressed="${isActive}">${esc(era.short_label || era.label)}</button>`
+        );
+      });
+      pillsWrap.innerHTML = pills.join("");
+    }
+
+    const ticksWrap = byId("map-scrubber-ticks");
+    if (ticksWrap && !ticksWrap.dataset.rendered && eras.length) {
+      ticksWrap.dataset.rendered = "1";
+      ticksWrap.innerHTML = eras.map(e => `<span>${esc(e.short_label || e.label)}</span>`).join("");
+    }
+
+    const era = currentEraObj();
+    const titleEl = byId("map-era-title");
+    const seatEl = byId("map-era-seat");
+    const yearEl = byId("map-year-readout");
+    const headEl = byId("map-era-headline");
+    const statsEl = byId("map-era-stats");
+
+    if (mapState.eraMode === "all") {
+      if (titleEl) titleEl.textContent = "全时段 · 章丘通览";
+      if (seatEl) seatEl.textContent = "治所脉络：东平陵 → 高唐/女郎山 → 绣惠 → 明水";
+      if (yearEl) yearEl.textContent = "约公元前6500—2026年";
+      if (headEl) headEl.textContent = "点击上方朝代标签或拖动年份标尺，切换章丘历史治所变迁与对应时期的文献记忆。";
+    } else if (era) {
+      if (titleEl) titleEl.textContent = era.label || era.short_label;
+      if (seatEl) seatEl.textContent = `当期治所：${era.seat_label || "见地图高亮"}`;
+      if (yearEl) {
+        yearEl.textContent = mapState.eraMode === "year"
+          ? `${formatHistYear(mapState.activeYear)} · ${era.short_label}`
+          : formatYearRange(era.start_year, era.end_year);
+      }
+      if (headEl) headEl.textContent = era.headline || era.summary || "";
+    }
+
+    const app = getApp();
+    if (statsEl) {
+      if (!app?.localMode && stats.verifiedCount === 0) {
+        statsEl.textContent = "已核验文献地点 0（公开地理底图可自由探索）";
+      } else if (app?.localMode) {
+        statsEl.textContent = `匹配 ${stats.totalPins} 处地点 · ${stats.matchedEntries} 条文献（已核验 ${stats.verifiedCount}）`;
+      } else {
+        statsEl.textContent = `已核验文献地点 ${stats.verifiedCount} · ${stats.matchedEntries} 条故事`;
+      }
+    }
+
+    document.querySelectorAll("#map-focus-toggle [data-focus]").forEach(btn => {
+      const active = btn.dataset.focus === mapState.focusMode;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  function renderSidebarIndex(stats) {
+    const app = getApp();
+    const query = (byId("place-search")?.value || "").trim().toLowerCase();
+    const listEl = byId("place-list");
+    const countEl = byId("place-count");
+    const noteEl = byId("place-count-note");
+    if (!listEl) return;
+
+    const allPlaces = [...mapState.aggregatedPlaces.values()].sort((a, b) => {
+      if (b.entries.length !== a.entries.length) return b.entries.length - a.entries.length;
+      return a.name.localeCompare(b.name, "zh-CN");
+    });
+
+    if (countEl) {
+      countEl.textContent = String(app?.localMode ? allPlaces.length : stats.verifiedCount);
+    }
+    if (noteEl) {
+      if (!app?.localMode) {
+        noteEl.textContent = `已核验文献地点 ${stats.verifiedCount} 个`;
+      } else {
+        noteEl.textContent = `当前筛选 ${allPlaces.length} 处（含待复核草稿坐标；已核验 ${stats.verifiedCount}）`;
+      }
+    }
+
+    const filtered = allPlaces.filter(place => {
+      if (!query) return true;
+      const hay = [place.name, place.township, ...(place.aliases || [])].join(" ").toLowerCase();
+      return hay.includes(query);
+    });
+
+    if (!filtered.length) {
+      if (!allPlaces.length && !app?.localMode) {
+        listEl.innerHTML = `<p class="place-empty">已核验文献地点 0 个。<br>你可以直接点击左侧公开地图上的 18 镇街、历代治所、百脉泉群与古齐长城进行探索。</p>`;
+      } else if (!allPlaces.length) {
+        listEl.innerHTML = `<p class="place-empty">当前时期或聚焦模式下暂无带坐标文献点位。<br>试试切换“含跨代长存遗址”或回到“全时段”。</p>`;
+      } else {
+        listEl.innerHTML = `<p class="place-empty">没有匹配“${esc(query)}”的地点。</p>`;
+      }
+      return;
+    }
+
+    listEl.innerHTML = filtered
+      .map(place => {
+        const aliases = (place.aliases || []).slice(0, 3).join(" / ");
+        const sub = [place.township, aliases, place.isDraft ? "草稿坐标 · 待复核" : "已核验坐标"].filter(Boolean).join(" · ");
+        return `<button type="button" class="place-card-btn${mapState.selectedKey === place.place_id ? " is-active" : ""}" data-select-place="${esc(place.place_id)}"><div class="place-card-head"><strong>${esc(place.name)}</strong><span class="place-card-count">${place.entries.length} 条文献</span></div><p class="place-card-sub">${esc(sub || "点击查看定位与文献")}</p></button>`;
+      })
+      .join("");
+  }
+
+  function findEntriesForFeature(placeId, baseInfo) {
+    const agg = mapState.aggregatedPlaces.get(placeId);
+    if (agg) return agg.entries;
+    const app = getApp();
+    if (!app || !baseInfo) return [];
+    const tokens = new Set([baseInfo.name, baseInfo.short_name, ...(baseInfo.aliases || [])].filter(Boolean));
+    return app.visibleStoryEntries().filter(entry => {
+      if (!entryMatchesTime(entry)) return false;
+      const names = [...(entry.canonical_places || []), ...(entry.place_names || [])];
+      if (names.some(n => tokens.has(n))) return true;
+      return (entry.places || []).some(p => p.place_id === placeId || tokens.has(p.name) || tokens.has(p.township));
+    });
+  }
+
+  function renderPlaceInspector() {
+    const indexPanel = byId("place-index-panel");
+    const inspector = byId("place-inspector");
+    const body = byId("place-inspector-body");
+    if (!indexPanel || !inspector || !body) return;
+
+    if (!mapState.selectedKey) {
+      indexPanel.hidden = false;
+      inspector.hidden = true;
+      return;
+    }
+
+    const agg = mapState.aggregatedPlaces.get(mapState.selectedKey);
+    const base = mapState.featureLookup.get(mapState.selectedKey);
+    if (!agg && !base) {
+      mapState.selectedKey = null;
+      indexPanel.hidden = false;
+      inspector.hidden = true;
+      return;
+    }
+
+    const info = {
+      place_id: mapState.selectedKey,
+      name: agg?.name || base?.name || "章丘地点",
+      short_name: base?.short_name || "",
+      aliases: [...new Set([...(agg?.aliases || []), ...(base?.aliases || [])])].filter(a => a && a !== (agg?.name || base?.name)),
+      category: agg?.category || base?.category || "landmark",
+      township: agg?.township || "",
+      coordinates: agg?.coordinates || base?.coordinates || null,
+      crs: agg?.crs || base?.crs || "WGS84",
+      precision: agg?.precision || base?.precision || "approximate_area",
+      evidence: agg?.evidence || base?.evidence || "待补充定位依据",
+      location_note: agg?.location_note || base?.location_note || "",
+      summary: base?.summary || "",
+      period_label: base?.period_label || "",
+      verified: Boolean(agg?.verified),
+      isDraft: Boolean(agg?.isDraft),
+      isBaseFeature: Boolean(base?.isBaseFeature && !agg)
+    };
+    info.categoryLabel = CATEGORY_LABELS[info.category] || info.category;
+    info.precisionLabel = PRECISION_LABELS[info.precision] || info.precision;
+
+    const matchedStories = findEntriesForFeature(info.place_id, info);
+    mapState.selectedFeature = { info, matchedStories };
+
+    const badgeHtml = info.verified
+      ? `<span class="record-badge record-historical">已核验坐标</span>`
+      : info.isDraft
+        ? `<span class="draft-badge">草稿坐标 · 待复核</span>`
+        : `<span class="record-badge record-oral">公开底图要素</span>`;
+
+    const coordsText = Array.isArray(info.coordinates)
+      ? `${info.coordinates[0].toFixed(4)}°E, ${info.coordinates[1].toFixed(4)}°N（${esc(info.crs)}）`
+      : "待核验";
+
+    const app = getApp();
+    const storiesHtml = matchedStories.length
+      ? matchedStories
+          .slice(0, 30)
+          .map(entry => {
+            const recBadge = app?.recordTypeBadge ? app.recordTypeBadge(entry.record_type) : "";
+            const colBadge = app?.collationBadge ? app.collationBadge(entry) : "";
+            return `<article class="inspector-story-card"><div class="badge-row">${recBadge}${colBadge}</div><p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h4>${esc(entry.title)}</h4><p>${esc(entry.summary || "")}</p><button type="button" data-open-story="${esc(entry.entry_id)}">阅读全文与出处 ↗</button></article>`;
+          })
+          .join("")
+      : `<p class="place-empty">${app?.localMode ? "当前时期筛选下暂无直接关联条目，可切回“全时段”或“含跨代长存遗址”查看。" : "公开模板暂无已核验文献故事（0 条）。"}</p>`;
+
+    body.innerHTML = `
+      <div class="inspector-header">
+        <div class="badge-row">${badgeHtml}<span class="record-badge record-oral">${esc(info.categoryLabel)}</span></div>
+        <h3>${esc(info.name)}</h3>
+      </div>
+      <dl class="inspector-meta">
+        <div><dt>WGS84 坐标</dt><dd>${esc(coordsText)}</dd></div>
+        <div><dt>定位精度</dt><dd>${esc(info.precisionLabel)}</dd></div>
+        ${info.aliases.length ? `<div><dt>旧名 / 别名</dt><dd>${esc(info.aliases.join(" / "))}</dd></div>` : ""}
+        ${info.period_label ? `<div><dt>沿革时期</dt><dd>${esc(info.period_label)}</dd></div>` : ""}
+        ${info.township ? `<div><dt>所属镇街</dt><dd>${esc(info.township)}</dd></div>` : ""}
+        <div><dt>定位依据</dt><dd>${esc(info.evidence)}</dd></div>
+      </dl>
+      ${info.summary || info.location_note ? `<p class="inspector-note">${esc(info.summary || info.location_note)}</p>` : ""}
+      <div class="inspector-actions">
+        <button type="button" class="secondary-button" id="inspector-copy-link">复制地点深链</button>
+        <button type="button" class="secondary-button" id="inspector-share-card">生成地点卡片</button>
+        <button type="button" class="primary-button" id="inspector-ask-rag">就此地循证提问 <span>↗</span></button>
+      </div>
+      <h4 class="inspector-section-title">当期关联文献条目（${matchedStories.length} 条）</h4>
+      <div id="place-inspector-stories">${storiesHtml}</div>
+    `;
+
+    indexPanel.hidden = true;
+    inspector.hidden = false;
+  }
+
+  function syncMapHash() {
+    const app = getApp();
+    if (!app || app.state.view !== "map") return;
+    const params = {};
+    if (mapState.eraMode === "era" && mapState.activeEraId && mapState.activeEraId !== "all") {
+      params.era = mapState.activeEraId;
+    } else if (mapState.eraMode === "year") {
+      params.year = String(mapState.activeYear);
+    }
+    if (mapState.selectedKey) {
+      params.place = mapState.selectedKey;
+    }
+    app.updateHash("map", params, true);
+  }
+
+  function refreshAll() {
+    const stats = rebuildAggregatedPlaces();
+    renderTimelineControls(stats);
+    renderSeatsLayer();
+    renderPlacesLayer();
+    // Highlight selected township if applicable
+    document.querySelectorAll("#layer-townships .township-poly").forEach(el => {
+      el.classList.toggle("is-selected", el.dataset.featureKey === mapState.selectedKey);
+    });
+    applyLayerVisibility();
+    applyViewportTransform();
+    renderSidebarIndex(stats);
+    renderPlaceInspector();
+  }
+
+  function selectFeature(key, opts = {}) {
+    if (!key) {
+      mapState.selectedKey = null;
+      mapState.selectedFeature = null;
+      refreshAll();
+      if (!opts.silentHash) syncMapHash();
+      return;
+    }
+    mapState.selectedKey = key;
+    const agg = mapState.aggregatedPlaces.get(key);
+    const base = mapState.featureLookup.get(key);
+    const coords = agg?.coordinates || base?.coordinates;
+    if (coords && opts.zoom !== false) {
+      focusLonLat(coords[0], coords[1], base?.category === "township" ? 1.85 : 2.5);
+    }
+    refreshAll();
+    if (!opts.silentHash) syncMapHash();
+  }
+
+  function stopPlayback() {
+    if (mapState.playTimer) {
+      clearInterval(mapState.playTimer);
+      mapState.playTimer = null;
+    }
+    const btn = byId("map-play-btn");
+    if (btn) {
+      btn.classList.remove("is-playing");
+      btn.setAttribute("aria-pressed", "false");
+      btn.textContent = "▶ 演变巡礼";
+    }
+  }
+
+  function togglePlayback() {
+    if (mapState.playTimer) {
+      stopPlayback();
+      return;
+    }
+    const eras = getEras();
+    if (!eras.length) return;
+    let idx = mapState.eraMode === "era" ? eras.findIndex(e => e.era_id === mapState.activeEraId) : -1;
+    const step = () => {
+      idx += 1;
+      if (idx >= eras.length) {
+        stopPlayback();
+        return;
+      }
+      setEra(eras[idx].era_id, { fromPlayback: true });
+    };
+    const btn = byId("map-play-btn");
+    if (btn) {
+      btn.classList.add("is-playing");
+      btn.setAttribute("aria-pressed", "true");
+      btn.textContent = "❚❚ 暂停巡礼";
+    }
+    step();
+    mapState.playTimer = setInterval(step, 2400);
+  }
+
+  function setEra(eraId, opts = {}) {
+    if (!opts.fromPlayback) stopPlayback();
+    const eras = getEras();
+    if (!eraId || eraId === "all") {
+      mapState.eraMode = "all";
+      mapState.activeEraId = "all";
+      const scrubber = byId("map-year-scrubber");
+      if (scrubber) scrubber.value = "1000";
+    } else {
+      const target = eras.find(e => e.era_id === eraId);
+      if (!target) return;
+      mapState.eraMode = "era";
+      mapState.activeEraId = target.era_id;
+      const midYear = addYearsNoZero(target.start_year, Math.floor(yearCountNoZero(target.start_year, target.end_year) / 2));
+      mapState.activeYear = midYear;
+      const scrubber = byId("map-year-scrubber");
+      if (scrubber) scrubber.value = String(yearToSlider(midYear));
+    }
+    refreshAll();
+    if (!opts.silentHash) syncMapHash();
+  }
+
+  function setYear(year, opts = {}) {
+    stopPlayback();
+    const safeYear = Number(year);
+    if (!Number.isFinite(safeYear) || safeYear === 0) return;
+    mapState.eraMode = "year";
+    mapState.activeYear = Math.max(-6500, Math.min(2026, Math.round(safeYear)));
+    const era = eraForYear(mapState.activeYear);
+    mapState.activeEraId = era ? era.era_id : "all";
+    const scrubber = byId("map-year-scrubber");
+    if (scrubber && !opts.fromScrubber) {
+      scrubber.value = String(yearToSlider(mapState.activeYear));
+    }
+    refreshAll();
+    if (!opts.silentHash) syncMapHash();
+  }
+
+  async function loadGeoLayers() {
+    const specs = [
+      ["townships", "layers/zhangqiu_townships.geojson"],
+      ["seats", "layers/ancient_seats.geojson"],
+      ["water", "layers/water_and_springs.geojson"],
+      ["greatwall", "layers/qi_great_wall.geojson"]
+    ];
+    const results = await Promise.allSettled(
+      specs.map(async ([key, url]) => {
+        const resp = await fetch(url, { cache: "no-store" });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const json = await resp.json();
+        if (!json || !Array.isArray(json.features)) throw new Error("Invalid GeoJSON");
+        return [key, json];
+      })
+    );
+    let loadedCount = 0;
+    results.forEach(res => {
+      if (res.status === "fulfilled") {
+        const [key, data] = res.value;
+        mapState.layers[key] = data;
+        loadedCount += 1;
+      }
+    });
+    mapState.layersLoaded = true;
+    computeProjection();
+    renderBaseLayers();
+
+    const statusLine = byId("map-status-line");
+    if (statusLine) {
+      statusLine.textContent = loadedCount > 0
+        ? `WGS84 本地矢量投影（36.72°N 等距校准）· 已加载 ${loadedCount}/4 组公开底图，支持滚轮缩放、拖拽平移与键鼠交互。`
+        : "WGS84 本地矢量投影 · 基础 GeoJSON 底图待生成，当前仅展示文献坐标点位。";
+    }
+    refreshAll();
+    if (mapState.pendingRouteParams) {
+      const pending = mapState.pendingRouteParams;
+      mapState.pendingRouteParams = null;
+      applyRouteParams(pending);
+    }
+  }
+
+  function bindSvgInteractions() {
+    const svg = byId("spacetime-svg");
+    if (!svg) return;
+
+    svg.addEventListener("wheel", event => {
+      event.preventDefault();
+      const [sx, sy] = clientToSvgPoint(event.clientX, event.clientY);
+      const factor = event.deltaY < 0 ? 1.18 : 1 / 1.18;
+      zoomAtSvgPoint(sx, sy, factor);
+    }, { passive: false });
+
+    svg.addEventListener("pointerdown", event => {
+      if (event.button !== 0 && event.pointerType === "mouse") return;
+      svg.setPointerCapture?.(event.pointerId);
+      mapState.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      mapState.didDrag = false;
+      if (mapState.pointers.size === 1) {
+        mapState.dragOrigin = {
+          clientX: event.clientX,
+          clientY: event.clientY,
+          tx: mapState.viewport.tx,
+          ty: mapState.viewport.ty
+        };
+        mapState.pinchStart = null;
+      } else if (mapState.pointers.size === 2) {
+        const pts = [...mapState.pointers.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        const [sx, sy] = clientToSvgPoint(midX, midY);
+        mapState.pinchStart = {
+          dist: Math.max(10, dist),
+          scale: mapState.viewport.scale,
+          wx: (sx - mapState.viewport.tx) / mapState.viewport.scale,
+          wy: (sy - mapState.viewport.ty) / mapState.viewport.scale
+        };
+        mapState.dragOrigin = null;
+      }
+    });
+
+    svg.addEventListener("pointermove", event => {
+      const [sx, sy] = clientToSvgPoint(event.clientX, event.clientY);
+      const wx = (sx - mapState.viewport.tx) / mapState.viewport.scale;
+      const wy = (sy - mapState.viewport.ty) / mapState.viewport.scale;
+      const [lon, lat] = unproject(wx, wy);
+      const coordsEl = byId("map-coords-readout");
+      if (coordsEl && Number.isFinite(lon) && Number.isFinite(lat)) {
+        coordsEl.textContent = `WGS84 ${lon.toFixed(3)}°E, ${lat.toFixed(3)}°N`;
+      }
+
+      if (mapState.pointers.has(event.pointerId)) {
+        mapState.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        if (mapState.pointers.size === 1 && mapState.dragOrigin) {
+          const dxClient = event.clientX - mapState.dragOrigin.clientX;
+          const dyClient = event.clientY - mapState.dragOrigin.clientY;
+          if (Math.hypot(dxClient, dyClient) > 5) {
+            mapState.didDrag = true;
+            svg.classList.add("is-panning");
+            hideTooltip();
+          }
+          if (mapState.didDrag) {
+            const rect = svg.getBoundingClientRect();
+            const ratioX = VIEW_W / Math.max(1, rect.width);
+            const ratioY = VIEW_H / Math.max(1, rect.height);
+            mapState.viewport.tx = mapState.dragOrigin.tx + dxClient * ratioX;
+            mapState.viewport.ty = mapState.dragOrigin.ty + dyClient * ratioY;
+            applyViewportTransform();
+          }
+        } else if (mapState.pointers.size === 2 && mapState.pinchStart) {
+          mapState.didDrag = true;
+          hideTooltip();
+          const pts = [...mapState.pointers.values()];
+          const dist = Math.max(10, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+          const midX = (pts[0].x + pts[1].x) / 2;
+          const midY = (pts[0].y + pts[1].y) / 2;
+          const [msx, msy] = clientToSvgPoint(midX, midY);
+          const nextScale = Math.max(0.85, Math.min(10, mapState.pinchStart.scale * (dist / mapState.pinchStart.dist)));
+          mapState.viewport.scale = nextScale;
+          mapState.viewport.tx = msx - mapState.pinchStart.wx * nextScale;
+          mapState.viewport.ty = msy - mapState.pinchStart.wy * nextScale;
+          applyViewportTransform();
+        }
+        return;
+      }
+
+      // Hover tooltip when not dragging
+      const target = event.target?.closest?.("[data-feature-key]");
+      if (target) {
+        showTooltip(event.clientX, event.clientY, target.dataset.tipTitle || "", target.dataset.tipSub || "");
+      } else {
+        hideTooltip();
+      }
+    });
+
+    function endPointer(event) {
+      mapState.pointers.delete(event.pointerId);
+      if (mapState.pointers.size === 0) {
+        svg.classList.remove("is-panning");
+        mapState.dragOrigin = null;
+        mapState.pinchStart = null;
+      }
+    }
+
+    svg.addEventListener("pointerup", endPointer);
+    svg.addEventListener("pointercancel", endPointer);
+    svg.addEventListener("pointerleave", () => {
+      if (!mapState.pointers.size) hideTooltip();
+    });
+
+    svg.addEventListener("click", event => {
+      if (mapState.didDrag) {
+        mapState.didDrag = false;
+        return;
+      }
+      const target = event.target?.closest?.("[data-feature-key]");
+      if (target) {
+        selectFeature(target.dataset.featureKey, { zoom: true });
+      }
+    });
+
+    svg.addEventListener("keydown", event => {
+      const step = 64;
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        mapState.viewport.tx += step;
+        applyViewportTransform();
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        mapState.viewport.tx -= step;
+        applyViewportTransform();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        mapState.viewport.ty += step;
+        applyViewportTransform();
+      } else if (event.key === "ArrowDown") {
+        event.preventDefault();
+        mapState.viewport.ty -= step;
+        applyViewportTransform();
+      } else if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        zoomAtSvgPoint(VIEW_W / 2, VIEW_H / 2, 1.25);
+      } else if (event.key === "-" || event.key === "_") {
+        event.preventDefault();
+        zoomAtSvgPoint(VIEW_W / 2, VIEW_H / 2, 1 / 1.25);
+      } else if (event.key === "0" || event.key === "Home") {
+        event.preventDefault();
+        resetViewport();
+      } else if (event.key === "Escape") {
+        selectFeature(null);
+      }
+    });
+  }
+
+  function bindUiControls() {
+    byId("map-zoom-in")?.addEventListener("click", () => zoomAtSvgPoint(VIEW_W / 2, VIEW_H / 2, 1.3));
+    byId("map-zoom-out")?.addEventListener("click", () => zoomAtSvgPoint(VIEW_W / 2, VIEW_H / 2, 1 / 1.3));
+    byId("map-zoom-reset")?.addEventListener("click", resetViewport);
+    byId("map-play-btn")?.addEventListener("click", togglePlayback);
+    byId("map-reset-era")?.addEventListener("click", () => setEra("all"));
+
+    byId("map-era-pills")?.addEventListener("click", event => {
+      const btn = event.target.closest("[data-era]");
+      if (!btn) return;
+      setEra(btn.dataset.era);
+    });
+
+    byId("map-year-scrubber")?.addEventListener("input", event => {
+      const year = sliderToYear(Number(event.target.value));
+      setYear(year, { fromScrubber: true });
+    });
+
+    byId("map-focus-toggle")?.addEventListener("click", event => {
+      const btn = event.target.closest("[data-focus]");
+      if (!btn) return;
+      mapState.focusMode = btn.dataset.focus === "focal" ? "focal" : "all";
+      refreshAll();
+    });
+
+    byId("map-layer-bar")?.addEventListener("click", event => {
+      const btn = event.target.closest("[data-layer]");
+      if (!btn) return;
+      const key = btn.dataset.layer;
+      if (Object.prototype.hasOwnProperty.call(mapState.layerVisibility, key)) {
+        mapState.layerVisibility[key] = !mapState.layerVisibility[key];
+        applyLayerVisibility();
+      }
+    });
+
+    byId("place-search")?.addEventListener("input", () => {
+      const stats = rebuildAggregatedPlaces();
+      renderSidebarIndex(stats);
+    });
+
+    byId("place-list")?.addEventListener("click", event => {
+      const btn = event.target.closest("[data-select-place]");
+      if (btn) selectFeature(btn.dataset.selectPlace, { zoom: true });
+    });
+
+    byId("place-inspector-back")?.addEventListener("click", () => selectFeature(null));
+
+    byId("place-inspector-body")?.addEventListener("click", event => {
+      const storyBtn = event.target.closest("[data-open-story]");
+      if (storyBtn) {
+        getApp()?.showStory(storyBtn.dataset.openStory);
+        return;
+      }
+      if (event.target.closest("#inspector-copy-link") && mapState.selectedFeature) {
+        const params = new URLSearchParams();
+        if (mapState.eraMode === "era" && mapState.activeEraId !== "all") params.set("era", mapState.activeEraId);
+        if (mapState.eraMode === "year") params.set("year", String(mapState.activeYear));
+        params.set("place", mapState.selectedFeature.info.place_id);
+        const url = `${location.origin}${location.pathname}${location.search}#map?${params.toString()}`;
+        getApp()?.copyText(url, "已复制地点深链");
+        return;
+      }
+      if (event.target.closest("#inspector-share-card") && mapState.selectedFeature) {
+        const era = currentEraObj();
+        window.ZhangqiuShareCard?.openForPlace(
+          mapState.selectedFeature.info,
+          mapState.selectedFeature.matchedStories,
+          mapState.eraMode === "all" ? "全时段" : (era?.short_label || "")
+        );
+        return;
+      }
+      if (event.target.closest("#inspector-ask-rag") && mapState.selectedFeature) {
+        const name = mapState.selectedFeature.info.name;
+        const eraId = mapState.eraMode !== "all" ? (currentEraObj()?.era_id || "") : "";
+        window.ZhangqiuRagAssistant?.open({
+          placeName: name,
+          eraId,
+          question: `${name}有哪些历史文献记载与沿革？`
+        });
+      }
+    });
+
+    window.addEventListener("resize", () => {
+      if (getApp()?.state?.view === "map") updateScaleBar();
+    });
+  }
+
+  function applyRouteParams(params) {
+    if (!params) return;
+    if (!mapState.layersLoaded) {
+      mapState.pendingRouteParams = new URLSearchParams(params.toString());
+    }
+    const era = params.get("era");
+    const year = params.get("year");
+    const place = params.get("place");
+    if (era) {
+      setEra(era, { silentHash: true });
+    } else if (year && Number.isFinite(Number(year)) && Number(year) !== 0) {
+      setYear(Number(year), { silentHash: true });
+    } else if (place && mapState.eraMode !== "all" && !mapState.aggregatedPlaces.has(place)) {
+      setEra("all", { silentHash: true });
+    }
+    if (place) {
+      selectFeature(place, { zoom: true, silentHash: true });
+    }
+  }
+
+  function init() {
+    if (mapState.initialized) return;
+    mapState.initialized = true;
+    bindSvgInteractions();
+    bindUiControls();
+    loadGeoLayers();
+  }
+
+  function onDataLoaded() {
+    if (!mapState.initialized) init();
+    refreshAll();
+    if (mapState.pendingRouteParams) {
+      const pending = mapState.pendingRouteParams;
+      mapState.pendingRouteParams = null;
+      applyRouteParams(pending);
+    }
+  }
+
+  function onViewChange(nextView) {
+    if (nextView !== "map") {
+      stopPlayback();
+      hideTooltip();
+    } else {
+      updateScaleBar();
+    }
+  }
+
+  window.ZhangqiuSpacetimeMap = {
+    init,
+    onDataLoaded,
+    onViewChange,
+    applyRouteParams,
+    selectFeature,
+    setEra,
+    setYear,
+    getCurrentEraId: () => (mapState.eraMode === "all" ? "" : currentEraObj()?.era_id || ""),
+    getSelectedPlace: () => mapState.selectedFeature?.info || null
+  };
+})();
