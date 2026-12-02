@@ -13,7 +13,8 @@ ROOT = SCRIPT_DIR.parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from validate_collation_checklist import CANONICAL_BOOK_SLUGS, DRIVE_ID_RE  # noqa: E402
+from catalog_specs import CANONICAL_BOOK_SLUGS  # noqa: E402
+from validate_collation_checklist import DRIVE_ID_RE  # noqa: E402
 
 FORBIDDEN_PREFIXES = (
     "data/private/",
@@ -50,6 +51,28 @@ DEFAULT_MAX_FILE_BYTES = 512 * 1024
 def list_tracked_files(repo_root: Path) -> list[str]:
     proc = subprocess.run(
         ["git", "ls-files", "-z"],
+        cwd=repo_root,
+        capture_output=True,
+        check=True,
+    )
+    raw = proc.stdout.decode("utf-8", errors="surrogateescape")
+    return [item for item in raw.split("\0") if item]
+
+
+def list_staged_files(repo_root: Path) -> list[str]:
+    proc = subprocess.run(
+        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
+        cwd=repo_root,
+        capture_output=True,
+        check=True,
+    )
+    raw = proc.stdout.decode("utf-8", errors="surrogateescape")
+    return [item for item in raw.split("\0") if item]
+
+
+def list_untracked_public_files(repo_root: Path) -> list[str]:
+    proc = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
         cwd=repo_root,
         capture_output=True,
         check=True,
@@ -121,6 +144,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT, help="Git repository root")
     parser.add_argument(
+        "--staged",
+        action="store_true",
+        help="Scan only Git-staged files (ideal for pre-commit hooks)",
+    )
+    parser.add_argument(
         "--max-kb",
         type=int,
         default=512,
@@ -128,13 +156,22 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     repo_root = args.root.resolve()
-    tracked = list_tracked_files(repo_root)
-    errors = scan_files(repo_root, tracked, max_file_bytes=args.max_kb * 1024)
+    if args.staged:
+        targets = list_staged_files(repo_root)
+        scope_label = "staged"
+    else:
+        targets = sorted(
+            set(list_tracked_files(repo_root))
+            | set(list_staged_files(repo_root))
+            | set(list_untracked_public_files(repo_root))
+        )
+        scope_label = "tracked/staged/untracked"
+    errors = scan_files(repo_root, targets, max_file_bytes=args.max_kb * 1024)
     if errors:
         for err in errors:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
-    print(f"Checked {len(tracked)} tracked files: public repository boundaries clean.")
+    print(f"Checked {len(targets)} {scope_label} files: public repository boundaries clean.")
     return 0
 
 

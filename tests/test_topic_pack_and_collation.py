@@ -40,12 +40,16 @@ class TopicPackAndCollationIntegrationTests(unittest.TestCase):
         self.assertEqual("明水", ALIASES.normalize_place_name("明水镇"))
         self.assertEqual("明水", ALIASES.normalize_place_name("明水街道"))
         self.assertEqual("绣惠", ALIASES.normalize_place_name("旧章丘城"))
-        self.assertEqual("白云湖", ALIASES.normalize_place_name("芽庄湖"))
+        self.assertEqual("白云湖", ALIASES.normalize_place_name("白云湖镇"))
+        self.assertEqual("芽庄湖", ALIASES.normalize_place_name("芽庄湖"))
+        self.assertEqual("芽庄湖", ALIASES.normalize_place_name("浒山泊"))
+        self.assertNotEqual(ALIASES.normalize_place_name("芽庄湖"), ALIASES.normalize_place_name("白云湖"))
         self.assertEqual("龙山", ALIASES.normalize_place_name("历城县龙山镇"))
 
-        canon, extra = ALIASES.canonicalize_places(["明水镇", "明水", "芽庄湖"])
-        self.assertEqual(["明水", "白云湖"], canon)
-        self.assertIn("白云湖镇", extra)
+        canon, extra = ALIASES.canonicalize_places(["明水镇", "明水", "浒山泊", "白云湖镇"])
+        self.assertEqual(["明水", "芽庄湖", "白云湖"], canon)
+        self.assertIn("白云湖街道", extra)
+        self.assertIn("芽庄", extra)
 
     def test_collation_markdown_renderer_roundtrips_validator(self) -> None:
         sample_jsonl = ROOT / "tests" / "fixtures" / "collation_checklist_sample.jsonl"
@@ -62,9 +66,9 @@ class TopicPackAndCollationIntegrationTests(unittest.TestCase):
             for line in sample_cl.read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
-        # Adapt synthetic sample item 0 to ZQ-S001 page 90 & 白云湖 for attachment + topic pack testing
+        # Adapt synthetic sample item 0 to ZQ-S001 page 90 & 芽庄湖 for attachment + topic pack testing
         cl_items[0]["volumes_involved"] = ["ZQ-S001"]
-        cl_items[0]["entities"] = ["白云湖", "芽庄湖"]
+        cl_items[0]["entities"] = ["芽庄湖", "浒山泊"]
         cl_items[0]["variants"][0]["citations"][0]["source_id"] = "ZQ-S001"
         cl_items[0]["variants"][0]["citations"][0]["book_slug"] = "02-zhangqiu-xianzhi-1992"
         cl_items[0]["variants"][0]["citations"][0]["physical_pages"] = "90"
@@ -87,10 +91,10 @@ class TopicPackAndCollationIntegrationTests(unittest.TestCase):
         shards_dir = self.tmpdir / "shards"
         shards_dir.mkdir()
         e1 = {
-            "entry_id": "baiyunhu-yazhuang-1",
-            "title": "芽庄湖渔业往事",
-            "summary": "记载芽庄湖（今白云湖）沿岸村落与水产。",
-            "body": "合成测试正文：依据示例志书物理第90页整理芽庄湖历史记载。",
+            "entry_id": "yazhuanghu-hushanpo-1",
+            "title": "浒山泊水系与古堤记述",
+            "summary": "记载古浒山泊（今芽庄湖）沿岸村落与水产。",
+            "body": "合成测试正文：依据示例志书物理第90页整理浒山泊历史记载。",
             "type": "泉水风物",
             "record_type": "historical_record",
             "status": "draft",
@@ -99,16 +103,16 @@ class TopicPackAndCollationIntegrationTests(unittest.TestCase):
             "start_year": 1750,
             "end_year": 1850,
             "time_precision": "range",
-            "place_names": ["芽庄湖"],
+            "place_names": ["浒山泊"],
             "places": [],
             "citations": [{"source_id": "ZQ-S001", "physical_page": 90, "printed_page": None}],
             "uncertainties": ["水面范围待考。"],
         }
         e2 = {
-            "entry_id": "baiyunhu-modern-2",
-            "title": "白云湖镇湿地生态",
-            "summary": "记载白云湖镇现代生态治理。",
-            "body": "合成测试正文：依据示例地名志物理第35页整理白云湖镇沿革。",
+            "entry_id": "yazhuanghu-modern-2",
+            "title": "芽庄湖滞洪区与苇编产业",
+            "summary": "记载刁镇芽庄湖现代水利与苇编。",
+            "body": "合成测试正文：依据示例地名志物理第35页整理芽庄湖沿革。",
             "type": "村镇由来",
             "record_type": "historical_record",
             "status": "draft",
@@ -117,7 +121,7 @@ class TopicPackAndCollationIntegrationTests(unittest.TestCase):
             "start_year": 1995,
             "end_year": 2000,
             "time_precision": "range",
-            "place_names": ["白云湖镇"],
+            "place_names": ["芽庄湖"],
             "places": [],
             "citations": [{"source_id": "ZQ-S002", "physical_page": 35, "printed_page": None}],
             "uncertainties": ["面积口径待核。"],
@@ -132,22 +136,79 @@ class TopicPackAndCollationIntegrationTests(unittest.TestCase):
         )
         self.assertEqual([], errors)
         self.assertEqual(1, stats["entries_with_collation_notes"])
-        merged_e1 = next(x for x in payload["entries"] if x["entry_id"] == "baiyunhu-yazhuang-1")
-        self.assertEqual(["白云湖"], merged_e1["canonical_places"])
+        merged_e1 = next(x for x in payload["entries"] if x["entry_id"] == "yazhuanghu-hushanpo-1")
+        self.assertEqual(["芽庄湖"], merged_e1["canonical_places"])
         self.assertEqual("ZQ-CL-EXAMPLE-001", merged_e1["collation_notes"][0]["id"])
 
-        # Querying "白云湖" must recall BOTH "芽庄湖" and "白云湖镇" cards and include the P1 collation guardrail!
+        # Querying "芽庄湖" must recall BOTH "浒山泊" and "芽庄湖" cards and include the P1 collation guardrail!
         pack_md, pack_stats = TOPIC_PACK.build_topic_pack_markdown(
-            topic="白云湖",
+            topic="芽庄湖",
             catalog=catalog,
             entries=payload["entries"],
             collation_items=cl_items,
         )
         self.assertEqual(2, pack_stats["cards_included"])
         self.assertEqual(1, pack_stats["collations_included"])
-        self.assertIn("芽庄湖渔业往事", pack_md)
-        self.assertIn("白云湖镇湿地生态", pack_md)
+        self.assertIn("浒山泊水系与古堤记述", pack_md)
+        self.assertIn("芽庄湖滞洪区与苇编产业", pack_md)
         self.assertIn("ZQ-CL-EXAMPLE-001", pack_md)
+
+    def test_collation_discovery_and_high_signal_filtering(self) -> None:
+        col_dir = self.tmpdir / "data" / "private" / "collation"
+        col_dir.mkdir(parents=True)
+        mirror_dir = self.tmpdir / "data" / "private" / "drive_mirror" / "research"
+        mirror_dir.mkdir(parents=True)
+        (mirror_dir / "corpus_collation_checklist.jsonl").write_text("", encoding="utf-8")
+        (col_dir / "corpus_collation_checklist.merged_34books.jsonl").write_text("", encoding="utf-8")
+        (col_dir / "corpus_collation_checklist.merged_52books.jsonl").write_text("", encoding="utf-8")
+        # Without canonical file, dynamically picks highest N (52 > 34)
+        self.assertEqual(
+            col_dir / "corpus_collation_checklist.merged_52books.jsonl",
+            MERGE.discover_default_collation_jsonl(self.tmpdir),
+        )
+        # Canonical unversioned file takes top precedence
+        canonical = col_dir / "corpus_collation_checklist.jsonl"
+        canonical.write_text("", encoding="utf-8")
+        self.assertEqual(canonical, MERGE.discover_default_collation_jsonl(self.tmpdir))
+
+        # Verify noisy macro cross_book_link, index_or_seed_audit, and pagination meta-rules are filtered out
+        sample_cl = ROOT / "tests" / "fixtures" / "collation_checklist_sample.jsonl"
+        base_items = [
+            json.loads(line)
+            for line in sample_cl.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        # Item 0: variant_conflict (kept)
+        # Make a pagination meta-rule (filtered)
+        meta_rule = dict(base_items[0])
+        meta_rule["id"] = "ZQ-CL-EXAMPLE-099"
+        meta_rule["topic"] = "各卷 PDF 物理页码与印刷页码偏移规则"
+        # Make a spatial cross_book_link (filtered) vs provenance cross_book_link (kept)
+        spatial_link = dict(base_items[2])
+        spatial_link["id"] = "ZQ-CL-EXAMPLE-098"
+        spatial_link["item_type"] = "cross_book_link"
+        spatial_link["dimension"] = "spatial_and_thematic_links"
+        prov_link = dict(base_items[2])
+        prov_link["id"] = "ZQ-CL-EXAMPLE-097"
+        prov_link["item_type"] = "cross_book_link"
+        prov_link["dimension"] = "provenance_and_intertextuality"
+        # Make an index_or_seed_audit (filtered)
+        audit_item = dict(base_items[1])
+        audit_item["id"] = "ZQ-CL-EXAMPLE-096"
+        audit_item["item_type"] = "index_or_seed_audit"
+
+        cl_file = self.tmpdir / "filtered.jsonl"
+        cl_file.write_text(
+            "\n".join(
+                json.dumps(x, ensure_ascii=False)
+                for x in (base_items[0], meta_rule, spatial_link, prov_link, audit_item)
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        idx = MERGE.build_collation_index(cl_file)
+        kept_ids = {it["id"] for it in idx["items"]}
+        self.assertEqual({"ZQ-CL-EXAMPLE-001", "ZQ-CL-EXAMPLE-097"}, kept_ids)
 
 
 if __name__ == "__main__":

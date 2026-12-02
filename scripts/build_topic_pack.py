@@ -49,9 +49,10 @@ def score_entry_for_topic(
 ) -> int:
     """Return relevance score (>0 means matched; strict identity hits outrank cluster context hits)."""
     title = str(entry.get("title") or "")
-    places = [str(p) for p in (entry.get("place_names") or [])] + [
-        str(p) for p in (entry.get("canonical_places") or [])
+    places = [str(p).strip() for p in (entry.get("place_names") or []) if str(p).strip()] + [
+        str(p).strip() for p in (entry.get("canonical_places") or []) if str(p).strip()
     ]
+    places_set = set(places)
     summary = str(entry.get("summary") or "")
     body = str(entry.get("body") or "")
     tags = " ".join(str(t) for t in (entry.get("tags") or []))
@@ -59,22 +60,33 @@ def score_entry_for_topic(
 
     score = 0
     for term in strict_terms:
-        if term in places:
-            score += 12
-        elif term in place_blob:
+        if term in places_set:
+            score += 14
+        elif len(term) >= 3 and term in place_blob:
             score += 8
         if term in title:
             score += 10
         if term in summary or term in tags:
-            score += 5
-        elif term in body:
+            if (
+                len(term) == 2
+                and term == "龙山"
+                and "龙山文化" in summary
+                and "龙山" not in places_set
+                and "龙山镇" not in places_set
+            ):
+                score += 2
+            else:
+                score += 5
+        elif len(term) >= 3 and term in body:
             score += 3
 
     if score == 0 and cluster_terms:
         for term in cluster_terms:
-            if term in places or term in title:
+            if term in places_set or term in title:
                 score += 4
-            elif term in summary or term in body:
+            elif len(term) >= 3 and (term in summary or term in body):
+                score += 2
+            elif len(term) == 2 and term in summary:
                 score += 2
 
     return score

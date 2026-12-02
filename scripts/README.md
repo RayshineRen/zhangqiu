@@ -4,7 +4,7 @@
 
 ## 安装
 
-OCR 脚本使用文件锁，适合 Linux、macOS 或 WSL；Windows 原生可直接运行静态站点，OCR 建议在 WSL 或已有 Linux 机器上执行。
+OCR 脚本支持跨平台文件锁（Linux/macOS/WSL 使用 `fcntl`，Windows 原生使用 `msvcrt`），Windows 与 Linux 均可直接运行静态站点及全部脚本工具。
 
 ```bash
 python -m venv .venv
@@ -196,12 +196,12 @@ python3 scripts/merge_entry_shards.py \
 ## 渲染长期校勘总表与拼装写作选题素材包
 
 ```bash
-# 1. 由 JSONL 确定性渲染配套 CORPUS_COLLATION_CHECKLIST.md 并自动执行双向计数/ID 一致性校验
+# 1. 由规范 JSONL 确定性渲染配套 CORPUS_COLLATION_CHECKLIST.md 并自动执行双向计数/ID 一致性校验
 python3 scripts/render_collation_markdown.py \
-  data/private/collation/corpus_collation_checklist.merged_34books.jsonl \
-  data/private/collation/CORPUS_COLLATION_CHECKLIST.merged_34books.md
+  data/private/collation/corpus_collation_checklist.jsonl \
+  data/private/collation/CORPUS_COLLATION_CHECKLIST.md
 
-# 2. 查看全库知识卡经同义归并后的高频地点分布（如 明水/明水镇、白云湖/芽庄湖、绣惠/章丘城）
+# 2. 查看全库知识卡经同义归并后的高频地点分布（如 明水/明水镇、芽庄湖/浒山泊、绣惠/旧章丘城）
 python3 scripts/build_topic_pack.py --list-places
 
 # 3. 按主题/地点/商号一键拼装写作素材包（自动展开历史别名、附 P1-P3 校勘避坑护栏与原书物理页切片）
@@ -210,3 +210,27 @@ python3 scripts/build_topic_pack.py \
   --include-excerpts \
   --output data/private/topic_packs/旧军孟氏.md
 ```
+
+## 单一书目注册表、Tier-2 跨卷策展与公开边界门禁
+
+- **书目单一事实源**：`scripts/catalog_specs.py` 统一维护全部卷次的 `BOOK_CATALOG_SPECS`（含已证实 `publication_year`）并自动派生 `CANONICAL_BOOK_SLUGS` 与 `BOOK_TITLES_SET`，供 `sync_mineru_to_local.py`、`validate_collation_checklist.py`、`merge_entry_shards.py` 和 `check_repo_boundary.py` 共用。
+- **Tier-2 跨卷策展总条目（`scripts/curate_canonical_entries.py`）**：
+  ```bash
+  # 发现多书覆盖的候选策展主题聚簇
+  python3 scripts/curate_canonical_entries.py --discover-clusters
+
+  # 为指定主题生成 Tier-2 草稿骨架（可追加写入 data/private/curated/canonical_entries.jsonl）
+  python3 scripts/curate_canonical_entries.py --scaffold "城子崖" --dry-run
+
+  # 仅将人工复核且授权公开（published + reviewed + WGS84）的条目编译到 site/data/entries.json
+  python3 scripts/curate_canonical_entries.py --compile-public --dry-run
+  ```
+- **公开边界检查与本地 Git 钩子**：
+  ```bash
+  # 安装本地 pre-commit 钩子（提交前自动检查暂存区边界 + 公开模板）
+  python3 scripts/install_git_hooks.py
+
+  # 仅扫描 Git 暂存区（或默认扫描已跟踪 + 暂存 + 未忽略的新建文件）
+  python3 scripts/check_repo_boundary.py --staged
+  python3 scripts/check_repo_boundary.py
+  ```

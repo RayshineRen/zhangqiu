@@ -1,6 +1,7 @@
-"""Unit tests for the Git-tracked public repository boundary scanner."""
+"""Unit tests for the Git-tracked/staged public repository boundary scanner and Git hook installer."""
 import importlib.util
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -11,6 +12,13 @@ SPEC = importlib.util.spec_from_file_location(
 BOUNDARY = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(BOUNDARY)
+
+HOOK_SPEC = importlib.util.spec_from_file_location(
+    "install_git_hooks", ROOT / "scripts" / "install_git_hooks.py"
+)
+HOOKS = importlib.util.module_from_spec(HOOK_SPEC)
+assert HOOK_SPEC.loader is not None
+HOOK_SPEC.loader.exec_module(HOOKS)
 
 
 class RepoBoundaryScannerTests(unittest.TestCase):
@@ -55,6 +63,37 @@ class RepoBoundaryScannerTests(unittest.TestCase):
         self.assertTrue(any("forbidden private/binary file suffix" in e for e in errors), errors)
         self.assertTrue(any("Google Drive file ID" in e for e in errors), errors)
         self.assertTrue(any("private ebook source marker" in e for e in errors), errors)
+
+    def test_staged_scan_catches_newly_staged_leaks_and_hook_installer_works(self) -> None:
+        subprocess.run(["git", "init"], cwd=self.root, capture_output=True, check=True)
+
+        ok_doc = self.root / "docs" / "CLEAN.md"
+        ok_doc.parent.mkdir(parents=True)
+        ok_doc.write_text("# Clean public note\n", encoding="utf-8")
+        subprocess.run(["git", "add", "docs/CLEAN.md"], cwd=self.root, capture_output=True, check=True)
+        self.assertEqual(0, BOUNDARY.main(["--root", str(self.root), "--staged"]))
+
+        bad_doc = self.root / "docs" / "BAD_STAGED.md"
+        bad_doc.write_text("Leaked ID: 1SuItDWiO56enF9khHX2XhAB-l-z9pli2\n", encoding="utf-8")
+        # Even before git add, default mode catches unignored untracked leaks
+        self.assertEqual(1, BOUNDARY.main(["--root", str(self.root)]))
+        subprocess.run(["git", "add", "docs/BAD_STAGED.md"], cwd=self.root, capture_output=True, check=True)
+        self.assertEqual(1, BOUNDARY.main(["--root", str(self.root), "--staged"]))
+        self.assertEqual(1, BOUNDARY.main(["--root", str(self.root)]))
+
+        hook_path = HOOKS.install_pre_commit_hook(self.root)
+        self.assertTrue(hook_path.is_file())
+        hook_text = hook_path.read_text(encoding="utf-8")
+        self.assertIn("check_repo_boundary.py --staged", hook_text)
+        self.assertIn("validate_public.py", hook_text)
+        # Re-installing managed hook is idempotent
+        self.assertEqual(hook_path, HOOKS.install_pre_commit_hook(self.root))
+        # Unmanaged hook requires --force
+        hook_path.write_text("#!/usr/bin/env sh\necho custom\n", encoding="utf-8")
+        with self.assertRaises(FileExistsError):
+            HOOKS.install_pre_commit_hook(self.root)
+        HOOKS.install_pre_commit_hook(self.root, force=True)
+        self.assertIn(HOOKS.MANAGED_MARKER, hook_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

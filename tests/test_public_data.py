@@ -1,10 +1,18 @@
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
 import unittest
 
-spec = importlib.util.spec_from_file_location('validate_public', Path(__file__).resolve().parents[1] / 'scripts/validate_public.py')
+ROOT = Path(__file__).resolve().parents[1]
+
+spec = importlib.util.spec_from_file_location('validate_public', ROOT / 'scripts/validate_public.py')
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+
+build_spec = importlib.util.spec_from_file_location('build_public', ROOT / 'scripts/build_public.py')
+build_mod = importlib.util.module_from_spec(build_spec)
+build_spec.loader.exec_module(build_mod)
 
 
 class PublicEvidenceTests(unittest.TestCase):
@@ -27,6 +35,69 @@ class PublicEvidenceTests(unittest.TestCase):
     def test_reject_private_source_metadata(self):
         self.catalog['sources'][0]['drive_file_id'] = 'private'
         self.assertTrue(module.validate(self.catalog, {'entries': []}))
+
+
+class BuildPublicAllowlistTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='zq-build-public-')
+        self.root = Path(self.tmp.name)
+        self.site = self.root / 'site'
+        (self.site / 'data').mkdir(parents=True)
+        (self.site / 'index.html').write_text('<!doctype html>', encoding='utf-8')
+        (self.site / 'styles.css').write_text('body{}', encoding='utf-8')
+        (self.site / 'app.js').write_text('console.log(1);', encoding='utf-8')
+        (self.site / 'map.js').write_text('console.log("map");', encoding='utf-8')
+        (self.site / 'data' / 'catalog.local.json').write_text('{"private":true}', encoding='utf-8')
+        (self.site / 'data' / 'entries.local.json').write_text('{"private":true}', encoding='utf-8')
+        (self.site / 'data' / 'catalog.json').write_text(
+            json.dumps({'schema_version': 1, 'sources': [{'source_id': 'S1', 'title': 'Source', 'page_count': 10, 'public_fulltext': False}]}),
+            encoding='utf-8',
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_copies_modular_js_geojson_and_approved_assets_only(self):
+        (self.site / 'layers').mkdir()
+        (self.site / 'layers' / 'boundary.geojson').write_text(
+            json.dumps({'type': 'FeatureCollection', 'features': []}),
+            encoding='utf-8',
+        )
+        (self.site / 'assets').mkdir()
+        (self.site / 'assets' / 'approved.svg').write_text('<svg/>', encoding='utf-8')
+        (self.site / 'assets' / 'unreferenced.png').write_bytes(b'secret')
+        (self.site / 'data' / 'entries.json').write_text(
+            json.dumps({
+                'schema_version': 1,
+                'entries': [{
+                    'entry_id': 'pub-1',
+                    'status': 'published',
+                    'verification_status': 'reviewed',
+                    'citations': [{'source_id': 'S1', 'physical_page': 2}],
+                    'assets': [{'path': 'assets/approved.svg', 'public_status': 'approved'}],
+                }],
+            }),
+            encoding='utf-8',
+        )
+        out = self.root / 'dist'
+        res = build_mod.build_public_site(self.site, out)
+        built = set(res['public_files'].keys())
+        self.assertIn('map.js', built)
+        self.assertIn('layers/boundary.geojson', built)
+        self.assertIn('assets/approved.svg', built)
+        self.assertNotIn('assets/unreferenced.png', built)
+        self.assertNotIn('data/catalog.local.json', built)
+        self.assertNotIn('data/entries.local.json', built)
+
+    def test_rejects_geojson_with_private_key(self):
+        (self.site / 'layers').mkdir()
+        (self.site / 'layers' / 'bad.geojson').write_text(
+            json.dumps({'type': 'FeatureCollection', 'features': [], 'drive_file_id': 'x'}),
+            encoding='utf-8',
+        )
+        (self.site / 'data' / 'entries.json').write_text(json.dumps({'schema_version': 1, 'entries': []}), encoding='utf-8')
+        with self.assertRaises(ValueError):
+            build_mod.build_public_site(self.site, self.root / 'dist_bad')
 
 
 if __name__ == '__main__':

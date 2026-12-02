@@ -200,6 +200,58 @@ class CollationChecklistValidatorTests(unittest.TestCase):
             VALIDATOR.validate_record(rec, self.schema, line_no=1, forbid_private_ids=True),
         )
 
+    def test_future_proof_4digit_id_new_models_human_and_namespace_tags(self) -> None:
+        rec = copy.deepcopy(self.sample_items[1])
+        rec["id"] = "ZQ-CL-1001"
+        rec["resolution_status"] = "revisit_on_new_ingest"
+        rec["revisit_tags"] = ["pdf_page_image_check", "batch:s044_s050", "topic:qichangcheng", "vol:zq-s044"]
+        rec["source_reports"][0]["agent"] = "agy"
+        rec["source_reports"][0]["model"] = "gemini-4-carbon-high"
+        rec["model_attribution"] = "agy_only"
+        jsonl_path = self.tmpdir / "future.jsonl"
+        md_path = self.tmpdir / "future.md"
+        jsonl_path.write_text(json.dumps(rec, ensure_ascii=False) + "\n", encoding="utf-8")
+        md_path.write_text(_render_minimal_markdown([rec]), encoding="utf-8")
+        _, errors = VALIDATOR.validate_checklist_files(jsonl_path, markdown_path=md_path)
+        self.assertEqual([], errors)
+
+        # human_only and multi_source
+        human_only = copy.deepcopy(rec)
+        human_only["id"] = "ZQ-CL-1002"
+        human_only["model_attribution"] = "human_only"
+        human_only["source_reports"] = [
+            {
+                "agent": "human",
+                "model": "human-editor",
+                "report_name": "20261202-human-review.md",
+                "report_item_ids": ["H1"],
+                "evidence_basis": "parsed_full_md_and_digests",
+                "priority_hint": "P1",
+                "claim_note": "人工核对纸本原书扫描页后补充复核结论。",
+            }
+        ]
+        self.assertEqual([], VALIDATOR.validate_record(human_only, self.schema, line_no=1))
+
+        multi = copy.deepcopy(rec)
+        multi["id"] = "ZQ-CL-1003"
+        multi["model_attribution"] = "multi_source"
+        multi["source_reports"].append(human_only["source_reports"][0])
+        jsonl_multi = self.tmpdir / "multi.jsonl"
+        jsonl_multi.write_text(json.dumps(multi, ensure_ascii=False) + "\n", encoding="utf-8")
+        _, multi_errors = VALIDATOR.validate_checklist_files(jsonl_multi)
+        self.assertEqual([], multi_errors)
+
+        # Reject mismatched model prefix or invalid revisit tag
+        bad_model = copy.deepcopy(rec)
+        bad_model["source_reports"][0]["model"] = "gpt-6.2-astra"
+        bad_errs = VALIDATOR.validate_record(bad_model, self.schema, line_no=1)
+        self.assertTrue(any("must start with" in e for e in bad_errs), bad_errs)
+
+        bad_tag = copy.deepcopy(rec)
+        bad_tag["revisit_tags"] = ["unregistered_random_tag"]
+        tag_errs = VALIDATOR.validate_record(bad_tag, self.schema, line_no=1)
+        self.assertTrue(any("fails pattern" in e for e in tag_errs), tag_errs)
+
 
 if __name__ == "__main__":
     unittest.main()

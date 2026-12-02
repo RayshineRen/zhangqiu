@@ -25,10 +25,8 @@ Follow this end-to-end procedure whenever new Zhangqiu source books arrive or an
 
 ## Phase 1: Register Volumes & Sync Local Catalog
 
-1. **Keep both source registries identical**:
-   - Register every new `(ZQ-Sxxx, <nn>-<book-slug>)` in **both**:
-     - `BOOK_CATALOG_SPECS` in `scripts/sync_mineru_to_local.py`
-     - `CANONICAL_BOOK_SLUGS` in `scripts/validate_collation_checklist.py`
+1. **Register new volumes in the single source of truth**:
+   - Register every new `(ZQ-Sxxx, <nn>-<book-slug>)` once in `BOOK_CATALOG_SPECS` inside `scripts/catalog_specs.py` (populate `publication_year` only when explicitly attested on copyright page/title; otherwise `None`). Both `scripts/sync_mineru_to_local.py` and `scripts/validate_collation_checklist.py` import `catalog_specs.py` automatically.
    - Update `docs/DATA_PIPELINE.md` and `docs/PROJECT_CONTEXT.md` volume mapping and totals.
 2. **Refresh `site/data/catalog.local.json` safely**:
    ```bash
@@ -83,19 +81,19 @@ python scripts/merge_entry_shards.py \
    - **P1**: Multi-source corroborated error -> record `visible_mark_spec`; **never silently modify `parsed/<slug>/full.md`**.
    - **P2**: Single-witness, competing figures, or fact-vs-folklore split -> preserve all `variants` with citations.
    - **P3**: Deduplicate reprints/compilations (e.g., local monograph -> 政协文史集粹) so reprints are never counted as independent corroboration.
-   - Unchecked LLM findings MUST stay `verification_status="model_conclusion_unverified"` with `printed_pages=null`; upgrade to `image_verified` only after inspecting rendered original PDF page images.
-2. Render companion Markdown deterministically and validate both files:
+   - Unchecked LLM findings MUST stay `verification_status="model_conclusion_unverified"` with `printed_pages=null`; upgrade to `image_verified` only after inspecting rendered original PDF page images. Use `resolution_status="revisit_on_new_ingest"` and extensible `batch:*` / `topic:*` / `vol:*` `revisit_tags` for future batches.
+2. Render companion Markdown deterministically to the canonical unversioned local baseline (`data/private/collation/corpus_collation_checklist.jsonl` and `CORPUS_COLLATION_CHECKLIST.md`; archive any historical dated snapshots under `data/private/collation/archive/`) and validate both files:
    ```bash
    python scripts/render_collation_markdown.py \
-     <merged_checklist.jsonl> \
-     <merged_checklist.md> \
-     --preserve-header-from data/private/drive_mirror/research/CORPUS_COLLATION_CHECKLIST.drive_67.md
+     data/private/collation/corpus_collation_checklist.jsonl \
+     data/private/collation/CORPUS_COLLATION_CHECKLIST.md \
+     --preserve-header-from data/private/collation/CORPUS_COLLATION_CHECKLIST.md
 
    python scripts/validate_collation_checklist.py \
-     <merged_checklist.jsonl> \
-     --markdown <merged_checklist.md>
+     data/private/collation/corpus_collation_checklist.jsonl \
+     --markdown data/private/collation/CORPUS_COLLATION_CHECKLIST.md
    ```
-3. **Re-run `scripts/merge_entry_shards.py`** once the updated checklist JSONL lands in `data/private/collation/` (note: if the merged filename changes beyond `merged_43books.jsonl`, pass `--collation-jsonl <path>` explicitly or update `discover_default_collation_jsonl`) so `site/data/entries.local.json` links all new `ZQ-CL-xxx` notes.
+3. **Re-run `scripts/merge_entry_shards.py`** once the updated canonical checklist lands at `data/private/collation/corpus_collation_checklist.jsonl` (`discover_default_collation_jsonl` picks it up automatically) so `site/data/entries.local.json` links all new high-signal `ZQ-CL-xxx` notes. Optionally run `python scripts/curate_canonical_entries.py --discover-clusters` to inspect multi-book topics ready for Tier-2 curation.
 
 ## Phase 4: Cloud Alignment Sync & Public Boundary Gates (Mandatory)
 
@@ -103,8 +101,9 @@ python scripts/merge_entry_shards.py \
    - Updated `corpus_collation_checklist.jsonl` and `CORPUS_COLLATION_CHECKLIST.md`
    - New/updated `shards/ZQ-S*.entries.jsonl` -> `gdrive:AI-Cloud-Hub/research/zhangqiu/shards/`
    - Updated `CORPUS_INDEX.md` and any new collation revisit reports (`*.md`)
-2. **Run all four public repository gates before any Git commit/push** (every command must exit 0):
+2. **Ensure local pre-commit hook & run all four public repository gates before any Git commit/push** (every command must exit 0):
    ```bash
+   python scripts/install_git_hooks.py  # once per clone
    python scripts/check_repo_boundary.py
    python scripts/validate_public.py
    python scripts/validate_collation_checklist.py tests/fixtures/collation_checklist_sample.jsonl --require-unverified --forbid-private-ids

@@ -1,0 +1,580 @@
+#!/usr/bin/env python3
+"""Curate Tier-2 canonical entries from Tier-1 evidence shards and compile approved public entries."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+import tempfile
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from build_topic_pack import (  # noqa: E402
+    score_entry_for_topic,
+    select_relevant_collations,
+)
+from entity_aliases import (  # noqa: E402
+    CANONICAL_PLACE_ALIASES,
+    canonicalize_places,
+    expand_topic_terms,
+)
+from merge_entry_shards import (  # noqa: E402
+    ALLOWED_RECORD_TYPES,
+    ALLOWED_STATUSES,
+    ALLOWED_TIME_PRECISIONS,
+    ALLOWED_VERIFICATION_STATUSES,
+    ENTRY_ID_RE,
+    _check_private_leaks,
+    _is_int,
+    discover_default_collation_jsonl,
+    strip_internal_citation_fields,
+)
+from validate_public import validate as validate_public_data  # noqa: E402
+
+
+def _load_collation_items(collation_jsonl: Path | None) -> list[dict[str, Any]]:
+    if collation_jsonl is None or not collation_jsonl.is_file():
+        return []
+    items: list[dict[str, Any]] = []
+    for raw_line in collation_jsonl.read_text(encoding="utf-8").splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        obj = json.loads(stripped)
+        if isinstance(obj, dict) and obj.get("id"):
+            items.append(obj)
+    return items
+
+DEFAULT_ENTRIES_LOCAL = ROOT / "site" / "data" / "entries.local.json"
+DEFAULT_CATALOG_LOCAL = ROOT / "site" / "data" / "catalog.local.json"
+DEFAULT_PUBLIC_CATALOG = ROOT / "site" / "data" / "catalog.json"
+DEFAULT_PUBLIC_ENTRIES = ROOT / "site" / "data" / "entries.json"
+DEFAULT_CURATED_JSONL = ROOT / "data" / "private" / "curated" / "canonical_entries.jsonl"
+
+COLLATION_ID_RE = re.compile(r"^ZQ-CL-(?:EXAMPLE-)?\d{3,4}$")
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    if path.exists() and path.is_symlink():
+        raise ValueError(f"Refusing symlink target: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False
+    ) as fp:
+        tmp = Path(fp.name)
+        fp.write(text)
+    tmp.replace(path)
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    _atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+
+
+def _slugify_ascii(text: str, prefix: str = "canonical") -> str:
+    ascii_part = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    if len(ascii_part) >= 3:
+        return f"{prefix}-{ascii_part}"[:64].rstrip("-")
+    digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
+    return f"{prefix}-{digest}"
+
+
+def _entry_sources(entry: dict[str, Any]) -> set[str]:
+    return {
+        str(cit["source_id"])
+        for cit in entry.get("citations", [])
+        if isinstance(cit, dict) and cit.get("source_id")
+    }
+
+
+def discover_clusters(
+    entries: list[dict[str, Any]],
+    *,
+    min_sources: int = 2,
+    min_entries: int = 2,
+    limit: int = 30,
+) -> list[dict[str, Any]]:
+    """Group Tier-1 evidence cards by canonical place to surface multi-source curation candidates."""
+    by_place: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for entry in entries:
+        places = entry.get("canonical_places")
+        if not places:
+            places, _ = canonicalize_places(entry.get("place_names") or [])
+        for place in places:
+            if place == "章丘":
+                continue
+            by_place[place].append(entry)
+
+    clusters: list[dict[str, Any]] = []
+    for place, group in by_place.items():
+        sources = sorted({sid for e in group for sid in _entry_sources(e)})
+        if len(sources) < min_sources or len(group) < min_entries:
+            continue
+        years = [
+            y
+            for e in group
+            for y in (e.get("start_year"), e.get("end_year"))
+            if _is_int(y)
+        ]
+        collation_ids = sorted(
+            {
+                note["id"]
+                for e in group
+                for note in (e.get("collation_notes") or [])
+                if isinstance(note, dict) and note.get("id")
+            }
+        )
+        rec_types = Counter(e.get("record_type", "unknown") for e in group)
+        clusters.append(
+            {
+                "cluster": place,
+                "entry_count": len(group),
+                "source_count": len(sources),
+                "sources": sources,
+                "year_span": [min(years), max(years)] if years else None,
+                "record_types": dict(rec_types),
+                "collation_ids": collation_ids,
+                "sample_entry_ids": [e.get("entry_id") for e in group[:6] if e.get("entry_id")],
+            }
+        )
+
+    clusters.sort(key=lambda c: (-c["source_count"], -c["entry_count"], c["cluster"]))
+    return clusters[: max(1, limit)]
+
+
+def scaffold_canonical_entry(
+    topic: str,
+    *,
+    entries: list[dict[str, Any]],
+    collation_items: list[dict[str, Any]] | None = None,
+    entry_id: str | None = None,
+    max_evidence: int = 12,
+) -> dict[str, Any]:
+    """Assemble a Tier-2 canonical entry draft skeleton from matching Tier-1 evidence cards."""
+    strict_terms = expand_topic_terms(topic, include_thematic_cluster=False)
+    all_terms = expand_topic_terms(topic, include_thematic_cluster=True)
+    cluster_terms = [t for t in all_terms if t not in strict_terms]
+    scored_entries: list[tuple[int, dict[str, Any]]] = []
+    for entry in entries:
+        sc = score_entry_for_topic(entry, strict_terms, cluster_terms)
+        if sc > 0:
+            scored_entries.append((sc, entry))
+    scored_entries.sort(
+        key=lambda item: (
+            -item[0],
+            item[1].get("start_year") if _is_int(item[1].get("start_year")) else 99999,
+            str(item[1].get("entry_id") or ""),
+        )
+    )
+    selected = [e for _, e in scored_entries[: max(1, max_evidence)]]
+    if not selected:
+        raise ValueError(f"No matching Tier-1 evidence entries found for topic: {topic!r}")
+
+    evidence_ids = [str(e["entry_id"]) for e in selected if e.get("entry_id")]
+    distinct_sources = sorted({sid for e in selected for sid in _entry_sources(e)})
+
+    type_counts = Counter(str(e.get("type") or "综合专题") for e in selected)
+    dominant_type = type_counts.most_common(1)[0][0]
+    rec_types = Counter(str(e.get("record_type") or "historical_record") for e in selected)
+    record_type = "historical_record" if rec_types.get("historical_record") else rec_types.most_common(1)[0][0]
+
+    starts = [e["start_year"] for e in selected if _is_int(e.get("start_year"))]
+    ends = [e["end_year"] for e in selected if _is_int(e.get("end_year"))]
+    all_years = starts + ends
+    start_year = min(all_years) if all_years else None
+    end_year = max(all_years) if all_years else None
+    if start_year is not None and end_year is not None:
+        time_precision = "year" if start_year == end_year else "range"
+        def _fmt_y(y: int) -> str:
+            return f"公元前{abs(y)}年" if y < 0 else f"{y}年"
+        time_label = _fmt_y(start_year) if start_year == end_year else f"{_fmt_y(start_year)}至{_fmt_y(end_year)}"
+    else:
+        time_precision = "unknown"
+        time_label = "跨时期待核"
+
+    raw_place_names: list[str] = []
+    for e in selected:
+        for pn in e.get("place_names") or []:
+            if isinstance(pn, str) and pn.strip() and pn.strip() not in raw_place_names:
+                raw_place_names.append(pn.strip())
+    if not raw_place_names:
+        raw_place_names = [topic]
+    canon_places, _ = canonicalize_places(raw_place_names)
+    if not canon_places:
+        canon_places = [topic]
+
+    place_stubs: list[dict[str, Any]] = []
+    for place in canon_places[:6]:
+        aliases = [a for a in CANONICAL_PLACE_ALIASES.get(place, ()) if a != place]
+        place_stubs.append(
+            {
+                "place_id": _slugify_ascii(place, prefix="place"),
+                "name": place,
+                "aliases": aliases,
+                "coordinates": None,
+                "crs": "WGS84",
+                "precision": "unverified",
+                "evidence": "待核对官方测绘或地方志坐标后再填经纬度",
+                "verification_status": "pending_review",
+            }
+        )
+
+    # Deduplicated citations across selected Tier-1 cards (internal anchors stripped)
+    seen_cits: set[tuple[str, int]] = set()
+    citations: list[dict[str, Any]] = []
+    for e in selected:
+        cleaned = strip_internal_citation_fields(e, keep_anchors=False)
+        for cit in cleaned.get("citations", []):
+            if not isinstance(cit, dict):
+                continue
+            sid = cit.get("source_id")
+            pg = cit.get("physical_page")
+            if not isinstance(sid, str) or not _is_int(pg):
+                continue
+            key = (sid, pg)
+            if key in seen_cits:
+                continue
+            seen_cits.add(key)
+            cit_obj: dict[str, Any] = {
+                "source_id": sid,
+                "physical_page": pg,
+                "printed_page": cit.get("printed_page"),
+            }
+            if cit.get("section"):
+                cit_obj["section"] = cit["section"]
+            citations.append(cit_obj)
+
+    collation_ids: set[str] = set()
+    for e in selected:
+        for note in e.get("collation_notes") or []:
+            if isinstance(note, dict) and isinstance(note.get("id"), str):
+                collation_ids.add(note["id"])
+    if collation_items:
+        for item in select_relevant_collations(collation_items, selected, all_terms):
+            if isinstance(item.get("id"), str):
+                collation_ids.add(item["id"])
+
+    uncertainties: list[str] = [
+        "跨卷策展总条目草稿：尚待人工统稿、原书影像/坐标核验及公开授权审查，严禁直接置为 published。"
+    ]
+    for e in selected:
+        for u in e.get("uncertainties") or []:
+            if isinstance(u, str) and u.strip() and u.strip() not in uncertainties and len(uncertainties) < 8:
+                uncertainties.append(u.strip())
+
+    body_lines = [
+        f"本条目由 {len(selected)} 条 Tier-1 证据卡片（覆盖 {', '.join(distinct_sources)}）聚合生成草稿骨架，待人工综合改写："
+    ]
+    for idx, e in enumerate(selected, 1):
+        c_refs = ", ".join(
+            f"{c['source_id']} p.{c['physical_page']}"
+            for c in e.get("citations", [])
+            if isinstance(c, dict) and c.get("source_id") and c.get("physical_page")
+        )
+        body_lines.append(f"{idx}. [{e.get('entry_id')}] {e.get('title')}（{c_refs}）：{e.get('summary')}")
+
+    canonical_id = entry_id or _slugify_ascii(topic, prefix="canonical")
+    return {
+        "schema_version": 1,
+        "entry_id": canonical_id,
+        "title": f"{topic}（跨卷策展草稿）",
+        "summary": f"综合 {len(distinct_sources)} 部文献（{len(selected)} 条书证卡片）整理关于「{topic}」的跨卷总条目草稿，待人工核校与定稿。",
+        "body": "\n".join(body_lines),
+        "type": dominant_type,
+        "record_type": record_type,
+        "status": "draft",
+        "verification_status": "pending_review",
+        "time_label": time_label,
+        "start_year": start_year,
+        "end_year": end_year,
+        "time_precision": time_precision,
+        "place_names": raw_place_names[:10],
+        "canonical_places": canon_places,
+        "places": place_stubs,
+        "evidence_entry_ids": evidence_ids,
+        "collation_ids": sorted(collation_ids),
+        "citations": citations,
+        "uncertainties": uncertainties,
+        "assets": [],
+    }
+
+
+def validate_canonical_record(entry: Any, *, line_no: int) -> list[str]:
+    prefix = f"line {line_no}"
+    if not isinstance(entry, dict):
+        return [f"{prefix}: canonical entry must be a JSON object"]
+    eid = entry.get("entry_id")
+    if isinstance(eid, str) and eid:
+        prefix = f"line {line_no} ({eid})"
+
+    errors: list[str] = []
+    if not isinstance(eid, str) or not ENTRY_ID_RE.match(eid):
+        errors.append(f"{prefix}: entry_id must match {ENTRY_ID_RE.pattern}")
+
+    for field in ("title", "summary", "type", "time_label"):
+        val = entry.get(field)
+        if not isinstance(val, str) or len(val.strip()) < 2:
+            errors.append(f"{prefix}: '{field}' must be a non-empty string")
+
+    if entry.get("record_type") not in ALLOWED_RECORD_TYPES:
+        errors.append(f"{prefix}: invalid record_type {entry.get('record_type')!r}")
+    if entry.get("status") not in ALLOWED_STATUSES:
+        errors.append(f"{prefix}: invalid status {entry.get('status')!r}")
+    if entry.get("verification_status") not in ALLOWED_VERIFICATION_STATUSES:
+        errors.append(f"{prefix}: invalid verification_status {entry.get('verification_status')!r}")
+    if entry.get("time_precision") not in ALLOWED_TIME_PRECISIONS:
+        errors.append(f"{prefix}: invalid time_precision {entry.get('time_precision')!r}")
+
+    if entry.get("status") == "published" and entry.get("verification_status") != "reviewed":
+        errors.append(f"{prefix}: published canonical entry must have verification_status='reviewed'")
+
+    start_year = entry.get("start_year")
+    end_year = entry.get("end_year")
+    for fname, val in (("start_year", start_year), ("end_year", end_year)):
+        if val is not None and not _is_int(val):
+            errors.append(f"{prefix}: {fname} must be integer or null")
+        elif val == 0:
+            errors.append(f"{prefix}: {fname} cannot be 0 (no historical year zero)")
+    if _is_int(start_year) and _is_int(end_year) and start_year > end_year:
+        errors.append(f"{prefix}: start_year ({start_year}) > end_year ({end_year})")
+
+    ev_ids = entry.get("evidence_entry_ids")
+    if not isinstance(ev_ids, list) or not ev_ids or any(not isinstance(x, str) or not x.strip() for x in ev_ids):
+        errors.append(f"{prefix}: evidence_entry_ids must be a non-empty list of Tier-1 entry_id strings")
+
+    cl_ids = entry.get("collation_ids", [])
+    if not isinstance(cl_ids, list) or any(
+        not isinstance(x, str) or not COLLATION_ID_RE.match(x) for x in cl_ids
+    ):
+        errors.append(f"{prefix}: collation_ids must be a list of ZQ-CL-xxx(x) IDs")
+
+    places = entry.get("places")
+    if not isinstance(places, list):
+        errors.append(f"{prefix}: places must be a list")
+    else:
+        for idx, pl in enumerate(places):
+            if not isinstance(pl, dict):
+                errors.append(f"{prefix}: places[{idx}] must be an object")
+                continue
+            coords = pl.get("coordinates")
+            if coords is not None:
+                if (
+                    not isinstance(coords, list)
+                    or len(coords) != 2
+                    or any(type(v) not in (int, float) for v in coords)
+                    or not (-180 <= coords[0] <= 180 and -90 <= coords[1] <= 90)
+                ):
+                    errors.append(f"{prefix}: places[{idx}].coordinates must be [lon, lat] within WGS84 bounds")
+                if pl.get("crs") != "WGS84":
+                    errors.append(f"{prefix}: places[{idx}].crs must be 'WGS84' when coordinates are set")
+                if not pl.get("precision") or not pl.get("evidence"):
+                    errors.append(f"{prefix}: places[{idx}] coordinates require precision and evidence")
+
+    citations = entry.get("citations")
+    if not isinstance(citations, list) or (entry.get("status") == "published" and not citations):
+        errors.append(f"{prefix}: citations must be a list (non-empty for published entries)")
+
+    for idx, asset in enumerate(entry.get("assets") or []):
+        if not isinstance(asset, dict):
+            errors.append(f"{prefix}: assets[{idx}] must be an object")
+            continue
+        if entry.get("status") == "published" and asset.get("public_status") != "approved":
+            errors.append(f"{prefix}: published entry cannot reference unapproved asset assets[{idx}]")
+
+    errors.extend(_check_private_leaks(entry, prefix))
+    return errors
+
+
+def compile_public_entries(
+    *,
+    curated_jsonl: Path,
+    public_catalog: dict[str, Any],
+) -> tuple[dict[str, Any], list[str], dict[str, int]]:
+    """Validate curated canonical JSONL and compile ONLY published+reviewed entries for site/data/entries.json."""
+    records: list[dict[str, Any]] = []
+    errors: list[str] = []
+    seen_ids: set[str] = set()
+
+    if curated_jsonl.is_file():
+        for line_no, raw_line in enumerate(curated_jsonl.read_text(encoding="utf-8").splitlines(), 1):
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            try:
+                obj = json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                errors.append(f"{curated_jsonl.name}:{line_no}: invalid JSON: {exc}")
+                continue
+            errors.extend(validate_canonical_record(obj, line_no=line_no))
+            if isinstance(obj, dict):
+                eid = obj.get("entry_id")
+                if isinstance(eid, str):
+                    if eid in seen_ids:
+                        errors.append(f"{curated_jsonl.name}:{line_no}: duplicate entry_id {eid!r}")
+                    seen_ids.add(eid)
+                records.append(obj)
+
+    published_entries: list[dict[str, Any]] = []
+    skipped_unapproved = 0
+    for rec in records:
+        if rec.get("status") == "published" and rec.get("verification_status") == "reviewed":
+            cleaned = strip_internal_citation_fields(rec, keep_anchors=False)
+            published_entries.append(cleaned)
+        else:
+            skipped_unapproved += 1
+
+    payload: dict[str, Any] = {
+        "schema_version": 1,
+        "entries": published_entries,
+    }
+    errors.extend(validate_public_data(public_catalog, payload))
+    stats = {
+        "curated_total": len(records),
+        "published_compiled": len(published_entries),
+        "skipped_non_public": skipped_unapproved,
+    }
+    return payload, errors, stats
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--discover-clusters",
+        action="store_true",
+        help="List multi-source canonical place clusters ready for Tier-2 curation",
+    )
+    mode.add_argument(
+        "--scaffold",
+        metavar="TOPIC",
+        help="Generate a Tier-2 canonical entry draft skeleton for TOPIC from Tier-1 evidence cards",
+    )
+    mode.add_argument(
+        "--compile-public",
+        action="store_true",
+        help="Validate curated canonical JSONL and compile published+reviewed entries into site/data/entries.json",
+    )
+
+    parser.add_argument("--entries", type=Path, default=DEFAULT_ENTRIES_LOCAL, help="Tier-1 merged entries.local.json")
+    parser.add_argument("--collation-jsonl", type=Path, default=None, help="Collation checklist JSONL")
+    parser.add_argument("--min-sources", type=int, default=2, help="Min distinct sources for --discover-clusters")
+    parser.add_argument("--min-entries", type=int, default=2, help="Min Tier-1 cards for --discover-clusters")
+    parser.add_argument("--limit", type=int, default=25, help="Max clusters to print")
+    parser.add_argument("--json", action="store_true", help="Output JSON in --discover-clusters mode")
+
+    parser.add_argument("--entry-id", default=None, help="Explicit entry_id for --scaffold")
+    parser.add_argument("--max-evidence", type=int, default=12, help="Max Tier-1 cards to pull into --scaffold")
+    parser.add_argument("--curated", type=Path, default=DEFAULT_CURATED_JSONL, help="Tier-2 curated JSONL path")
+    parser.add_argument("--catalog", type=Path, default=DEFAULT_PUBLIC_CATALOG, help="Public catalog.json for --compile-public")
+    parser.add_argument("--output", type=Path, default=None, help="Output file path (JSONL append for --scaffold; JSON for --compile-public)")
+    parser.add_argument("--dry-run", action="store_true", help="Validate without writing output file")
+    args = parser.parse_args(argv)
+
+    if args.discover_clusters:
+        if not args.entries.is_file():
+            print(f"ERROR: entries file not found: {args.entries}", file=sys.stderr)
+            return 1
+        data = json.loads(args.entries.read_text(encoding="utf-8"))
+        clusters = discover_clusters(
+            data.get("entries", []),
+            min_sources=args.min_sources,
+            min_entries=args.min_entries,
+            limit=args.limit,
+        )
+        if args.json:
+            print(json.dumps(clusters, ensure_ascii=False, indent=2))
+            return 0
+        print(f"Discovered {len(clusters)} multi-source curation clusters (min_sources={args.min_sources}, min_entries={args.min_entries}):")
+        for idx, c in enumerate(clusters, 1):
+            span = f"{c['year_span'][0]}..{c['year_span'][1]}" if c["year_span"] else "年代待考"
+            cl_note = f", collation={len(c['collation_ids'])}" if c["collation_ids"] else ""
+            print(
+                f"  {idx:2d}. {c['cluster']} — {c['entry_count']} cards across {c['source_count']} books "
+                f"({span}{cl_note}) [{', '.join(c['sources'][:5])}{'...' if len(c['sources']) > 5 else ''}]"
+            )
+        return 0
+
+    if args.scaffold:
+        if not args.entries.is_file():
+            print(f"ERROR: entries file not found: {args.entries}", file=sys.stderr)
+            return 1
+        data = json.loads(args.entries.read_text(encoding="utf-8"))
+        collation_path = args.collation_jsonl or discover_default_collation_jsonl(ROOT)
+        collation_items = _load_collation_items(collation_path)
+        try:
+            draft = scaffold_canonical_entry(
+                args.scaffold,
+                entries=data.get("entries", []),
+                collation_items=collation_items,
+                entry_id=args.entry_id,
+                max_evidence=args.max_evidence,
+            )
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+
+        errs = validate_canonical_record(draft, line_no=1)
+        if errs:
+            for e in errs:
+                print(f"ERROR: {e}", file=sys.stderr)
+            return 1
+
+        if args.output and not args.dry_run:
+            existing_lines: list[str] = []
+            if args.output.is_file():
+                for line in args.output.read_text(encoding="utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    obj = json.loads(line)
+                    if obj.get("entry_id") == draft["entry_id"]:
+                        print(f"ERROR: entry_id {draft['entry_id']!r} already exists in {args.output}", file=sys.stderr)
+                        return 1
+                    existing_lines.append(line.strip())
+            existing_lines.append(json.dumps(draft, ensure_ascii=False))
+            _atomic_write_text(args.output, "\n".join(existing_lines) + "\n")
+            print(
+                f"Appended Tier-2 draft {draft['entry_id']} ({len(draft['evidence_entry_ids'])} evidence cards) -> {args.output}"
+            )
+        else:
+            print(json.dumps(draft, ensure_ascii=False, indent=2))
+        return 0
+
+    # --compile-public
+    if not args.catalog.is_file():
+        print(f"ERROR: public catalog not found: {args.catalog}", file=sys.stderr)
+        return 1
+    public_catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
+    payload, errors, stats = compile_public_entries(
+        curated_jsonl=args.curated,
+        public_catalog=public_catalog,
+    )
+    if errors:
+        for e in errors:
+            print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+
+    out_path = args.output or DEFAULT_PUBLIC_ENTRIES
+    if not args.dry_run:
+        _atomic_write_json(out_path, payload)
+    print(
+        f"Compiled public entries ({'dry-run' if args.dry_run else out_path}): "
+        f"curated_total={stats['curated_total']}, published={stats['published_compiled']}, "
+        f"skipped_non_public={stats['skipped_non_public']}."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

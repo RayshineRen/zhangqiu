@@ -46,6 +46,7 @@ RESOLUTION_LABELS = {
     "resolved_variants_preserved": "`resolved_variants_preserved`（P2 异说/阶段口径并存定案）",
     "pending_image_check": "`pending_image_check`（待调阅原书扫描页核对）",
     "revisit_with_s020_s029": "`revisit_with_s020_s029`（随后续批次文献定向回访）",
+    "revisit_on_new_ingest": "`revisit_on_new_ingest`（随新批次文献入库定向回访）",
     "open": "`open`（开放待考或长期跟踪规则）",
 }
 
@@ -55,9 +56,10 @@ def _esc_cell(text: str) -> str:
 
 
 def _format_report_refs(source_reports: list[dict[str, Any]]) -> str:
+    label_map = {"codex": "Codex", "agy": "agy", "human": "Human"}
     parts: list[str] = []
     for sr in source_reports:
-        agent_label = "Codex" if sr["agent"] == "codex" else "agy"
+        agent_label = label_map.get(sr["agent"], sr["agent"])
         ids = ",".join(sr.get("report_item_ids", []))
         parts.append(f"{agent_label}:`{ids}`")
     return " + ".join(parts)
@@ -164,9 +166,15 @@ def render_markdown(
         b_cnt = sum(1 for it in sub if it["model_attribution"] == "both")
         c_cnt = sum(1 for it in sub if it["model_attribution"] == "codex_only")
         a_cnt = sum(1 for it in sub if it["model_attribution"] == "agy_only")
+        codex_sub = sum(
+            1 for it in sub if any(sr.get("agent") == "codex" for sr in it.get("source_reports", []))
+        )
+        agy_sub = sum(
+            1 for it in sub if any(sr.get("agent") == "agy" for sr in it.get("source_reports", []))
+        )
         tot = len(sub)
         lines.append(
-            f"| **{ITEM_TYPE_LABELS[itype]}** | {b_cnt} | {c_cnt} | {a_cnt} | **{tot}** | {b_cnt + c_cnt} | {b_cnt + a_cnt} |"
+            f"| **{ITEM_TYPE_LABELS[itype]}** | {b_cnt} | {c_cnt} | {a_cnt} | **{tot}** | {codex_sub} | {agy_sub} |"
         )
 
     lines.append(

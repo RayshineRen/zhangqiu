@@ -36,8 +36,8 @@
     },
     "id": {
       "type": "string",
-      "pattern": "^ZQ-CL-(EXAMPLE-)?[0-9]{3}$",
-      "description": "Stable checklist item identifier (e.g., ZQ-CL-001; ZQ-CL-EXAMPLE-001 for public fixtures)."
+      "pattern": "^ZQ-CL-(EXAMPLE-)?[0-9]{3,4}$",
+      "description": "Stable checklist item identifier (e.g., ZQ-CL-001, ZQ-CL-1001; ZQ-CL-EXAMPLE-001 for public fixtures)."
     },
     "item_type": {
       "type": "string",
@@ -109,7 +109,7 @@
         "type": "string",
         "pattern": "^ZQ-(S[0-9]{3}|EXAMPLE-[0-9]{2})$"
       },
-      "description": "Corpus volume IDs (e.g. ZQ-S001..ZQ-S019) referenced by this checklist item."
+      "description": "Corpus volume IDs (e.g. ZQ-S001..ZQ-S999) referenced by this checklist item."
     },
     "locus_summary": {
       "type": "string",
@@ -150,18 +150,20 @@
       "enum": [
         "both",
         "codex_only",
-        "agy_only"
+        "agy_only",
+        "human_only",
+        "multi_source"
       ],
-      "description": "Reconciled attribution summary across the Codex (gpt-6.2-astra) and agy (gemini-4-neon-xhigh) reports."
+      "description": "Reconciled attribution summary across model agents (Codex / agy) and optional human curator review."
     },
     "source_reports": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 2,
+      "maxItems": 3,
       "items": {
         "$ref": "#/$defs/source_report_ref"
       },
-      "description": "Per-report provenance entries documenting model attribution, section IDs, and source-material basis."
+      "description": "Per-report provenance entries documenting agent/model attribution, section IDs, and source-material basis."
     },
     "disposition": {
       "type": "string",
@@ -184,6 +186,7 @@
         "open",
         "pending_image_check",
         "revisit_with_s020_s029",
+        "revisit_on_new_ingest",
         "resolved_with_visible_mark",
         "resolved_variants_preserved"
       ],
@@ -195,16 +198,9 @@
       "uniqueItems": true,
       "items": {
         "type": "string",
-        "enum": [
-          "s020_s029_wenshi_ingest",
-          "pdf_page_image_check",
-          "full_md_locator_check",
-          "external_primary_source",
-          "corpus_index_rebuild",
-          "gazetteer_or_survey_update"
-        ]
+        "pattern": "^(s020_s029_wenshi_ingest|pdf_page_image_check|full_md_locator_check|external_primary_source|corpus_index_rebuild|gazetteer_or_survey_update|(?:batch|topic|vol):[a-z0-9][a-z0-9_-]{1,55})$"
       },
-      "description": "Standardized trigger tags for automated filtering when new volumes or verification passes run."
+      "description": "Standardized or namespace-prefixed (batch:/topic:/vol:) trigger tags for automated filtering when new volumes or verification passes run."
     },
     "revisit_triggers": {
       "type": "array",
@@ -286,7 +282,7 @@
         "source_id": {
           "type": "string",
           "pattern": "^(ZQ-S[0-9]{3}|ZQ-EXAMPLE-[0-9]{2}|CORPUS_INDEX|SEED_DRAFT)$",
-          "description": "Stable corpus volume ID (ZQ-S001..ZQ-S019) or secondary index/seed identifier."
+          "description": "Stable corpus volume ID (ZQ-S001..ZQ-S999) or secondary index/seed identifier."
         },
         "book_slug": {
           "type": [
@@ -382,15 +378,16 @@
           "type": "string",
           "enum": [
             "codex",
-            "agy"
+            "agy",
+            "human"
           ]
         },
         "model": {
           "type": "string",
-          "enum": [
-            "gpt-6.2-astra",
-            "gemini-4-neon-xhigh"
-          ]
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,63}$",
+          "description": "Model or curator identifier (e.g. 'gpt-6.2-astra', 'gemini-4-neon-xhigh', 'gemini-4-carbon-high', 'human-editor')."
         },
         "report_name": {
           "type": "string",

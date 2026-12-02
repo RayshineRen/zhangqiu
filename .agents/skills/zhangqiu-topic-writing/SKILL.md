@@ -24,7 +24,7 @@ Use this workflow whenever writing or revising Zhangqiu local-history articles, 
      --topic "<地名/人物/老字号/遗址/主题>" \
      --include-excerpts
    ```
-   - Use `--no-cluster` for strict identity aliases only (e.g., `白云湖` + `芽庄湖` + `白云湖镇`), or keep default mode to also pull thematic cluster entities (e.g., `旧军孟氏` -> `瑞蚨祥`, `谦祥益`, `孟洛川`, `矜恕堂`).
+   - Use `--no-cluster` for strict identity aliases only (e.g., `芽庄湖` + `浒山泊` + `芽庄`, or `白云湖` + `白云湖镇` + `白云湖街道`), or keep default mode to also pull thematic cluster entities (e.g., `旧军孟氏` -> `瑞蚨祥`, `谦祥益`, `孟洛川`, `矜恕堂`).
    - Adjust `--max-cards` / `--max-excerpts` as needed for short posts vs. long essays.
 3. **If a topic relies on a newly encountered historical alias or sub-village name** not yet in `scripts/entity_aliases.py`, add the verified alias mapping there first (and re-run `merge_entry_shards.py` if local preview search should also reflect it).
 4. **Only read targeted primary pages when extra detail is needed**:

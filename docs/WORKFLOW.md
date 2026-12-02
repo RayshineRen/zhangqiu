@@ -4,7 +4,7 @@
 
 既有总线设计与标准目录以 [DATA_PIPELINE.md](DATA_PIPELINE.md) 为准：`AI-Cloud-Hub/inbox-drop/` 接收新材料，`cloud-hub-01` 巡检并调度 `ky-4090` GPU（MinerU 4.2.3 / Whisper）与 Vertex AI 完成解析精编，`AI-Cloud-Hub/datasets/zhangqiu/parsed/<book_slug>/` 保存标准解析产物，`AI-Cloud-Hub/research/zhangqiu/CORPUS_INDEX.md` 保存跨书目索引。
 
-原有离线本地脚本 `scripts/ingest_pdf.py`（RapidOCR，适用于带 `fcntl` 的 Linux/容器环境）保留作为无远端 GPU 时的应急兜底。在日常开发中，通过 `scripts/sync_mineru_to_local.py` 将 `ky-4090` MinerU 产物与 `CORPUS_INDEX.md` 同步为本地 gitignored 的 `site/data/catalog.local.json`，避免重复 OCR。
+原有离线本地脚本 `scripts/ingest_pdf.py`（RapidOCR，已支持 POSIX `fcntl` 与 Windows `msvcrt` 跨平台目录锁）保留作为无远端 GPU 时的应急兜底。在日常开发中，书目目录由单一事实源 `scripts/catalog_specs.py` 统一登记，再通过 `scripts/sync_mineru_to_local.py` 将 `ky-4090` MinerU 产物同步为本地 gitignored 的 `site/data/catalog.local.json`，避免重复 OCR。
 
 | Drive 目录 | 用途 |
 | --- | --- |
@@ -17,7 +17,7 @@
 
 上表对应云端总线真实目录，`AI-Cloud-Hub` 数据平面权限受个人 Google 账号控制；公开 Git 仓库严禁包含 Drive ID、私有清单或整本 OCR 文本。若离线运行 `scripts/ingest_pdf.py`，生成的 `inbox/done/<source_id>/`（含 `source.json`、`pages.jsonl`、`images.zip`、`manifest.json`）同样保留原件哈希与 `ZQ-Sxxx` 映射，并通过 `sync_mineru_to_local.py` 统一接入站点原型。
 
-每个来源保留 `source_id`（`ZQ-S001..`）、`book_slug` 与总线 `item_id` 对应关系；本次原有 6 本 PDF 继续保留在「章丘」根目录（且目录已清理冗余空文件夹），`raw-pdfs/` 中存有完整副本。处理状态分别由 `cloud-ops-bus` `projects/zhangqiu/INBOX.md`（解析完成 `DONE`）与本工程私有清单三态字段协同管理。
+每个来源保留 `source_id`（`ZQ-S001..ZQ-S043+`）、`book_slug` 与总线 `item_id` 对应关系（统一登记在 `scripts/catalog_specs.py`）；原版 PDF 保留在「章丘」目录并在 `raw-pdfs/` 存有归档副本。处理状态分别由 `cloud-ops-bus` `projects/zhangqiu/INBOX.md`（解析完成 `DONE`）与本工程私有清单三态字段协同管理。
 
 ## 三种状态分别记
 
@@ -61,12 +61,12 @@
 
 ## 从材料变成知识条目
 
-一条内容至少要能回答：讲什么、与章丘哪个地点有关、发生在什么时间或时期、依据哪本书哪一页、有哪些不确定性。先写短摘要再写详述。存在矛盾时保留不同来源和分歧，不自动合并为一个肯定结论；跨册校勘三原则（多源互证纠错留痕、单证与歧说并存、长期清单动态回访）及校验流程详见 [COLLATION_CHECKLIST.md](COLLATION_CHECKLIST.md)。
+一条内容至少要能回答：讲什么、与章丘哪个地点有关、发生在什么时间或时期、依据哪本书哪一页、有哪些不确定性。先写短摘要再写详述。语料采用两层知识模型（详见 [DATA_MODEL.md](DATA_MODEL.md)）：**Tier 1 单书证据分片**（`data/private/shards/ZQ-Sxxx.entries.jsonl` -> `scripts/merge_entry_shards.py --require-anchors` -> `site/data/entries.local.json`）逐卷忠实留痕；**Tier 2 跨卷策展总条目**（`data/private/curated/canonical_entries.jsonl` -> `scripts/curate_canonical_entries.py --compile-public` -> `site/data/entries.json`）经人工复核与 `WGS84` 坐标核验且授权公开后方能晋级至公开站点。存在矛盾时保留不同来源和分歧，不自动合并为一个肯定结论；跨册校勘三原则（多源互证纠错留痕、单证与歧说并存、长期清单动态回访）及校验流程详见 [COLLATION_CHECKLIST.md](COLLATION_CHECKLIST.md)。
 
 民间故事记录为 `folklore`，口述为 `oral_history`，史料叙述为 `historical_record`。古地名与今地名的对应需要证据；无法定位的条目仍可进入列表，但不出现在地图上。坐标须记录坐标系、精度和依据。
 
 ## 触发与自动化
 
 1. **云端常驻管线（主路）**：`cloud-hub-01` 通过系统定时巡检 `AI-Cloud-Hub/inbox-drop/`（每 2 分钟执行 `hub/inbox/process_inbox.py`），对大 PDF / 扫描件通过安全隧道调用 `ky-4090` 运行 MinerU 4.2.3，再用 Vertex AI 生成精编摘要并写入 `projects/zhangqiu/INBOX.md` 与推送 Webhook。
-2. **站点同步与研发派单**：本地运行 `python scripts/sync_mineru_to_local.py` 将 MinerU 解析结果刷新到 `site/data/catalog.local.json`；后续站点功能与数据抽取通过 `cloud-ops-bus` Dual-Agent Dev Relay 派单推进（`agy` 负责特性/架构/重构/文档，`codex` 负责 bugfix/审查/测试修复；禁用 `claude`）。
-3. **离线兜底**：若在无远端 GPU 环境下需要紧急解析单个 PDF，可在 Linux/容器环境中调用 `scripts/ingest_pdf.py` 作为离线 RapidOCR 应急路径。密钥与服务配置仅存放在云端/本机环境文件，绝不提交 Git，公开构建继续只纳入明确标注为 `published` 且 `cleared` 的内容。
+2. **站点同步、边界钩子与研发派单**：本地首次克隆后运行 `python scripts/install_git_hooks.py` 安装 `pre-commit` 公开边界检查钩子；日常运行 `python scripts/sync_mineru_to_local.py` 将 MinerU 解析结果刷新到 `site/data/catalog.local.json`。后续站点工程开发通过 `cloud-ops-bus` Dual-Agent Dev Relay 派单推进（`agy` 负责特性/架构/重构/文档，`codex` 负责 bugfix/审查/测试修复；禁用 `claude`）。
+3. **离线兜底**：若在无远端 GPU 环境下需要紧急解析单个 PDF，可在 Windows 或 Linux/容器环境中调用 `scripts/ingest_pdf.py` 作为离线 RapidOCR 应急路径。密钥与服务配置仅存放在云端/本机环境文件，绝不提交 Git，公开构建（`scripts/build_public.py`）继续只纳入明确标注为 `published` 且 `approved` 的内容。

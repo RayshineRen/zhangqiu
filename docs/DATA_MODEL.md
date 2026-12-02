@@ -41,13 +41,31 @@
 
 未来渲染层只读取允许公开的条目，并根据 地点记录中的 `coordinates` 决定是否绘制地图点。没有坐标并不意味着条目不可读。坐标如果来自不同地图体系，先规范转换再显示，不能混用 WGS84、GCJ02、BD09。
 
+## 两层知识架构（Tier 1 证据分片 vs Tier 2 策展总条目）
+
+随着语料扩展至数十卷，同一地点、人物或事件会在多部方志、文史资料与考古报告中反复出现。为兼顾「逐卷忠实留痕」与「未来站点/时空地图单一真值展示」，数据模型明确分为两层：
+
+1. **Tier 1：单书证据分片（Evidence Shards）**
+   - **落盘位置**：`data/private/shards/ZQ-Sxxx.entries.jsonl`（私有，Git 忽略），经 `scripts/merge_entry_shards.py --require-anchors` 校验物理页码与逐字锚点后汇总至 `site/data/entries.local.json`。
+   - **职责**：忠实抽取单卷文献内的史实、口述与民间传说，**允许不同卷次对同一主题并列存在多条分片卡片**，不在此层强行合并覆盖，以便追踪各书口径演变与源流。
+   - **自动增强**：合并时自动补齐 `canonical_places`（规范地名）、`search_aliases` 与高信噪比 `collation_notes`（仅挂接直接相关的异文冲突与同源转引链）。
+
+2. **Tier 2：跨卷策展总条目（Curated Canonical Entries）**
+   - **落盘位置**：`data/private/curated/canonical_entries.jsonl`（私有策展库，Git 忽略），由 `scripts/curate_canonical_entries.py` 辅助发现多书聚簇（`--discover-clusters`）、生成跨卷草稿脚手架（`--scaffold <主题>`），并在人工核验授权后编译发布至公开层（`--compile-public`）。
+   - **职责**：将多条 Tier 1 证据卡片与相关 `ZQ-CL-xxx` 校勘结论综合为面向站点、双轴时空地图与问答的唯一规范条目。
+   - **核心扩展字段**：
+     - `evidence_entry_ids`：所综合的 Tier 1 分片 `entry_id` 列表，确保每条策展总条目可回溯至原始书证卡片。
+     - `collation_ids`：关联的 `ZQ-CL-xxx` 校勘清单编号，显式承接 P1 留痕订正与 P2 歧说并存。
+     - `places`：结构化坐标数组；一旦填入 `coordinates`（`[经度, 纬度]`），**必须**为 `crs: "WGS84"` 且附 `precision` 与 `evidence`（未核验时保持 `null`）。
+   - **公开晋级门禁**：只有同时满足 `status == "published"` 与 `verification_status == "reviewed"`、通过私有边界检查且所引用来源已列入公开 `catalog.json` 的 Tier 2 条目，才会被 `--compile-public` 写入 `site/data/entries.json`；任何 `draft` 或 `source_checked` 条目严禁进入公开文件。
+
 ## 站点当前数据
 
-- `site/data/catalog.json`：公开来源目录，本轮为空模板。真实目录为被忽略的 catalog.local.json，由本地模式读取。
-- `site/data/entries.json`：已进入站点数据层的条目列表；初始化为空，只有明确授权公开的内容才进入此文件。
-- `site/data/entries.local.json`：明确启用的本地模式所用的私有条目，可包含有出处的待复核草稿；不计入已核验内容，也不进入公开构建。
-- `data/private/`、本地 `inbox/`：被 Git 忽略的私有材料区。
+- `site/data/catalog.json`：公开来源目录，本轮为空模板。真实目录为被忽略的 `catalog.local.json`，由本地模式读取。
+- `site/data/entries.json`：已进入公开站点数据层的 Tier 2 策展总条目列表；初始化为空，只由 `scripts/curate_canonical_entries.py --compile-public` 写入已核验且明确授权公开的条目。
+- `site/data/entries.local.json`：明确启用的本地模式所用的 Tier 1 私有候选条目汇总，可包含有出处的待复核草稿；不计入已核验内容，也不进入公开构建。
+- `data/private/`（含 `shards/`、`collation/`、`curated/`、`topic_packs/`）、本地 `inbox/`：被 Git 忽略的私有材料区。
 
 完整 OCR 不是用于直接发布的网站内容，也不是“事实数据库”。未来问答需要检索页级证据、回答后给出处，未覆盖的问题明确说明缺少材料。
 
-地点记录置于 `places` 数组：`place_id`、`name`、`aliases`、`coordinates`（[经度, 纬度]，未知为null）、`crs`、`precision`、`evidence`、`verification_status`。执行 `python scripts/validate_public.py` 校验来源引用、页码范围和公开状态。
+地点记录置于 `places` 数组：`place_id`、`name`、`aliases`、`coordinates`（[经度, 纬度]，未知为null）、`crs`（公开坐标强制 `WGS84`）、`precision`、`evidence`、`verification_status`。执行 `python scripts/validate_public.py` 校验来源引用、页码范围和公开状态。

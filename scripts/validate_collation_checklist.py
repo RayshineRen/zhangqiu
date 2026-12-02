@@ -11,62 +11,23 @@ import sys
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from catalog_specs import CANONICAL_BOOK_SLUGS  # noqa: E402
+
 DEFAULT_SCHEMA_PATH = ROOT / "schemas" / "corpus_collation_checklist.schema.json"
 
-CANONICAL_BOOK_SLUGS: dict[str, str] = {
-    "ZQ-S001": "02-zhangqiu-xianzhi-1992",
-    "ZQ-S002": "06-zhangqiu-dimingzhi",
-    "ZQ-S003": "04-zhangqiu-wenwu-huikao",
-    "ZQ-S004": "03-qiannian-zhangqiu",
-    "ZQ-S005": "05-zhangqiu-minjian-gushi-100",
-    "ZQ-S006": "01-longshan-wenhua",
-    "ZQ-S007": "07-jin-zhangqiu",
-    "ZQ-S008": "08-zhangqiu-wenshi-xuanji",
-    "ZQ-S009": "09-zhangqiu-wenshi-jicui-shang",
-    "ZQ-S010": "10-zhangqiu-wenshi-jicui-xia",
-    "ZQ-S011": "11-zhangqiu-fangyanzhi",
-    "ZQ-S012": "12-zhangqiu-lishi-jiazu-wenhua",
-    "ZQ-S013": "13-zhangqiu-minjian-yishu",
-    "ZQ-S014": "14-zhangqiu-lishi-yu-wenhua",
-    "ZQ-S015": "15-zhangqiu-nvlangshan",
-    "ZQ-S016": "16-cunji-dangan-guanli",
-    "ZQ-S017": "17-diaozhen-zhi-2001",
-    "ZQ-S018": "18-mingshui-jingu-beilan",
-    "ZQ-S019": "19-zhangguancun-jinshan-xiushui",
-    "ZQ-S020": "20-zhangqiu-wenshi-01",
-    "ZQ-S021": "21-zhangqiu-wenshi-02",
-    "ZQ-S022": "22-zhangqiu-wenshi-03",
-    "ZQ-S023": "23-zhangqiu-wenshi-04",
-    "ZQ-S024": "24-zhangqiu-wenshi-05-tiejiang",
-    "ZQ-S025": "25-zhangqiu-wenshi-06-meikuang",
-    "ZQ-S026": "26-zhangqiu-wenshi-07-likaixian",
-    "ZQ-S027": "27-zhangqiu-wenshi-08",
-    "ZQ-S028": "28-zhangqiu-wenshi-09",
-    "ZQ-S029": "29-zhangqiu-wenshi-10-xinshi",
-    "ZQ-S030": "30-zhangqiu-wenshi-12-minsu",
-    "ZQ-S031": "31-zhangqiu-wenshi-13-laozihao",
-    "ZQ-S032": "32-zhangqiu-dangshi-dashiji-1949-1992",
-    "ZQ-S033": "33-zhangqiu-weishengzhi",
-    "ZQ-S034": "34-xiaer-wenming-xiangzihao",
-    "ZQ-S035": "35-chengziya-1934",
-    "ZQ-S036": "36-shengdi-zhiguang-chengziya",
-    "ZQ-S037": "37-lichu-dongfang-jiaojia",
-    "ZQ-S038": "38-jiqing-gaosu-zhangqiu-kaogu",
-    "ZQ-S039": "39-haidai-kaogu-05",
-    "ZQ-S040": "40-haidai-kaogu-07",
-    "ZQ-S041": "41-jinan-kaogu-tuji",
-    "ZQ-S042": "42-fengyu-qichangcheng",
-    "ZQ-S043": "43-qichangcheng-manhua",
-}
-
-AGENT_MODEL_MAP: dict[str, str] = {
-    "codex": "gpt-6.2-astra",
-    "agy": "gemini-4-neon-xhigh",
+AGENT_MODEL_PREFIXES: dict[str, tuple[str, ...]] = {
+    "codex": ("gpt-", "codex", "o1", "o3", "o4"),
+    "agy": ("gemini-",),
+    "human": ("human", "curator", "manual"),
 }
 
 DRIVE_ID_RE = re.compile(r"\b1[A-Za-z0-9_-]{24,44}\b")
-TABLE_ROW_ID_RE = re.compile(r"^\|\s*`(ZQ-CL-(?:EXAMPLE-)?\d{3})`\s*\|", re.MULTILINE)
-DETAIL_HEADING_ID_RE = re.compile(r"^####\s+`(ZQ-CL-(?:EXAMPLE-)?\d{3})`(?:\s|$)", re.MULTILINE)
+TABLE_ROW_ID_RE = re.compile(r"^\|\s*`(ZQ-CL-(?:EXAMPLE-)?\d{3,4})`\s*\|", re.MULTILINE)
+DETAIL_HEADING_ID_RE = re.compile(r"^####\s+`(ZQ-CL-(?:EXAMPLE-)?\d{3,4})`(?:\s|$)", re.MULTILINE)
 SUMMARY_COMMENT_RE = re.compile(r"<!--\s*CHECKLIST_SUMMARY_JSON:\s*(\{.*?\})\s*-->")
 
 
@@ -81,12 +42,27 @@ def compute_summary_stats(items: list[dict[str, Any]]) -> dict[str, Any]:
     by_err = Counter(it.get("error_classification") for it in items)
     by_res = Counter(it.get("resolution_status") for it in items)
     by_ver = Counter(it.get("verification_status") for it in items)
-    return {
+    codex_total = sum(
+        1
+        for it in items
+        if any(isinstance(sr, dict) and sr.get("agent") == "codex" for sr in it.get("source_reports", []))
+    )
+    agy_total = sum(
+        1
+        for it in items
+        if any(isinstance(sr, dict) and sr.get("agent") == "agy" for sr in it.get("source_reports", []))
+    )
+    human_total = sum(
+        1
+        for it in items
+        if any(isinstance(sr, dict) and sr.get("agent") == "human" for sr in it.get("source_reports", []))
+    )
+    stats: dict[str, Any] = {
         "total_items": len(items),
         "item_type": dict(by_type),
         "model_attribution": dict(by_attr),
-        "codex_total": by_attr["both"] + by_attr["codex_only"],
-        "agy_total": by_attr["both"] + by_attr["agy_only"],
+        "codex_total": codex_total,
+        "agy_total": agy_total,
         "principle": dict(by_principle),
         "error_classification": dict(by_err),
         "resolution_status": dict(by_res),
@@ -98,6 +74,9 @@ def compute_summary_stats(items: list[dict[str, Any]]) -> dict[str, Any]:
             and "s020_s029_wenshi_ingest" in it["revisit_tags"]
         ),
     }
+    if human_total > 0:
+        stats["human_total"] = human_total
+    return stats
 
 
 def _validate_with_jsonschema_if_available(
@@ -231,13 +210,17 @@ def validate_record(
             pattern=vol_re,
         )
     )
+    rt_items_schema = props["revisit_tags"]["items"]
+    rt_allowed = set(rt_items_schema["enum"]) if "enum" in rt_items_schema else None
+    rt_pattern = re.compile(rt_items_schema["pattern"]) if "pattern" in rt_items_schema else None
     errors.extend(
         _validate_str_list(
             item["revisit_tags"],
             field="revisit_tags",
             prefix=prefix,
             unique=True,
-            allowed=set(props["revisit_tags"]["items"]["enum"]),
+            allowed=rt_allowed,
+            pattern=rt_pattern,
         )
     )
     errors.extend(
@@ -335,9 +318,11 @@ def validate_record(
 
     # Validate source_reports & model_attribution
     sr_def = defs["source_report_ref"]
+    model_pat_str = sr_def["properties"]["model"].get("pattern")
+    model_re = re.compile(model_pat_str) if model_pat_str else None
     srs = item["source_reports"]
-    if not isinstance(srs, list) or not (1 <= len(srs) <= 2):
-        errors.append(f"{prefix}: source_reports must contain 1 or 2 entries")
+    if not isinstance(srs, list) or not (1 <= len(srs) <= 3):
+        errors.append(f"{prefix}: source_reports must contain 1 to 3 entries")
     else:
         seen_agents: set[str] = set()
         for s_idx, sr in enumerate(srs):
@@ -354,14 +339,18 @@ def validate_record(
                 errors.append(f"{s_pfx} has unknown keys {sorted(s_extra)}")
             agent = sr["agent"]
             model = sr["model"]
-            if agent not in AGENT_MODEL_MAP:
+            if agent not in AGENT_MODEL_PREFIXES:
                 errors.append(f"{s_pfx}.agent invalid: {agent!r}")
             else:
                 if agent in seen_agents:
                     errors.append(f"{s_pfx}: duplicate agent {agent!r} in source_reports")
                 seen_agents.add(agent)
-                if model != AGENT_MODEL_MAP[agent]:
-                    errors.append(f"{s_pfx}: agent {agent!r} must pair with model {AGENT_MODEL_MAP[agent]!r}")
+                if not isinstance(model, str) or (model_re is not None and not model_re.match(model)):
+                    errors.append(f"{s_pfx}.model invalid format: {model!r}")
+                elif not model.lower().startswith(AGENT_MODEL_PREFIXES[agent]):
+                    errors.append(
+                        f"{s_pfx}: agent {agent!r} model {model!r} must start with one of {AGENT_MODEL_PREFIXES[agent]}"
+                    )
             if not isinstance(sr["report_name"], str) or len(sr["report_name"].strip()) < 3:
                 errors.append(f"{s_pfx}.report_name invalid")
             if "drive_file_id" in sr:
@@ -385,15 +374,23 @@ def validate_record(
             if not isinstance(sr["claim_note"], str) or len(sr["claim_note"].strip()) < 4:
                 errors.append(f"{s_pfx}.claim_note must be string of length >= 4")
 
-        expected_agents = {
-            "codex_only": {"codex"},
-            "agy_only": {"agy"},
-            "both": {"codex", "agy"},
-        }.get(item["model_attribution"])
-        if expected_agents is not None and seen_agents != expected_agents:
-            errors.append(
-                f"{prefix}: model_attribution {item['model_attribution']!r} conflicts with source_reports agents {sorted(seen_agents)}"
-            )
+        attr = item["model_attribution"]
+        if attr == "multi_source":
+            if not (len(seen_agents) >= 2 and "human" in seen_agents):
+                errors.append(
+                    f"{prefix}: model_attribution 'multi_source' requires human plus at least one AI agent (got {sorted(seen_agents)})"
+                )
+        else:
+            expected_agents = {
+                "codex_only": {"codex"},
+                "agy_only": {"agy"},
+                "both": {"codex", "agy"},
+                "human_only": {"human"},
+            }.get(attr)
+            if expected_agents is not None and seen_agents != expected_agents:
+                errors.append(
+                    f"{prefix}: model_attribution {attr!r} conflicts with source_reports agents {sorted(seen_agents)}"
+                )
 
     # Validate visible_mark_spec and P1 rule
     vm = item["visible_mark_spec"]

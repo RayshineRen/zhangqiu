@@ -16,8 +16,9 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from catalog_specs import BOOK_TITLES_SET, CANONICAL_BOOK_SLUGS  # noqa: E402
 from entity_aliases import canonicalize_places  # noqa: E402
-from validate_collation_checklist import CANONICAL_BOOK_SLUGS, DRIVE_ID_RE  # noqa: E402
+from validate_collation_checklist import DRIVE_ID_RE  # noqa: E402
 from validate_public import validate as validate_public_data  # noqa: E402
 
 ENTRY_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,95}$")
@@ -254,7 +255,10 @@ LOCUS_PAGE_SPAN_RE = re.compile(r"(?:p\.|第)\s*(\d{1,4})(?:\s*[-—–~至]\s*(
 PRINCIPLE_RANK = {"P1": 0, "P2": 1, "P3": 2}
 
 
-def _extract_pages_from_spec(spec: str | None, max_span: int = 40) -> set[int]:
+MERGED_COLLATION_FILE_RE = re.compile(r"^corpus_collation_checklist\.merged_(\d+)books\.jsonl$")
+
+
+def _extract_pages_from_spec(spec: str | None, max_span: int = 15) -> set[int]:
     if not spec or not isinstance(spec, str):
         return set()
     pages: set[int] = set()
@@ -273,7 +277,7 @@ def _extract_pages_from_spec(spec: str | None, max_span: int = 40) -> set[int]:
     return pages
 
 
-def _extract_pages_from_locus_text(locus: str | None) -> set[int]:
+def _extract_pages_from_locus_text(locus: str | None, max_span: int = 15) -> set[int]:
     if not locus or not isinstance(locus, str):
         return set()
     pages: set[int] = set()
@@ -282,21 +286,43 @@ def _extract_pages_from_locus_text(locus: str | None) -> set[int]:
         end = int(m.group(2)) if m.group(2) else start
         if start > end:
             start, end = end, start
-        if start >= 1 and (end - start) <= 40:
+        if start >= 1 and (end - start) <= max_span:
             pages.update(range(start, end + 1))
     return pages
 
 
 def discover_default_collation_jsonl(repo_root: Path) -> Path | None:
-    candidates = [
-        repo_root / "data" / "private" / "collation" / "corpus_collation_checklist.merged_43books.jsonl",
-        repo_root / "data" / "private" / "collation" / "corpus_collation_checklist.merged_34books.jsonl",
-        repo_root / "data" / "private" / "drive_mirror" / "research" / "corpus_collation_checklist.jsonl",
-    ]
-    for cand in candidates:
-        if cand.is_file():
-            return cand
+    collation_dir = repo_root / "data" / "private" / "collation"
+    canonical = collation_dir / "corpus_collation_checklist.jsonl"
+    if canonical.is_file():
+        return canonical
+    if collation_dir.is_dir():
+        numbered: list[tuple[int, Path]] = []
+        for path in collation_dir.iterdir():
+            if not path.is_file():
+                continue
+            m = MERGED_COLLATION_FILE_RE.match(path.name)
+            if m:
+                numbered.append((int(m.group(1)), path))
+        if numbered:
+            numbered.sort(key=lambda pair: pair[0], reverse=True)
+            return numbered[0][1]
+    mirror = repo_root / "data" / "private" / "drive_mirror" / "research" / "corpus_collation_checklist.jsonl"
+    if mirror.is_file():
+        return mirror
     return None
+
+
+def _is_card_actionable_collation(item: dict[str, Any]) -> bool:
+    item_type = item.get("item_type")
+    if item_type == "index_or_seed_audit":
+        return False
+    topic = str(item.get("topic") or "")
+    if "物理页码" in topic and "印刷页码" in topic:
+        return False
+    if item_type == "cross_book_link":
+        return item.get("dimension") == "provenance_and_intertextuality"
+    return True
 
 
 def build_collation_index(collation_jsonl: Path | None) -> dict[str, Any]:
@@ -306,12 +332,16 @@ def build_collation_index(collation_jsonl: Path | None) -> dict[str, Any]:
     if collation_jsonl is None or not collation_jsonl.is_file():
         return {"items": items, "by_page": by_page, "by_vol_entity": by_vol_entity}
 
+    excluded_entities = GENERIC_COLLATION_ENTITIES | BOOK_TITLES_SET
+
     for raw_line in collation_jsonl.read_text(encoding="utf-8").splitlines():
         stripped = raw_line.strip()
         if not stripped:
             continue
         item = json.loads(stripped)
         if not isinstance(item, dict) or not item.get("id"):
+            continue
+        if not _is_card_actionable_collation(item):
             continue
         items.append(item)
 
@@ -320,30 +350,32 @@ def build_collation_index(collation_jsonl: Path | None) -> dict[str, Any]:
             for cit in var.get("citations", []):
                 sid = cit.get("source_id")
                 if isinstance(sid, str) and sid.startswith("ZQ-S"):
-                    for pg in _extract_pages_from_spec(cit.get("physical_pages")):
+                    for pg in _extract_pages_from_spec(cit.get("physical_pages"), max_span=15):
                         page_pairs.add((sid, pg))
         vm = item.get("visible_mark_spec")
         if isinstance(vm, dict):
             tsid = vm.get("target_source_id")
             if isinstance(tsid, str) and tsid.startswith("ZQ-S"):
-                for pg in _extract_pages_from_locus_text(vm.get("target_locus")):
+                for pg in _extract_pages_from_locus_text(vm.get("target_locus"), max_span=15):
                     page_pairs.add((tsid, pg))
 
         for pair in page_pairs:
             by_page.setdefault(pair, []).append(item)
 
-        specific_ents = [
-            e.strip()
-            for e in item.get("entities", [])
-            if isinstance(e, str)
-            and len(e.strip()) >= 2
-            and e.strip() not in GENERIC_COLLATION_ENTITIES
-        ]
-        for vol in item.get("volumes_involved", []):
-            if isinstance(vol, str) and vol.startswith("ZQ-S"):
-                bucket = by_vol_entity.setdefault(vol, [])
-                for ent in specific_ents:
-                    bucket.append((ent, item))
+        if item.get("item_type") == "variant_conflict" and item.get("principle") in {"P1", "P2"}:
+            specific_ents = [
+                e.strip()
+                for e in item.get("entities", [])
+                if isinstance(e, str)
+                and len(e.strip()) >= 2
+                and e.strip().strip("《》") not in excluded_entities
+                and e.strip() not in excluded_entities
+            ]
+            for vol in item.get("volumes_involved", []):
+                if isinstance(vol, str) and vol.startswith("ZQ-S"):
+                    bucket = by_vol_entity.setdefault(vol, [])
+                    for ent in specific_ents:
+                        bucket.append((ent, item))
 
     return {"items": items, "by_page": by_page, "by_vol_entity": by_vol_entity}
 
@@ -399,13 +431,13 @@ def enrich_entry_metadata(
                     if cid not in matched or rank[0] < matched[cid][0]:
                         matched[cid] = (0, "page", item)
 
-        head_text = f"{entry.get('title', '')} {entry.get('summary', '')}"
+        title_text = str(entry.get("title") or "")
         for sid in cited_sids:
             for ent, item in collation_index["by_vol_entity"].get(sid, ()):
                 cid = item["id"]
                 if cid in matched:
                     continue
-                if ent in head_text:
+                if ent in title_text:
                     matched[cid] = (1, "entity", item)
 
         if matched:

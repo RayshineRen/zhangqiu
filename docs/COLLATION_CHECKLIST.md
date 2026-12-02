@@ -1,6 +1,6 @@
 # 章丘语料校勘原则与长期校勘清单架构
 
-本文档定义「AI 章丘」多卷地方文献语料库的**三项核心校勘原则**、**长期校勘清单（Living Collation Checklist）数据结构**、**公开仓库与私有数据平面边界**，以及后续新书目（含 `ZQ-S020`–`ZQ-S029`）接入时的动态回访机制。
+本文档定义「AI 章丘」多卷地方文献语料库的**三项核心校勘原则**、**长期校勘清单（Living Collation Checklist）数据结构**、**公开仓库与私有数据平面边界**，以及后续新书目（`ZQ-S001`–`ZQ-S043+` 及未来持续入库批次）接入时的动态回访机制。
 
 ---
 
@@ -37,7 +37,8 @@
 | **Google Drive 数据平面（私有）** | `AI-Cloud-Hub/research/zhangqiu/corpus_collation_checklist.jsonl` | 机器可读的全量跨册校勘与内在联系记录（每行一个 UTF-8 JSON 对象） | 可含具体条目摘要、页码定位与私有数据平面元数据；不进入公开 Git |
 | **Google Drive 数据平面（私有）** | `AI-Cloud-Hub/research/zhangqiu/CORPUS_COLLATION_CHECKLIST.md` | 由 JSONL 渲染生成的人类可读校勘总表、统计核对面板与新卷回访操作手册 | 与 `CORPUS_INDEX.md` 并列存放，**绝不覆盖或修改 `CORPUS_INDEX.md`** |
 | **Google Drive 原始报告（只读）** | `AI-Cloud-Hub/research/zhangqiu/` 下各模型独立交叉比对报告 | `codex`（`gpt-6.2-astra`）与 `agy`（`gemini-4-neon-xhigh`）独立产出的跨册比对报告 | 作为只读导入源保存，保留各自检索底座差异说明 |
-| **GitHub 公开仓库（本仓）** | `schemas/corpus_collation_checklist.schema.json`、`docs/COLLATION_CHECKLIST.md`、`scripts/validate_collation_checklist.py`、`tests/` | 校勘原则规范、JSON Schema、一致性与边界校验脚本、合成脱敏测试样例及单元测试 | **严禁包含** 原始 PDF、大段受版权保护的 OCR 原文摘录、Google Drive 私有文件 ID、服务器 IP 或任何凭据 |
+| **本地规范工作副本（私有，Git 忽略）** | `data/private/collation/corpus_collation_checklist.jsonl`、`CORPUS_COLLATION_CHECKLIST.md` | 与 Drive 对齐的本地唯一无版本号基线（历史批次快照归档于 `archive/`），由 `scripts/render_collation_markdown.py` 确定性渲染 | 不进入公开 Git；更新后回传 Drive 保持云地一致 |
+| **GitHub 公开仓库（本仓）** | `schemas/corpus_collation_checklist.schema.json`、`docs/COLLATION_CHECKLIST.md`、`scripts/catalog_specs.py`、`scripts/validate_collation_checklist.py`、`scripts/render_collation_markdown.py`、`tests/` | 校勘原则规范、JSON Schema、书目单一事实源、一致性与边界校验/渲染脚本、合成脱敏测试样例及单元测试 | **严禁包含** 原始 PDF、大段受版权保护的 OCR 原文摘录、Google Drive 私有文件 ID、服务器 IP 或任何凭据 |
 
 ---
 
@@ -46,7 +47,7 @@
 完整机器可读定义见 [`schemas/corpus_collation_checklist.schema.json`](../schemas/corpus_collation_checklist.schema.json)（JSON Schema Draft 2020-12）。核心字段设计如下：
 
 1. **标识与分类**
-   - `id`：稳定唯一标识（格式 `ZQ-CL-001`；公开测试夹具使用 `ZQ-CL-EXAMPLE-001`）。
+   - `id`：稳定唯一标识（支持 3–4 位编号 `ZQ-CL-001`..`ZQ-CL-9999`；公开测试夹具使用 `ZQ-CL-EXAMPLE-001`）。
    - `item_type`：
      - `variant_conflict`：跨册或同书内部的纪年、人名、地名、统计口径、世系或排印/OCR 异文冲突；
      - `cross_book_link`：跨册研究史演进链、同源互文去重网、地理走廊或三维民俗互证联系；
@@ -54,7 +55,7 @@
    - `principle` / `applicable_principles`：主控原则（`P1` / `P2` / `P3`）及共同适用原则列表。当 `principle == "P1"` 时，Schema 强制要求 `visible_mark_spec` 非空且 `disposition == "correct_with_visible_mark_after_image_check"`。
 
 2. **实体、出处与证据分层**
-   - `volumes_involved`：涉及的语料卷号列表（如 `ZQ-S001`..`ZQ-S019`）。
+   - `volumes_involved`：涉及的语料卷号列表（`ZQ-S001`..`ZQ-S999`，当前已登记 43 卷，规范 `book_slug` 由单一事实源 [`scripts/catalog_specs.py`](../scripts/catalog_specs.py) 统一维护）。
    - `variants`：异文或关联节点数组。每项包含 `label`、非原文照搬的分析性短摘要 `summary`、证据层级 `record_layer`（区分一手考古碑刻、官修正志档案、通史与三亲口述、民间传说 `folklore_or_legend`、二级精编索引 `secondary_digest_or_index`），以及精确到 `source_id`、`book_slug`、`source_layer` 与 1 起算 `physical_pages` 的引用列表 `citations`（未核书影前 `printed_pages` 保持 `null`）。
 
 3. **错因分类与核验状态机**
@@ -70,16 +71,16 @@
      - `image_verified`：已核对原书 PDF 扫描图像确认字形与版式；
      - `externally_corroborated`：已结合原书影像及外部金石拓片、原始档案或权威年表双重坐实。
 
-4. **双模型归属与材料底座溯源**
-   - `model_attribution`：`both`（双报告重叠归并）、`codex_only`（仅 Codex 检出）或 `agy_only`（仅 agy 检出）。
-   - `source_reports`：逐报告记录 `agent`（`codex` / `agy`）、`model`（`gpt-6.2-astra` / `gemini-4-neon-xhigh`）、原报告条目编号 `report_item_ids` 及检索底座 `evidence_basis`：
+4. **多代理与人工复核归属及材料底座溯源**
+   - `model_attribution`：`both`（Codex + agy 双报告归并）、`codex_only`（仅 Codex 检出）、`agy_only`（仅 agy 检出）、`human_only`（纯人工史料/影像复核）或 `multi_source`（人工与一个及以上模型共同复核）。
+   - `source_reports`：每条支持 1–3 份来源报告，逐份记录 `agent`（`codex` / `agy` / `human`）、按代理前缀校验的 `model`（如 `gpt-6.2-astra`、`gemini-4-neon-xhigh`、`gemini-4-carbon-high`、`human-editor`）、原报告条目编号 `report_item_ids` 及检索底座 `evidence_basis`：
      - `parsed_full_md_and_digests`：同时核对了索引、精编及 `full.md` 物理页上下文；
-     - `digests_index_and_seeds_no_full_md`：在未落盘 `full.md` 条件下基于总索引、种子草稿与 19 份精编报告排查，并列出待核原文清单。
-   - 合并重叠条目时保留两侧各自的报告编号与细粒度发现，绝不丢弃任一模型的独有判断。
+     - `digests_index_and_seeds_no_full_md`：在未落盘 `full.md` 条件下基于总索引、种子草稿与精编报告排查，并列出待核原文清单。
+   - 合并重叠条目时保留两侧各自的报告编号与细粒度发现，绝不丢弃任一代理或人工复核的独有判断。
 
 5. **处置状态与回访触发器**
-   - `resolution_status`：`pending_image_check`（待核原书影像/全文定位）、`open`（歧说并存或待外部书证）、`revisit_with_s020_s029`（高优先级随 `ZQ-S020`–`ZQ-S029` 回访）、`resolved_with_visible_mark`、`resolved_variants_preserved`。
-   - `revisit_tags` / `revisit_triggers`：标准化回访标签（如 `s020_s029_wenshi_ingest`、`pdf_page_image_check`、`full_md_locator_check`、`external_primary_source`、`corpus_index_rebuild`）与逐条具体核查条件。
+   - `resolution_status`：`pending_image_check`（待核原书影像/全文定位）、`open`（歧说并存或待外部书证）、`revisit_with_s020_s029`（历史批次文史回访）、`revisit_on_new_ingest`（随任意后续新批次文献入库定向回访）、`resolved_with_visible_mark`、`resolved_variants_preserved`。
+   - `revisit_tags` / `revisit_triggers`：除保留 6 个标准化基础标签（`s020_s029_wenshi_ingest`、`pdf_page_image_check`、`full_md_locator_check`、`external_primary_source`、`corpus_index_rebuild`、`gazetteer_or_survey_update`）外，支持可扩展命名空间标签 `batch:<slug>`、`topic:<slug>`、`vol:<slug>`，配合逐条具体核查条件做定向回访。
 
 ---
 
@@ -93,7 +94,7 @@
    - 若新卷提供独立一手证据并结合原书页面影像坐实某处确系讹误，按 **P1** 补充 `visible_mark_spec` 并将 `verification_status` 推进至 `image_verified`；
    - 若新卷带来新的口述视角或不同日期/统计口径，按 **P2** 追加至该条目的 `variants` 数组，保留完整卷页出处；
    - 若发现全新跨册冲突或关联线索，按顺序分配新 `ZQ-CL-xxx` 编号追加，保持既有 ID 永久稳定。
-4. **重新渲染与一致性校验**：由更新后的 `corpus_collation_checklist.jsonl` 重新渲染 `CORPUS_COLLATION_CHECKLIST.md`，运行下方校验脚本通过后再同步回 `AI-Cloud-Hub/research/zhangqiu/`。
+4. **重新渲染与一致性校验**：通过 `scripts/render_collation_markdown.py` 由更新后的 `data/private/collation/corpus_collation_checklist.jsonl` 确定性渲染 `data/private/collation/CORPUS_COLLATION_CHECKLIST.md`，运行下方校验脚本通过后再同步回 `AI-Cloud-Hub/research/zhangqiu/`。
 
 ---
 
