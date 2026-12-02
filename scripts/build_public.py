@@ -15,7 +15,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from validate_collation_checklist import CANONICAL_BOOK_SLUGS, DRIVE_ID_RE  # noqa: E402
-from validate_public import validate  # noqa: E402
+from validate_public import validate, validate_eras  # noqa: E402
 
 CORE_FILES = ("index.html", "data/catalog.json", "data/entries.json")
 PRIVATE_KEYS = {
@@ -83,6 +83,22 @@ def _collect_allowlisted_files(site: Path, entries: dict[str, Any]) -> tuple[lis
                 continue
             rel = PurePosixPath(base_rel, child.name).as_posix() if base_rel else child.name
             _add(rel)
+
+    # Optional validated eras metadata under site/data/eras.json
+    eras_path = site / "data" / "eras.json"
+    if eras_path.exists():
+        rel = "data/eras.json"
+        if eras_path.is_symlink():
+            errors.append(f"symlink source not permitted: {rel}")
+        elif eras_path.is_file():
+            try:
+                eras_obj = json.loads(eras_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                errors.append(f"{rel}: invalid JSON: {exc}")
+            else:
+                errors.extend(_check_no_private_metadata(eras_obj, rel))
+                errors.extend(validate_eras(eras_obj))
+                _add(rel)
 
     # Optional validated GeoJSON layers under site/layers/*.geojson
     layers_dir = site / "layers"

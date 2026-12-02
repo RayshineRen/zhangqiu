@@ -18,6 +18,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from catalog_specs import BOOK_TITLES_SET, CANONICAL_BOOK_SLUGS  # noqa: E402
 from entity_aliases import canonicalize_places  # noqa: E402
+from places_registry import load_gazetteer_jsonl, resolve_entry_places  # noqa: E402
 from validate_collation_checklist import DRIVE_ID_RE  # noqa: E402
 from validate_public import validate as validate_public_data  # noqa: E402
 
@@ -403,6 +404,7 @@ def enrich_entry_metadata(
     *,
     keep_anchors: bool = False,
     collation_index: dict[str, Any] | None = None,
+    gazetteer_overrides: dict[str, dict[str, Any]] | list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     cleaned = strip_internal_citation_fields(entry, keep_anchors=keep_anchors)
 
@@ -413,6 +415,21 @@ def enrich_entry_metadata(
             cleaned["canonical_places"] = canon_places
         if extra_aliases:
             cleaned["search_aliases"] = extra_aliases
+
+    existing_places = cleaned.get("places")
+    if not isinstance(existing_places, list) or len(existing_places) == 0:
+        cleaned["places"] = resolve_entry_places(
+            cleaned.get("place_names") if isinstance(cleaned.get("place_names"), list) else None,
+            cleaned.get("canonical_places") if isinstance(cleaned.get("canonical_places"), list) else None,
+            gazetteer_overrides=gazetteer_overrides,
+        )
+
+    start_year = cleaned.get("start_year")
+    end_year = cleaned.get("end_year")
+    if _is_int(start_year) and _is_int(end_year):
+        if cleaned.get("time_precision") == "year" and start_year != end_year:
+            cleaned["time_precision"] = "range"
+        cleaned["span_years"] = end_year - start_year
 
     if collation_index and collation_index.get("items"):
         matched: dict[str, tuple[int, str, dict[str, Any]]] = {}
@@ -492,6 +509,8 @@ def merge_shards(
     seed_entries_path: Path | None = None,
     parsed_root: Path | None = None,
     collation_jsonl: Path | None = None,
+    gazetteer_path: Path | None = None,
+    gazetteer_overrides: dict[str, dict[str, Any]] | list[dict[str, Any]] | None = None,
     require_anchors: bool = False,
     keep_anchors: bool = False,
 ) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
@@ -501,6 +520,9 @@ def merge_shards(
         if isinstance(s, dict) and s.get("source_id")
     }
     collation_index = build_collation_index(collation_jsonl)
+    resolved_gazetteer = gazetteer_overrides
+    if resolved_gazetteer is None and gazetteer_path is not None and gazetteer_path.is_file():
+        resolved_gazetteer = load_gazetteer_jsonl(gazetteer_path)
     pages_cache: dict[str, dict[int, str]] = {}
     errors: list[str] = []
     merged_entries: list[dict[str, Any]] = []
@@ -531,6 +553,7 @@ def merge_shards(
                     entry,
                     keep_anchors=keep_anchors,
                     collation_index=collation_index,
+                    gazetteer_overrides=resolved_gazetteer,
                 )
             )
             for cit in entry.get("citations", []):
@@ -570,6 +593,7 @@ def merge_shards(
                     entry,
                     keep_anchors=keep_anchors,
                     collation_index=collation_index,
+                    gazetteer_overrides=resolved_gazetteer,
                 )
             )
             for cit in entry.get("citations", []):
@@ -583,12 +607,25 @@ def merge_shards(
         "entries": merged_entries,
     }
     errors.extend(validate_public_data(catalog, payload))
+    geocoded_place_ids = {
+        str(p.get("place_id") or p.get("name"))
+        for e in merged_entries
+        for p in (e.get("places") or [])
+        if isinstance(p, dict) and p.get("coordinates") is not None
+    }
+    entries_with_coordinates = sum(
+        1
+        for e in merged_entries
+        if any(isinstance(p, dict) and p.get("coordinates") is not None for p in (e.get("places") or []))
+    )
     stats = {
         "total_entries": len(merged_entries),
         "shard_files_count": len(files_to_read),
         "record_types": dict(Counter(e.get("record_type") for e in merged_entries)),
         "sources_covered": len(per_source_counts),
         "entries_with_collation_notes": sum(1 for e in merged_entries if e.get("collation_notes")),
+        "entries_with_coordinates": entries_with_coordinates,
+        "unique_geocoded_places": len(geocoded_place_ids),
         "unique_canonical_places": len(
             {p for e in merged_entries for p in (e.get("canonical_places") or [])}
         ),
@@ -701,6 +738,12 @@ def main() -> int:
         help="Optional corpus_collation_checklist.jsonl path (auto-detected from data/private/collation if omitted)",
     )
     parser.add_argument(
+        "--gazetteer",
+        type=Path,
+        default=None,
+        help="Optional JSONL gazetteer overriding or extending scripts/places_registry.py",
+    )
+    parser.add_argument(
         "--no-collation",
         action="store_true",
         help="Disable automatic collation_notes attachment during shard merge",
@@ -772,6 +815,7 @@ def main() -> int:
         seed_entries_path=None if args.validate_shard else args.seed_entries,
         parsed_root=args.parsed_root,
         collation_jsonl=collation_path,
+        gazetteer_path=args.gazetteer,
         require_anchors=args.require_anchors,
         keep_anchors=args.keep_anchors,
     )
@@ -791,7 +835,8 @@ def main() -> int:
     print(
         f"Merged {stats['total_entries']} entries from {stats['shard_files_count']} shard(s) "
         f"covering {stats['sources_covered']} source(s) "
-        f"(collation-linked: {stats['entries_with_collation_notes']}, "
+        f"(geocoded: {stats['entries_with_coordinates']}/{stats['total_entries']} across "
+        f"{stats['unique_geocoded_places']} places, collation-linked: {stats['entries_with_collation_notes']}, "
         f"canonical places: {stats['unique_canonical_places']}) -> {args.output}"
     )
     return 0

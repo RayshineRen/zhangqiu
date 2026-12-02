@@ -70,6 +70,47 @@ def validate(catalog, content):
     return errors
 
 
+def validate_eras(eras_payload):
+    errors = []
+    if not isinstance(eras_payload, dict):
+        return ['eras.json root must be a JSON object']
+    for key in ('drive_file_id', 'drive_url', 'local_path', 'original_filename', 'access_token', 'refresh_token'):
+        if key in eras_payload:
+            errors.append(f'eras.json: private field in public eras: {key}')
+    eras = eras_payload.get('eras')
+    if not isinstance(eras, list) or not eras:
+        return errors + ['eras.json: eras must be a non-empty list']
+    seen_ids = set()
+    for idx, era in enumerate(eras):
+        if not isinstance(era, dict):
+            errors.append(f'eras[{idx}]: must be an object')
+            continue
+        era_id = era.get('era_id')
+        if not isinstance(era_id, str) or not era_id.strip():
+            errors.append(f'eras[{idx}]: era_id is required')
+        elif era_id in seen_ids:
+            errors.append(f'eras[{idx}]: duplicate era_id: {era_id}')
+        else:
+            seen_ids.add(era_id)
+        for req in ('label', 'short_label', 'seat_label', 'headline', 'summary'):
+            val = era.get(req)
+            if not isinstance(val, str) or not val.strip():
+                errors.append(f'{era_id or idx}: {req} is required')
+        start = era.get('start_year')
+        end = era.get('end_year')
+        if type(start) is not int or type(end) is not int:
+            errors.append(f'{era_id or idx}: start_year and end_year must be integers')
+        else:
+            if start == 0 or end == 0:
+                errors.append(f'{era_id or idx}: historical year numbering has no year zero')
+            if start > end:
+                errors.append(f'{era_id or idx}: reversed era year range')
+        seats = era.get('active_seat_place_ids')
+        if not isinstance(seats, list) or any(not isinstance(pid, str) or not pid.strip() for pid in seats):
+            errors.append(f'{era_id or idx}: active_seat_place_ids must be a list of strings')
+    return errors
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--site', default=str(Path(__file__).resolve().parents[1] / 'site'))
@@ -78,6 +119,14 @@ def main():
     catalog = json.loads((site / 'data/catalog.json').read_text('utf-8'))
     content = json.loads((site / 'data/entries.json').read_text('utf-8'))
     errors = validate(catalog, content)
+    eras_path = site / 'data/eras.json'
+    if eras_path.is_file():
+        try:
+            eras_payload = json.loads(eras_path.read_text('utf-8'))
+        except (OSError, json.JSONDecodeError) as exc:
+            errors.append(f'data/eras.json: invalid JSON: {exc}')
+        else:
+            errors.extend(validate_eras(eras_payload))
     for path in site.rglob('*'):
         if path.is_file() and (path.suffix.lower() in {'.pdf', '.traineddata', '.onnx'} or path.name in {'pages.jsonl', 'manifest.json', 'images.zip'}):
             errors.append(f'private ingestion artifact inside site: {path.relative_to(site)}')

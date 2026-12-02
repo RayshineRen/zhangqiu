@@ -99,6 +99,35 @@ class BuildPublicAllowlistTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_mod.build_public_site(self.site, self.root / 'dist_bad')
 
+    def test_copies_valid_eras_json_and_rejects_year_zero(self):
+        valid_eras = {
+            'schema_version': 1,
+            'eras': [
+                {
+                    'era_id': 'qin-han',
+                    'label': '秦汉时期',
+                    'short_label': '秦汉',
+                    'start_year': -221,
+                    'end_year': 220,
+                    'active_seat_place_ids': ['zq-place-dongpingling'],
+                    'seat_label': '东平陵',
+                    'headline': '东平陵济南郡国',
+                    'summary': '秦汉时期东平陵沿革。',
+                }
+            ],
+        }
+        (self.site / 'data' / 'eras.json').write_text(json.dumps(valid_eras, ensure_ascii=False), encoding='utf-8')
+        (self.site / 'data' / 'entries.json').write_text(json.dumps({'schema_version': 1, 'entries': []}), encoding='utf-8')
+        res = build_mod.build_public_site(self.site, self.root / 'dist_eras_ok')
+        self.assertIn('data/eras.json', res['public_files'])
+
+        bad_eras = json.loads(json.dumps(valid_eras))
+        bad_eras['eras'][0]['start_year'] = 0
+        (self.site / 'data' / 'eras.json').write_text(json.dumps(bad_eras, ensure_ascii=False), encoding='utf-8')
+        self.assertTrue(module.validate_eras(bad_eras))
+        with self.assertRaises(ValueError):
+            build_mod.build_public_site(self.site, self.root / 'dist_eras_bad')
+
 
 if __name__ == '__main__':
     unittest.main()

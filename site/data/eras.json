@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "project": "AI 章丘",
+  "note": "章丘历代时空演进十阶段编年索引（不含公元0年，治所 place_id 与 places_registry.py 及 layers/ancient_seats.geojson 对齐）。",
+  "eras": [
+    {
+      "era_id": "prehistoric",
+      "label": "史前文明（后李—大汶口—龙山—岳石）",
+      "short_label": "史前",
+      "start_year": -6500,
+      "end_year": -1600,
+      "active_seat_place_ids": [
+        "zq-place-xihe",
+        "zq-place-jiaojia",
+        "zq-place-chengziya"
+      ],
+      "seat_label": "西河—焦家—城子崖史前聚落与城址",
+      "headline": "从后李聚落到焦家玉礼、城子崖蛋壳黑陶城址",
+      "summary": "泰沂北麓武原河与绣江流域孕育了连续的史前文化谱系：西河与小荆山见证后李定居聚落，焦家展现大汶口中晚期夯土城与玉礼秩序，城子崖则是龙山文化命名地与早期夯土城址。"
+    },
+    {
+      "era_id": "shang-zhou",
+      "label": "商周至战国（谭国与齐长城）",
+      "short_label": "商周战国",
+      "start_year": -1599,
+      "end_year": -222,
+      "active_seat_place_ids": [
+        "zq-place-chengziya",
+        "zq-place-dongpingling",
+        "zq-place-nvlangshan"
+      ],
+      "seat_label": "城子崖（谭国）· 平陵邑 · 女郎山",
+      "headline": "商周青铜礼乐、谭国故城与南疆齐长城防御体系",
+      "summary": "商周时期宁家埠、东涧溪与城子崖存续发达青铜文化；春秋初齐桓公灭谭后置平陵邑，并在南部泰沂山脊修筑古齐长城（黄石关—锦阳关—北门关），战国时期女郎山留下高等级乐舞陶俑大墓。"
+    },
+    {
+      "era_id": "qin-han",
+      "label": "秦汉时期（济南郡国东平陵）",
+      "short_label": "秦汉",
+      "start_year": -221,
+      "end_year": 220,
+      "active_seat_place_ids": [
+        "zq-place-dongpingling",
+        "zq-place-gaotang",
+        "zq-place-chaoyang",
+        "zq-place-yangqiu",
+        "zq-place-tugucheng"
+      ],
+      "seat_label": "东平陵（济南国/郡治）· 高唐 · 朝阳 · 阳丘",
+      "headline": "东平陵冶铁工官与洛庄、危山汉代王陵群",
+      "summary": "秦置平陵，汉为济南国（郡）治所东平陵，设铁官规模冶铸，同时境内置阳丘、朝阳、土鼓、高唐诸县；洛庄汉王陵乐器车马坑与危山汉墓彩绘兵马俑印证汉代章丘的政治军事地位。"
+    },
+    {
+      "era_id": "weijin-suitang",
+      "label": "魏晋隋唐（开皇设章丘县）",
+      "short_label": "魏晋隋唐",
+      "start_year": 221,
+      "end_year": 907,
+      "active_seat_place_ids": [
+        "zq-place-gaotang",
+        "zq-place-nvlangshan",
+        "zq-place-xiuhui",
+        "zq-place-tingshan"
+      ],
+      "seat_label": "高唐→女郎山麓→绣惠（唐置亭山后并入）",
+      "headline": "隋开皇十六年（596）改高唐为章丘，定治绣惠",
+      "summary": "南北朝侨置高唐县，隋开皇十六年（596）因境内章丘山（女郎山）改名章丘县，初治山麓旋定治绣惠；唐代曾析置亭山县后省并，百脉泉早在北魏《水经注》已著录于史。"
+    },
+    {
+      "era_id": "song-jin-yuan",
+      "label": "宋金元（清平军与词坛双璧）",
+      "short_label": "宋金元",
+      "start_year": 908,
+      "end_year": 1367,
+      "active_seat_place_ids": [
+        "zq-place-xiuhui",
+        "zq-place-jiujun",
+        "zq-place-boping"
+      ],
+      "seat_label": "绣惠县城 · 旧军（清平军）· 博平镇",
+      "headline": "清平军镇军兴起、李格非李清照故里与元代乡贤",
+      "summary": "宋代在今旧军设清平军，绣惠县城与博平镇商旅并兴；北宋文豪李格非、词人李清照籍隶章丘明水/绣惠一带，元代张养浩与相公庄崖镇留下深厚文脉印记。"
+    },
+    {
+      "era_id": "ming",
+      "label": "明代（中麓文脉与古村定型）",
+      "short_label": "明代",
+      "start_year": 1368,
+      "end_year": 1643,
+      "active_seat_place_ids": [
+        "zq-place-xiuhui"
+      ],
+      "seat_label": "绣惠老县城",
+      "headline": "洪武移民定村、李开先词山曲海与书院古建",
+      "summary": "明初移民重塑朱家峪、三德范等大量古村落格局；嘉靖朝“嘉靖八才子”李开先归隐东鹅庄绿原，创编戏曲藏书万卷楼，明水龙泉寺、锦屏山泰山行宫与绣惠古城风貌相继定型。"
+    },
+    {
+      "era_id": "qing",
+      "label": "清代（祥字号商帮与百工兴盛）",
+      "short_label": "清代",
+      "start_year": 1644,
+      "end_year": 1911,
+      "active_seat_place_ids": [
+        "zq-place-xiuhui",
+        "zq-place-jiujun"
+      ],
+      "seat_label": "绣惠县城 · 旧军商镇",
+      "headline": "旧军孟氏瑞蚨祥崛起、章丘铁匠与黄河改道北境",
+      "summary": "旧军孟氏以“祥字号”（瑞蚨祥、谦祥益等）执近代华北绸布茶商之牛耳，章丘铁匠炉火遍及关内外；清咸丰五年（1855）黄河夺大清河道北徙成章丘北界，胶济铁路于清末贯通明水与普集。"
+    },
+    {
+      "era_id": "republic",
+      "label": "民国与抗战解放时期",
+      "short_label": "民国",
+      "start_year": 1912,
+      "end_year": 1949,
+      "active_seat_place_ids": [
+        "zq-place-xiuhui",
+        "zq-place-mingshui"
+      ],
+      "seat_label": "绣惠县城（明水铁路商埠并行崛起）",
+      "headline": "城子崖科学发掘、埠村煤矿与章丘抗战烽火",
+      "summary": "1930—1931年中央研究院史语所发掘城子崖开启中国近代田野考古新纪元；埠村、天尊院等近代煤矿兴盛，明水依托胶济铁路成长为商贸重镇，辛氏三代与章丘军民在抗战与解放战争中留下诸多史迹。"
+    },
+    {
+      "era_id": "prc-1949-1985",
+      "label": "当代前期（1958迁治明水）",
+      "short_label": "1950–1985",
+      "start_year": 1950,
+      "end_year": 1985,
+      "active_seat_place_ids": [
+        "zq-place-xiuhui",
+        "zq-place-mingshui"
+      ],
+      "seat_label": "绣惠→明水（1958年县治迁明水）",
+      "headline": "章历合并、县城东迁明水与农田水利建设",
+      "summary": "1953年章历两县合并（城子崖所在的龙山镇归入章丘），1958年章丘县驻地由千年老城绣惠迁至铁路与泉水枢纽明水，开启工业化、卫生防疫、水库灌区与乡镇工业起步阶段。"
+    },
+    {
+      "era_id": "contemporary",
+      "label": "当代新篇（撤县设市与设区）",
+      "short_label": "1986–今",
+      "start_year": 1986,
+      "end_year": 2026,
+      "active_seat_place_ids": [
+        "zq-place-mingshui",
+        "zq-place-shuangshan"
+      ],
+      "seat_label": "明水—双山（1992设市 · 2016设区）",
+      "headline": "1992年撤县设市、2016年撤市设区与大遗址保护",
+      "summary": "1992年章丘撤县设市，2016年撤市设济南市章丘区，城市空间由明水向双山、圣井与绣源河两岸延展；洛庄、危山、焦家重大考古发现与城子崖博物馆、百脉泉古城保护同步推进。"
+    }
+  ]
+}

@@ -151,6 +151,105 @@ class MergeEntryShardsTests(unittest.TestCase):
         )
         self.assertTrue(any("forbidden private filename marker" in e for e in errors))
 
+    def test_auto_geocodes_places_preserves_manual_and_normalizes_time_span(self):
+        auto_entry = self._sample_entry(
+            entry_id="sample-mingshui-range-drift",
+            place_names=["章丘", "明水镇"],
+            places=[],
+            start_year=596,
+            end_year=1958,
+            time_precision="year",
+        )
+        manual_place = {
+            "place_id": "zq-place-manual-only",
+            "name": "手动点位",
+            "aliases": ["手动点位"],
+            "category": "landmark",
+            "township": "明水街道",
+            "coordinates": [117.5100, 36.7100],
+            "crs": "WGS84",
+            "precision": "exact_site",
+            "evidence": "人工核定坐标",
+            "location_note": "保留既有手动坐标",
+            "verification_status": "source_checked",
+        }
+        manual_entry = self._sample_entry(
+            entry_id="sample-manual-place-preserved",
+            place_names=["明水"],
+            places=[manual_place],
+            start_year=596,
+            end_year=596,
+            time_precision="year",
+        )
+        override_entry = self._sample_entry(
+            entry_id="sample-gazetteer-override",
+            place_names=["自定义测试村"],
+            places=[],
+            start_year=None,
+            end_year=None,
+            time_precision="unknown",
+        )
+        shard1 = self.shards_dir / "ZQ-S001.entries.jsonl"
+        shard1.write_text(
+            "\n".join(
+                json.dumps(item, ensure_ascii=False)
+                for item in (auto_entry, manual_entry, override_entry)
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        gaz_path = self.root / "custom_gaz.jsonl"
+        gaz_path.write_text(
+            json.dumps(
+                {
+                    "place_id": "zq-place-custom-village",
+                    "name": "自定义测试村",
+                    "aliases": ["自定义测试村"],
+                    "category": "historic_village",
+                    "township": "明水街道",
+                    "coordinates": [117.5200, 36.7200],
+                    "crs": "WGS84",
+                    "precision": "village_center",
+                    "evidence": "自定义地名表",
+                    "location_note": "覆盖测试",
+                    "verification_status": "source_checked",
+                },
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        payload, errors, stats = MERGE_MOD.merge_shards(
+            catalog=self.catalog,
+            shards_dir=self.shards_dir,
+            parsed_root=self.parsed_root,
+            gazetteer_path=gaz_path,
+            require_anchors=True,
+        )
+        self.assertEqual([], errors)
+        by_id = {e["entry_id"]: e for e in payload["entries"]}
+
+        # Auto-geocoded MingShui only (macro 章丘 unpinned) + year->range drift fixed + span_years attached
+        e_auto = by_id["sample-mingshui-range-drift"]
+        self.assertEqual(["zq-place-mingshui"], [p["place_id"] for p in e_auto["places"]])
+        self.assertEqual("range", e_auto["time_precision"])
+        self.assertEqual(1362, e_auto["span_years"])
+
+        # Manual place preserved + single-year keeps precision=="year" and span_years==0
+        e_manual = by_id["sample-manual-place-preserved"]
+        self.assertEqual(["zq-place-manual-only"], [p["place_id"] for p in e_manual["places"]])
+        self.assertEqual("year", e_manual["time_precision"])
+        self.assertEqual(0, e_manual["span_years"])
+
+        # Gazetteer override resolved + null years omit span_years
+        e_override = by_id["sample-gazetteer-override"]
+        self.assertEqual(["zq-place-custom-village"], [p["place_id"] for p in e_override["places"]])
+        self.assertNotIn("span_years", e_override)
+
+        self.assertEqual(3, stats["entries_with_coordinates"])
+        self.assertEqual(3, stats["unique_geocoded_places"])
+
 
 if __name__ == "__main__":
     unittest.main()
