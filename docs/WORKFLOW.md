@@ -59,6 +59,12 @@
 
 照片先保留原图与拍摄时间/地点（若用户提供），不从人脸或背景猜私人身份。识别文字、图注、裁剪图与原件分别保存。是否用于网站由公开字段控制。
 
+一手老照片与自有实景图库遵循「四阶段无损入库与开源授权」流程（工具：`scripts/manage_photos.py`，Schema：`schemas/photo_manifest.schema.json`）：
+1. **无损盘点与去重建档（`scan`）**：只读读取本地目录、Google Photos Takeout（自动解析 `.supplemental-metadata.json`/`.json` 侧车及 ZIP 导出包）或 `gdrive:...` 目录，不动母本；按完整 64 位 `original_sha256` 自动去重并计算 `dhash`，提取 EXIF 时间/设备/GPS，自动识别纸质老照片正反面配对，分配稳定标识 `ZQ-IMG-0001..`，写入 `data/private/photos/photo_manifest.jsonl` 并在 `data/private/photos/proxies/` 生成 1024px 私有检视代理图。
+2. **小批次视觉 + 语料交叉考证（`prepare-batch` / `cross-check`）**：每次按 10–15 张切片并输出编号缩略图拼版，调度子代理分批检视代理图 OCR 路牌/店招/碑刻/背面备注，结合本地文献库、`scripts/entity_aliases.py`、`scripts/places_registry.py`（117 个 WGS84 地点）及章丘行政沿革标尺生成时空与挂接初判；纯街景/古迹/建筑/民俗默认建议 `approved` 候选，含清晰亲友近景肖像或背面私人手写备注默认 `not_cleared`，绝不猜测私人身份。
+3. **极简核对表与一句拍板（`render-review` / `apply-review`）**：输出编号核对表供用户口头批复修正，一键回写 `reviewed_by_user=true`、`public_status`、开源协议（默认 `CC BY 4.0`）与署名（默认 `摄影：rayshine / 来源：AI章丘（github.com/RayshineRen/zhangqiu）`）。
+4. **去 EXIF 网页图导出与知识卡挂接（`export-web` / `merge_entry_shards.py` / `sync-curated` / `audit`）**：仅对 `approved` 且已人工确认的照片自动旋正、彻底剥离全部 EXIF/GPS/XMP，自适应压制为 `100–250 KiB`（硬帽 `<480 KiB`）轻量 WebP 写入 `site/assets/photos/ZQ-IMG-xxxx.webp`；`scripts/merge_entry_shards.py` 自动从 `photo_manifest.jsonl` 注入脱敏 `assets[]` 至 `entries.local.json`，`scripts/curate_canonical_entries.py` 跨卷继承并严控公开晋级；私有清单同步备份至 `gdrive:AI-Cloud-Hub/research/zhangqiu/photos/photo_manifest.jsonl`。
+
 音视频与抖音/B 站图文素材须执行“三查 + 专名热词转写 + 预挂接”流程：投料按 `(platform, video_id)`、规范化 URL 与关键帧 dHash 去重；使用 `scripts/transcribe_zhangqiu_media.py` 加载源自 `scripts/entity_aliases.py` 与章丘专名库的 Whisper `hotwords` 及 `initial_prompt` 执行转写与留痕同音校对（原始识别文本保留在 `raw_text`）；对 `is_image_note` 图文轮播配乐或纯 BGM 视频强制隔离至 `bgm_raw_segments`，避免将歌曲歌词/网络热梗误入逐字稿；同步在私有区生成 `data/private/media/media_manifest.jsonl` 记录三查结论、`captured_year`、`canonical_places` 与候选条目挂接关系，并默认保持 `license="copyrighted_reference_only"` / `public_status="not_cleared"`。
 
 ## 从材料变成知识条目

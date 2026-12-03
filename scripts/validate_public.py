@@ -2,7 +2,7 @@
 """Validate public catalog and evidence references before local preview or publication."""
 import argparse
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 
@@ -65,8 +65,19 @@ def validate(catalog, content):
             if not place.get('crs') or not place.get('evidence') or not place.get('precision'):
                 errors.append(f'{eid}: coordinates lack CRS, precision or evidence')
         for asset in entry.get('assets', []):
+            if not isinstance(asset, dict):
+                errors.append(f'{eid}: asset must be an object')
+                continue
             if entry.get('status') == 'published' and asset.get('public_status') != 'approved':
                 errors.append(f'{eid}: unpublished asset in a published entry')
+            for key in ('drive_file_id', 'drive_url', 'local_path', 'local_original_path', 'original_filename', 'exif_gps_wgs84', 'access_token', 'refresh_token'):
+                if key in asset:
+                    errors.append(f'{eid}: private field in asset: {key}')
+            raw_path = asset.get('path')
+            if isinstance(raw_path, str) and raw_path.strip():
+                rel_p = PurePosixPath(raw_path.replace('\\', '/'))
+                if rel_p.is_absolute() or '..' in rel_p.parts:
+                    errors.append(f'{eid}: invalid asset path: {raw_path}')
     return errors
 
 

@@ -6,7 +6,7 @@ import argparse
 from collections import Counter
 import datetime as dt
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import sys
 import tempfile
@@ -18,6 +18,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from catalog_specs import BOOK_TITLES_SET, CANONICAL_BOOK_SLUGS  # noqa: E402
 from entity_aliases import canonicalize_places  # noqa: E402
+from manage_photos import load_approved_photo_assets_by_entry  # noqa: E402
 from places_registry import load_gazetteer_jsonl, resolve_entry_places  # noqa: E402
 from validate_collation_checklist import DRIVE_ID_RE  # noqa: E402
 from validate_public import validate as validate_public_data  # noqa: E402
@@ -232,6 +233,23 @@ def validate_entry_record(
             f"{prefix}: shard for {expected_source_id} must cite {expected_source_id} (got {sorted(cited_sids)})"
         )
 
+    assets = entry.get("assets")
+    if assets is not None:
+        if not isinstance(assets, list):
+            errors.append(f"{prefix}: assets must be a list")
+        else:
+            for a_idx, asset in enumerate(assets):
+                if not isinstance(asset, dict):
+                    errors.append(f"{prefix}: assets[{a_idx}] must be an object")
+                    continue
+                for pkey in PRIVATE_KEYS.intersection(asset.keys()):
+                    errors.append(f"{prefix}: assets[{a_idx}] contains forbidden private key '{pkey}'")
+                raw_path = asset.get("path")
+                if isinstance(raw_path, str) and raw_path.strip():
+                    rel_p = PurePosixPath(raw_path.replace("\\", "/"))
+                    if rel_p.is_absolute() or ".." in rel_p.parts:
+                        errors.append(f"{prefix}: assets[{a_idx}].path must be a safe relative path")
+
     errors.extend(_check_private_leaks(entry, prefix))
     return errors
 
@@ -399,12 +417,19 @@ def _summarize_collation_note(item: dict[str, Any], match_basis: str) -> dict[st
     return note
 
 
+def discover_default_photo_manifest(repo_root: Path) -> Path | None:
+    """Locate data/private/photos/photo_manifest.jsonl if present."""
+    candidate = repo_root / "data" / "private" / "photos" / "photo_manifest.jsonl"
+    return candidate if candidate.is_file() else None
+
+
 def enrich_entry_metadata(
     entry: dict[str, Any],
     *,
     keep_anchors: bool = False,
     collation_index: dict[str, Any] | None = None,
     gazetteer_overrides: dict[str, dict[str, Any]] | list[dict[str, Any]] | None = None,
+    photo_assets_by_entry: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     cleaned = strip_internal_citation_fields(entry, keep_anchors=keep_anchors)
 
@@ -466,6 +491,25 @@ def enrich_entry_metadata(
                 _summarize_collation_note(it, basis) for _, basis, it in ordered
             ]
 
+    if photo_assets_by_entry:
+        eid = str(cleaned.get("entry_id") or "")
+        extra_assets = photo_assets_by_entry.get(eid) or []
+        if extra_assets:
+            existing_assets = [dict(a) for a in (cleaned.get("assets") or []) if isinstance(a, dict)]
+            seen_aids = {str(a.get("asset_id")) for a in existing_assets if a.get("asset_id")}
+            seen_paths = {str(a.get("path")) for a in existing_assets if a.get("path")}
+            for asset in extra_assets:
+                aid = str(asset.get("asset_id") or "")
+                apath = str(asset.get("path") or "")
+                if (aid and aid in seen_aids) or (apath and apath in seen_paths):
+                    continue
+                existing_assets.append(dict(asset))
+                if aid:
+                    seen_aids.add(aid)
+                if apath:
+                    seen_paths.add(apath)
+            cleaned["assets"] = existing_assets
+
     return cleaned
 
 
@@ -511,6 +555,8 @@ def merge_shards(
     collation_jsonl: Path | None = None,
     gazetteer_path: Path | None = None,
     gazetteer_overrides: dict[str, dict[str, Any]] | list[dict[str, Any]] | None = None,
+    photo_manifest_path: Path | None = None,
+    site_dir: Path | None = None,
     require_anchors: bool = False,
     keep_anchors: bool = False,
 ) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
@@ -523,6 +569,10 @@ def merge_shards(
     resolved_gazetteer = gazetteer_overrides
     if resolved_gazetteer is None and gazetteer_path is not None and gazetteer_path.is_file():
         resolved_gazetteer = load_gazetteer_jsonl(gazetteer_path)
+    photo_assets_by_entry = load_approved_photo_assets_by_entry(
+        photo_manifest_path,
+        site_dir=site_dir,
+    )
     pages_cache: dict[str, dict[int, str]] = {}
     errors: list[str] = []
     merged_entries: list[dict[str, Any]] = []
@@ -554,6 +604,7 @@ def merge_shards(
                     keep_anchors=keep_anchors,
                     collation_index=collation_index,
                     gazetteer_overrides=resolved_gazetteer,
+                    photo_assets_by_entry=photo_assets_by_entry,
                 )
             )
             for cit in entry.get("citations", []):
@@ -594,6 +645,7 @@ def merge_shards(
                     keep_anchors=keep_anchors,
                     collation_index=collation_index,
                     gazetteer_overrides=resolved_gazetteer,
+                    photo_assets_by_entry=photo_assets_by_entry,
                 )
             )
             for cit in entry.get("citations", []):
@@ -618,6 +670,17 @@ def merge_shards(
         for e in merged_entries
         if any(isinstance(p, dict) and p.get("coordinates") is not None for p in (e.get("places") or []))
     )
+    entries_with_assets = sum(
+        1
+        for e in merged_entries
+        if any(isinstance(a, dict) and a.get("public_status") == "approved" for a in (e.get("assets") or []))
+    )
+    approved_assets_attached = sum(
+        1
+        for e in merged_entries
+        for a in (e.get("assets") or [])
+        if isinstance(a, dict) and a.get("public_status") == "approved"
+    )
     stats = {
         "total_entries": len(merged_entries),
         "shard_files_count": len(files_to_read),
@@ -629,6 +692,8 @@ def merge_shards(
         "unique_canonical_places": len(
             {p for e in merged_entries for p in (e.get("canonical_places") or [])}
         ),
+        "entries_with_assets": entries_with_assets,
+        "approved_assets_attached": approved_assets_attached,
         "citations_by_source": dict(sorted(per_source_counts.items())),
     }
     return payload, errors, stats
@@ -749,6 +814,17 @@ def main() -> int:
         help="Disable automatic collation_notes attachment during shard merge",
     )
     parser.add_argument(
+        "--photo-manifest",
+        type=Path,
+        default=None,
+        help="Optional photo_manifest.jsonl path (auto-detected from data/private/photos if omitted)",
+    )
+    parser.add_argument(
+        "--no-photos",
+        action="store_true",
+        help="Disable automatic approved photo asset injection during shard merge",
+    )
+    parser.add_argument(
         "--require-anchors",
         action="store_true",
         help="Require every shard citation to include a verbatim anchor verified against full.md",
@@ -807,6 +883,10 @@ def main() -> int:
     if not args.no_collation and not args.validate_shard:
         collation_path = args.collation_jsonl or discover_default_collation_jsonl(SCRIPT_DIR.parent)
 
+    photo_manifest_path: Path | None = None
+    if not args.no_photos and not args.validate_shard:
+        photo_manifest_path = args.photo_manifest or discover_default_photo_manifest(SCRIPT_DIR.parent)
+
     catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
     payload, errors, stats = merge_shards(
         catalog=catalog,
@@ -816,6 +896,8 @@ def main() -> int:
         parsed_root=args.parsed_root,
         collation_jsonl=collation_path,
         gazetteer_path=args.gazetteer,
+        photo_manifest_path=photo_manifest_path,
+        site_dir=SCRIPT_DIR.parent / "site",
         require_anchors=args.require_anchors,
         keep_anchors=args.keep_anchors,
     )
@@ -837,6 +919,7 @@ def main() -> int:
         f"covering {stats['sources_covered']} source(s) "
         f"(geocoded: {stats['entries_with_coordinates']}/{stats['total_entries']} across "
         f"{stats['unique_geocoded_places']} places, collation-linked: {stats['entries_with_collation_notes']}, "
+        f"approved photos: {stats['approved_assets_attached']} on {stats['entries_with_assets']} entries, "
         f"canonical places: {stats['unique_canonical_places']}) -> {args.output}"
     )
     return 0

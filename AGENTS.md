@@ -10,6 +10,7 @@
 
 ## 工作区 Skill 与标准工具路由（必循）
 - **新书入库 / 高清重刷 / 知识卡抽取 / 校勘同步**：先读 `.agents/skills/zhangqiu-book-ingest/SKILL.md`。
+- **一手老照片与自有实景图库收集、考证、授权与挂接**：先读 `.agents/skills/zhangqiu-photo-archive/SKILL.md`。
 - **基于语料写文章 / 村镇小传 / 考据小品 / 讲义**：先读 `.agents/skills/zhangqiu-topic-writing/SKILL.md`。
 - **目录同步**：新增卷次一律只在单一事实源 `scripts/catalog_specs.py`（`BOOK_CATALOG_SPECS`，含已证实的 `publication_year` 或 `None`）登记，`sync_mineru_to_local.py` 与 `validate_collation_checklist.py` 自动复用；运行 `scripts/sync_mineru_to_local.py` 单次批量同步（默认保护本地非空 `entries.local.json`，勿随意传 `--overwrite-entries`）。
 - **两层知识卡（Tier 1 / Tier 2）**：严禁手改 `site/data/entries.local.json`，Tier 1 一律写单书分片 `data/private/shards/ZQ-Sxxx.entries.jsonl` 并跑 `scripts/merge_entry_shards.py --require-anchors`（自动经 `scripts/entity_aliases.py` 归并地名别名并挂接高信噪比 `collation_notes`）；Tier 2 跨卷策展总条目存于 `data/private/curated/canonical_entries.jsonl`，经 `scripts/curate_canonical_entries.py` 发现聚簇/生成草稿，并仅把 `published` + `reviewed` 条目编译至 `site/data/entries.json`（见 `docs/DATA_MODEL.md`）。

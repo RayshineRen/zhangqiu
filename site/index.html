@@ -216,7 +216,7 @@
       <div class="page-width view-intro"><p class="eyebrow"><span class="tiny-line"></span>地方故事 · 有迹可循</p><h1>家乡的故事，<br><span>值得认真讲。</span></h1><p>从一条地名、一处遗址、一段口述，读懂更具体的章丘。</p></div>
       <section class="page-width story-section" aria-label="故事列表">
         <p id="story-mode-notice" class="story-mode-notice" hidden>本地整理草稿可供阅读，内容与引用仍待复核，不计入已核验故事。草稿坐标在地图中以虚线光环标示“待复核”。</p>
-        <div class="story-controls"><label class="search-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 5 5"></path></svg><input id="story-search" type="search" placeholder="搜索故事、人物、村镇或关键词" aria-label="搜索故事"></label><div class="story-filter-row"><label class="select-label">记录性质<select id="story-record-type"><option value="all">全部性质</option><option value="historical_record">史料记载</option><option value="oral_history">口述回忆</option><option value="folklore">民间传说</option></select></label><label class="select-label">资料来源<select id="story-source"><option value="all">全部来源</option></select></label><label class="select-label">时间范围<select id="story-period"><option value="all">全部时间</option><option value="ancient">公元前</option><option value="imperial">公元 1—1911 年</option><option value="modern">1912 年以后</option><option value="unknown">年代待考</option></select></label><span id="story-result-count" class="result-count" aria-live="polite"></span></div></div>
+        <div class="story-controls"><label class="search-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 5 5"></path></svg><input id="story-search" type="search" placeholder="搜索故事、人物、村镇或关键词" aria-label="搜索故事"></label><div class="story-filter-row"><label class="select-label">记录性质<select id="story-record-type"><option value="all">全部性质</option><option value="historical_record">史料记载</option><option value="oral_history">口述回忆</option><option value="folklore">民间传说</option></select></label><label class="select-label">资料来源<select id="story-source"><option value="all">全部来源</option></select></label><label class="select-label">时间范围<select id="story-period"><option value="all">全部时间</option><option value="ancient">公元前</option><option value="imperial">公元 1—1911 年</option><option value="modern">1912 年以后</option><option value="unknown">年代待考</option></select></label><label id="story-photos-filter-wrap" class="photo-filter-toggle" hidden><input id="story-only-photos" type="checkbox"><span id="story-photos-filter-label">仅看含实景图</span></label><span id="story-result-count" class="result-count" aria-live="polite"></span></div></div>
         <div id="story-list" class="story-grid"></div>
         <div id="story-empty" class="empty-state story-empty"><span class="empty-book" aria-hidden="true">书</span><p class="eyebrow">A PLACE FOR LOCAL STORIES</p><h2>故事尚在书页间，<br>这里等待下一篇。</h2><p>当前没有已发布的故事。<br>经过复核、有明确来源的内容，将在这里与读者相见。</p><a class="primary-button" href="#sources">走进资料书房 <span>↗</span></a></div>
       </section>
@@ -296,6 +296,33 @@
       <button type="button" id="share-download-btn" class="primary-button">下载 PNG 图片 <span>↓</span></button>
       <button type="button" id="share-copy-text-btn" class="secondary-button">复制带出处摘要</button>
     </div>
+  </dialog>
+
+  <dialog id="photo-lightbox" class="detail-dialog photo-lightbox" aria-labelledby="photo-lightbox-title">
+    <button class="dialog-close" id="close-photo-lightbox" aria-label="关闭大图预览">×</button>
+    <figure class="photo-lightbox-figure">
+      <img id="photo-lightbox-img" src="" alt="">
+      <figcaption class="photo-lightbox-caption">
+        <div class="photo-lightbox-head">
+          <span id="photo-lightbox-eyebrow" class="eyebrow"></span>
+          <span id="photo-lightbox-license" class="photo-license-tag"></span>
+        </div>
+        <h3 id="photo-lightbox-title"></h3>
+        <p id="photo-lightbox-desc"></p>
+        <div class="photo-lightbox-meta">
+          <span id="photo-lightbox-attr"></span>
+          <span id="photo-lightbox-id"></span>
+        </div>
+        <div id="photo-lightbox-footer" class="photo-lightbox-footer" hidden>
+          <div id="photo-lightbox-nav" class="photo-lightbox-nav" hidden>
+            <button type="button" id="photo-lightbox-prev" class="secondary-button">← 上一张</button>
+            <span id="photo-lightbox-counter" class="photo-lightbox-counter"></span>
+            <button type="button" id="photo-lightbox-next" class="secondary-button">下一张 →</button>
+          </div>
+          <button type="button" id="photo-lightbox-story-btn" class="text-button" hidden>查看关联文献条目 ↗</button>
+        </div>
+      </figcaption>
+    </figure>
   </dialog>
 
   <div id="site-toast" class="site-toast" role="status" aria-live="polite" hidden></div>

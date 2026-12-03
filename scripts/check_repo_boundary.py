@@ -37,6 +37,16 @@ FORBIDDEN_SUFFIXES = (
     ".sqlite",
     ".sqlite3",
     ".local.json",
+    ".dng",
+    ".cr2",
+    ".cr3",
+    ".nef",
+    ".arw",
+    ".heic",
+    ".heif",
+    ".psd",
+    ".tif",
+    ".tiff",
 )
 FORBIDDEN_TEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("private ebook source marker", re.compile(r"\b(?:z-library\.sk|1lib\.sk|z-lib\.sk)\b", re.IGNORECASE)),

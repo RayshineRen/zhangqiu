@@ -1,0 +1,274 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/RayshineRen/zhangqiu/schemas/photo_manifest.schema.json",
+  "title": "AI Zhangqiu Private Photo Asset Manifest Record",
+  "description": "Schema for each line of data/private/photos/photo_manifest.jsonl (private single source of truth; only sanitized approved projections enter entry.assets[]).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "asset_id",
+    "original_sha256",
+    "source_origin",
+    "original_filename",
+    "side",
+    "roles",
+    "public_status",
+    "reviewed_by_user",
+    "license",
+    "attribution",
+    "place_names",
+    "canonical_places",
+    "candidate_entry_ids",
+    "linked_entry_ids",
+    "uncertainties"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "asset_id": {
+      "type": "string",
+      "pattern": "^ZQ-IMG-\\d{4,}$"
+    },
+    "original_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "dhash": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "near_duplicate_of": {
+      "type": ["string", "null"],
+      "pattern": "^ZQ-IMG-\\d{4,}$"
+    },
+    "source_origin": {
+      "type": "string",
+      "enum": ["local", "gdrive", "google_photos_takeout"]
+    },
+    "source_root": {
+      "type": ["string", "null"]
+    },
+    "source_rel_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "original_filename": {
+      "type": "string",
+      "minLength": 1
+    },
+    "duplicate_rel_paths": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "local_original_path": {
+      "type": ["string", "null"]
+    },
+    "proxy_path": {
+      "type": ["string", "null"]
+    },
+    "file_size_bytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "mime_type": {
+      "type": ["string", "null"]
+    },
+    "original_width": {
+      "type": ["integer", "null"],
+      "minimum": 1
+    },
+    "original_height": {
+      "type": ["integer", "null"],
+      "minimum": 1
+    },
+    "exif_datetime": {
+      "type": ["string", "null"]
+    },
+    "exif_camera": {
+      "type": ["string", "null"]
+    },
+    "exif_orientation": {
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "maximum": 8
+    },
+    "exif_gps_wgs84": {
+      "type": ["array", "null"],
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "type": "number" }
+    },
+    "takeout_metadata": {
+      "type": ["object", "null"]
+    },
+    "side": {
+      "type": "string",
+      "enum": ["single", "front", "back", "album_page"]
+    },
+    "paired_asset_id": {
+      "type": ["string", "null"],
+      "pattern": "^ZQ-IMG-\\d{4,}$"
+    },
+    "pair_confidence": {
+      "type": ["string", "null"],
+      "enum": ["filename", "timestamp_hint", "visual_verified", null]
+    },
+    "back_inscription_ocr": {
+      "type": ["string", "null"]
+    },
+    "title": {
+      "type": ["string", "null"]
+    },
+    "caption": {
+      "type": ["string", "null"]
+    },
+    "roles": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": [
+          "historical_photo",
+          "field_photo",
+          "heritage_photo",
+          "folklore_photo",
+          "streetscape",
+          "architecture",
+          "landscape",
+          "document_scan",
+          "photo_back_note"
+        ]
+      }
+    },
+    "captured_year": {
+      "type": ["integer", "null"],
+      "minimum": 1840,
+      "maximum": 2100
+    },
+    "time_label": {
+      "type": ["string", "null"]
+    },
+    "time_basis": {
+      "type": "string",
+      "enum": [
+        "exif",
+        "takeout_metadata",
+        "back_inscription",
+        "signage_corpus_inference",
+        "user_confirmed",
+        "unknown"
+      ]
+    },
+    "place_names": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "canonical_places": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "place_id": {
+      "type": ["string", "null"],
+      "pattern": "^zq-place-[a-z0-9-]+$"
+    },
+    "place_name": {
+      "type": ["string", "null"]
+    },
+    "coordinates_wgs84": {
+      "type": ["array", "null"],
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "type": "number" }
+    },
+    "coord_source": {
+      "type": ["string", "null"],
+      "enum": ["exif_gps_unverified", "takeout_gps_unverified", "places_registry", "user_confirmed", null]
+    },
+    "coord_precision": {
+      "type": ["string", "null"],
+      "enum": ["exact_site", "village_center", "township_center", "approximate_area", null]
+    },
+    "visible_text_ocr": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "visual_clues": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "corpus_clues": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "has_identifiable_portraits": {
+      "type": "boolean"
+    },
+    "public_status_suggestion": {
+      "type": "string",
+      "enum": ["not_cleared", "approved", "rejected"]
+    },
+    "public_status": {
+      "type": "string",
+      "enum": ["not_cleared", "approved", "rejected"]
+    },
+    "reviewed_by_user": {
+      "type": "boolean"
+    },
+    "reviewed_at": {
+      "type": ["string", "null"]
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1
+    },
+    "attribution": {
+      "type": "string",
+      "minLength": 1
+    },
+    "candidate_entry_ids": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "linked_entry_ids": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "uncertainties": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "notes": {
+      "type": ["string", "null"]
+    },
+    "web_asset_path": {
+      "type": ["string", "null"],
+      "pattern": "^assets/photos/ZQ-IMG-\\d{4,}\\.webp$"
+    },
+    "web_asset_sha256": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "web_asset_bytes": {
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "maximum": 524288
+    },
+    "web_width": {
+      "type": ["integer", "null"],
+      "minimum": 1
+    },
+    "web_height": {
+      "type": ["integer", "null"],
+      "minimum": 1
+    },
+    "created_at": {
+      "type": "string"
+    },
+    "updated_at": {
+      "type": "string"
+    }
+  }
+}

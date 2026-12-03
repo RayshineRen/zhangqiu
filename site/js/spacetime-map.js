@@ -1035,7 +1035,15 @@
       .map(place => {
         const aliases = (place.aliases || []).slice(0, 3).join(" / ");
         const sub = [place.township, aliases, place.isDraft ? "草稿坐标 · 待复核" : "已核验坐标"].filter(Boolean).join(" · ");
-        return `<button type="button" class="place-card-btn${mapState.selectedKey === place.place_id ? " is-active" : ""}" data-select-place="${esc(place.place_id)}"><div class="place-card-head"><strong>${esc(place.name)}</strong><span class="place-card-count">${place.entries.length} 条文献</span></div><p class="place-card-sub">${esc(sub || "点击查看定位与文献")}</p></button>`;
+        const photoKeys = new Set();
+        (place.entries || []).forEach(entry => {
+          (app?.approvedAssets ? app.approvedAssets(entry) : []).forEach(photo => {
+            const k = photo.asset_id || photo.path;
+            if (k) photoKeys.add(k);
+          });
+        });
+        const photoSuffix = photoKeys.size ? ` · ${photoKeys.size} 张图` : "";
+        return `<button type="button" class="place-card-btn${mapState.selectedKey === place.place_id ? " is-active" : ""}" data-select-place="${esc(place.place_id)}"><div class="place-card-head"><strong>${esc(place.name)}</strong><span class="place-card-count">${place.entries.length} 条文献${photoSuffix}</span></div><p class="place-card-sub">${esc(sub || "点击查看定位与文献")}</p></button>`;
       })
       .join("");
   }
@@ -1097,7 +1105,18 @@
     info.precisionLabel = PRECISION_LABELS[info.precision] || info.precision;
 
     const matchedStories = findEntriesForFeature(info.place_id, info);
-    mapState.selectedFeature = { info, matchedStories };
+    const app = getApp();
+    const approvedPhotos = [];
+    const seenPhotoKeys = new Set();
+    matchedStories.forEach(entry => {
+      (app?.approvedAssets ? app.approvedAssets(entry) : []).forEach(photo => {
+        const key = photo.asset_id || photo.path;
+        if (!key || seenPhotoKeys.has(key)) return;
+        seenPhotoKeys.add(key);
+        approvedPhotos.push({ ...photo, _sourceEntryId: entry.entry_id });
+      });
+    });
+    mapState.selectedFeature = { info, matchedStories, approvedPhotos };
 
     const badgeHtml = info.verified
       ? `<span class="record-badge record-historical">已核验坐标</span>`
@@ -1109,7 +1128,6 @@
       ? `${info.coordinates[0].toFixed(4)}°E, ${info.coordinates[1].toFixed(4)}°N（${esc(info.crs)}）`
       : "待核验";
 
-    const app = getApp();
     const storiesHtml = matchedStories.length
       ? matchedStories
           .slice(0, 30)
@@ -1120,6 +1138,16 @@
           })
           .join("")
       : `<p class="place-empty">${app?.localMode ? "当前时期筛选下暂无直接关联条目，可切回“全时段”或“含跨代长存遗址”查看。" : "公开模板暂无已核验文献故事（0 条）。"}</p>`;
+
+    const photosStripHtml = approvedPhotos.length
+      ? `<h4 class="inspector-section-title">实景与老照片（${approvedPhotos.length} 张）</h4><div class="inspector-photo-strip">${approvedPhotos
+          .slice(0, 12)
+          .map((photo, idx) => {
+            const yr = photo.time_label || (Number.isFinite(photo.captured_year) ? `${photo.captured_year}年` : "");
+            return `<button type="button" class="inspector-photo-thumb" data-open-inspector-photo="${idx}" title="${esc(photo.title || photo.asset_id || "查看照片")}"><img src="${esc(photo.path)}" alt="${esc(photo.title || info.name)}" loading="lazy"><span>${esc(photo.title || info.name)}${yr ? ` · ${esc(yr)}` : ""}</span></button>`;
+          })
+          .join("")}</div>`
+      : "";
 
     body.innerHTML = `
       <div class="inspector-header">
@@ -1140,6 +1168,7 @@
         <button type="button" class="secondary-button" id="inspector-share-card">生成地点卡片</button>
         <button type="button" class="primary-button" id="inspector-ask-rag">就此地循证提问 <span>↗</span></button>
       </div>
+      ${photosStripHtml}
       <h4 class="inspector-section-title">当期关联文献条目（${matchedStories.length} 条）</h4>
       <div id="place-inspector-stories">${storiesHtml}</div>
     `;
@@ -1517,6 +1546,13 @@
     byId("place-inspector-back")?.addEventListener("click", () => selectFeature(null));
 
     byId("place-inspector-body")?.addEventListener("click", event => {
+      const photoBtn = event.target.closest("[data-open-inspector-photo]");
+      if (photoBtn && mapState.selectedFeature?.approvedPhotos) {
+        const idx = Number(photoBtn.dataset.openInspectorPhoto);
+        const photos = mapState.selectedFeature.approvedPhotos;
+        if (photos[idx]) getApp()?.openPhotoLightbox?.(photos[idx], { gallery: photos, index: idx });
+        return;
+      }
       const storyBtn = event.target.closest("[data-open-story]");
       if (storyBtn) {
         getApp()?.showStory(storyBtn.dataset.openStory);

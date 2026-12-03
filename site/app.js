@@ -13,7 +13,7 @@ const DEFAULT_ERAS = [
   { era_id: "contemporary", label: "1986—今 · 撤县设市至济南章丘区", short_label: "1986-今", start_year: 1986, end_year: 2026, active_seat_place_ids: ["zq-place-mingshui", "zq-place-shuangshan"], seat_label: "明水 / 双山新城", headline: "1992年撤县设市、2016年撤市设区，焦家等新考古不断续写千年章丘。", summary: "" }
 ];
 
-const state = { catalog: null, entries: [], eras: [...DEFAULT_ERAS], category: "全部资料", query: "", view: "sources", dataLoaded: false };
+const state = { catalog: null, entries: [], eras: [...DEFAULT_ERAS], category: "全部资料", query: "", view: "sources", dataLoaded: false, activeStoryAssets: [], lightboxGallery: [], lightboxIndex: 0 };
 const views = new Set(["sources", "map", "stories", "about"]);
 const localRequested = new URLSearchParams(location.search).get("local") === "1";
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
@@ -30,6 +30,76 @@ const byId = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const countLabel = value => Number.isFinite(value) ? value.toLocaleString("zh-CN") : "待统计";
 const safeUrl = value => { try { const u = new URL(value); return ["http:", "https:"].includes(u.protocol) ? u.href : null; } catch { return null; } };
+const safeAssetPath = value => {
+  if (typeof value !== "string") return null;
+  const norm = value.trim().replace(/\\/g, "/");
+  if (!norm.startsWith("assets/") || norm.includes("..") || norm.includes(":") || norm.startsWith("//")) return null;
+  return norm;
+};
+const approvedAssets = entry => {
+  if (!entry || !Array.isArray(entry.assets)) return [];
+  return entry.assets
+    .filter(asset => asset && typeof asset === "object" && asset.public_status === "approved" && safeAssetPath(asset.path))
+    .map(asset => ({ ...asset, path: safeAssetPath(asset.path) }));
+};
+
+function renderPhotoLightboxFrame() {
+  const asset = state.lightboxGallery[state.lightboxIndex];
+  if (!asset) return false;
+  const path = safeAssetPath(asset.path);
+  if (!path) return false;
+  const img = byId("photo-lightbox-img");
+  img.src = path;
+  img.alt = asset.title || asset.caption || asset.asset_id || "章丘实景照片";
+  const timeText = asset.time_label || (Number.isFinite(asset.captured_year) ? `${asset.captured_year}年` : "年代待考");
+  const placeText = asset.place_name || "章丘";
+  byId("photo-lightbox-eyebrow").textContent = `${timeText} · ${placeText}`;
+  const licEl = byId("photo-lightbox-license");
+  licEl.textContent = asset.license || "CC BY 4.0";
+  licEl.hidden = !licEl.textContent;
+  byId("photo-lightbox-title").textContent = asset.title || "章丘实景与老照片";
+  const descEl = byId("photo-lightbox-desc");
+  descEl.textContent = asset.caption && asset.caption !== asset.title ? asset.caption : "";
+  descEl.hidden = !descEl.textContent;
+  byId("photo-lightbox-attr").textContent = asset.attribution || "";
+  byId("photo-lightbox-id").textContent = asset.asset_id ? `资产编号 ${asset.asset_id}` : "";
+
+  const total = state.lightboxGallery.length;
+  const navEl = byId("photo-lightbox-nav");
+  const counterEl = byId("photo-lightbox-counter");
+  const storyBtn = byId("photo-lightbox-story-btn");
+  const footerEl = byId("photo-lightbox-footer");
+  const showNav = total > 1;
+  const showStoryBtn = Boolean(asset._sourceEntryId && !byId("story-dialog")?.open);
+  if (navEl) navEl.hidden = !showNav;
+  if (counterEl && showNav) counterEl.textContent = `${state.lightboxIndex + 1} / ${total}`;
+  if (storyBtn) {
+    storyBtn.hidden = !showStoryBtn;
+    storyBtn.dataset.jumpLightboxStory = showStoryBtn ? asset._sourceEntryId : "";
+  }
+  if (footerEl) footerEl.hidden = !showNav && !showStoryBtn;
+  return true;
+}
+
+function stepPhotoLightbox(delta) {
+  const total = state.lightboxGallery.length;
+  if (total <= 1) return;
+  state.lightboxIndex = (state.lightboxIndex + delta + total) % total;
+  renderPhotoLightboxFrame();
+}
+
+function openPhotoLightbox(asset, options = {}) {
+  const dialog = byId("photo-lightbox");
+  if (!dialog || !asset) return;
+  const rawGallery = Array.isArray(options.gallery) && options.gallery.length ? options.gallery : [asset];
+  const validGallery = rawGallery.filter(item => item && safeAssetPath(item.path));
+  if (!validGallery.length) return;
+  const idx = Number.isInteger(options.index) && options.index >= 0 && options.index < validGallery.length ? options.index : 0;
+  state.lightboxGallery = validGallery;
+  state.lightboxIndex = idx;
+  if (!renderPhotoLightboxFrame()) return;
+  if (!dialog.open) dialog.showModal();
+}
 
 let toastTimer = null;
 let pendingHashStory = null;
@@ -309,19 +379,33 @@ function renderStories() {
   const period = byId("story-period").value;
   const recordFilter = byId("story-record-type")?.value || "all";
   const sourceFilter = byId("story-source")?.value || "all";
+  const onlyPhotosEl = byId("story-only-photos");
+  const onlyPhotos = Boolean(onlyPhotosEl?.checked);
   const visible = visibleStoryEntries();
+  const totalWithPhotos = visible.filter(e => approvedAssets(e).length > 0).length;
+  const photosWrap = byId("story-photos-filter-wrap");
+  if (photosWrap) {
+    photosWrap.hidden = totalWithPhotos === 0;
+    const labelEl = byId("story-photos-filter-label");
+    if (labelEl) labelEl.textContent = `仅看含实景图（${totalWithPhotos}）`;
+  }
   byId("story-mode-notice").hidden = !localMode;
   const entries = visible.filter(entry => {
     const text = [entry.title, entry.summary, entry.type, ...(entry.tags || []), ...(entry.place_names || []), ...(entry.canonical_places || []), ...(entry.search_aliases || [])].join(" ").toLowerCase();
     const matchesPeriod = matchesStoryPeriod(entry, period);
     const matchesRecord = recordFilter === "all" || (entry.record_type || "historical_record") === recordFilter;
     const matchesSource = sourceFilter === "all" || (entry.citations || []).some(c => c.source_id === sourceFilter);
-    return matchesPeriod && matchesRecord && matchesSource && (!query || text.includes(query));
+    const matchesPhoto = !onlyPhotos || approvedAssets(entry).length > 0;
+    return matchesPeriod && matchesRecord && matchesSource && matchesPhoto && (!query || text.includes(query));
   });
   const countEl = byId("story-result-count");
   if (countEl) countEl.textContent = visible.length ? `显示 ${entries.length} / ${visible.length} 条` : "";
   byId("story-empty").hidden = entries.length > 0;
-  byId("story-list").innerHTML = entries.map(entry => `<article class="story-card"><div class="badge-row">${recordTypeBadge(entry.record_type)}${collationBadge(entry)}${isLocalDraft(entry) ? `<span class="draft-badge">整理草稿 · 待复核</span>` : ""}</div><p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h3>${esc(entry.title)}</h3><p>${esc(entry.summary)}</p><button class="text-button" type="button" data-story="${esc(entry.entry_id)}">${isLocalDraft(entry) ? "阅读草稿与出处" : "阅读故事与出处"} ↗</button></article>`).join("");
+  byId("story-list").innerHTML = entries.map(entry => {
+    const photoCount = approvedAssets(entry).length;
+    const photoBadge = photoCount ? `<span class="photo-count-badge">实景图 · ${photoCount}</span>` : "";
+    return `<article class="story-card"><div class="badge-row">${recordTypeBadge(entry.record_type)}${collationBadge(entry)}${photoBadge}${isLocalDraft(entry) ? `<span class="draft-badge">整理草稿 · 待复核</span>` : ""}</div><p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h3>${esc(entry.title)}</h3><p>${esc(entry.summary)}</p><button class="text-button" type="button" data-story="${esc(entry.entry_id)}">${isLocalDraft(entry) ? "阅读草稿与出处" : "阅读故事与出处"} ↗</button></article>`;
+  }).join("");
   if (!entries.length && visible.length) {
     byId("story-empty").querySelector("h2").textContent = "这个范围内，暂时没有故事。";
     byId("story-empty").querySelector("p:not(.eyebrow)").textContent = "调整关键词或时间范围，再试一次。";
@@ -354,9 +438,19 @@ function showStory(entryId) {
     placesLine = `<div class="card-tags">${entry.place_names.map(p => `<span>📍 ${esc(p)}</span>`).join("")}</div>`;
   }
 
+  const photos = approvedAssets(entry);
+  state.activeStoryAssets = photos;
+  const photosBlock = photos.length
+    ? `<section class="story-photo-gallery" aria-label="实景与老照片"><h3>实景与老照片（${photos.length}）</h3><div class="story-photo-grid">${photos.map((photo, idx) => {
+        const pTime = photo.time_label || (Number.isFinite(photo.captured_year) ? `${photo.captured_year}年` : "");
+        const pMeta = [pTime, photo.license].filter(Boolean).join(" · ");
+        return `<figure class="story-photo-card"><button type="button" class="story-photo-trigger" data-open-photo-idx="${idx}" aria-label="放大查看 ${esc(photo.title || photo.asset_id || "照片")}"><img src="${esc(photo.path)}" alt="${esc(photo.title || photo.caption || "章丘实景照片")}" loading="lazy"></button><figcaption><strong>${esc(photo.title || photo.asset_id || "实景照片")}</strong>${photo.caption && photo.caption !== photo.title ? `<p>${esc(photo.caption)}</p>` : ""}<small>${esc(pMeta)}${photo.attribution ? `${pMeta ? " · " : ""}${esc(photo.attribution)}` : ""}</small></figcaption></figure>`;
+      }).join("")}</div></section>`
+    : "";
+
   const actionBar = `<div class="story-action-bar"><button type="button" class="secondary-button" data-copy-story-link="${esc(entry.entry_id)}">复制本条链接</button><button type="button" class="secondary-button" data-copy-story-summary="${esc(entry.entry_id)}">复制带出处摘要</button><button type="button" class="primary-button" style="margin-top:0;min-height:36px;padding:7px 14px;gap:8px;" data-share-story="${esc(entry.entry_id)}">生成分享卡片 <span>↗</span></button></div>`;
 
-  byId("story-dialog-body").innerHTML = `<div class="badge-row">${recordTypeBadge(entry.record_type)}${collationBadge(entry)}${draft ? `<span class="draft-badge">整理草稿 · 待复核</span>` : ""}</div><p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h2 id="story-detail-title">${esc(entry.title)}</h2>${placesLine}${draft ? `<p class="detail-warning">仅供本地阅读与整理。来源抽样检查不等于内容已完整复核，这条草稿尚未发布。</p>` : ""}<div class="detail-story-body">${esc(entry.body || entry.summary || "")}</div>${actionBar}<h3>资料出处</h3><ul class="citation-list">${citations}</ul>${collationBlock}${uncertainties.length ? `<h3>仍需复核的地方</h3><ul class="citation-list">${uncertainties.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}<small class="detail-id">条目编号 ${esc(entry.entry_id)}</small>`;
+  byId("story-dialog-body").innerHTML = `<div class="badge-row">${recordTypeBadge(entry.record_type)}${collationBadge(entry)}${draft ? `<span class="draft-badge">整理草稿 · 待复核</span>` : ""}</div><p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h2 id="story-detail-title">${esc(entry.title)}</h2>${placesLine}${draft ? `<p class="detail-warning">仅供本地阅读与整理。来源抽样检查不等于内容已完整复核，这条草稿尚未发布。</p>` : ""}<div class="detail-story-body">${esc(entry.body || entry.summary || "")}</div>${photosBlock}${actionBar}<h3>资料出处</h3><ul class="citation-list">${citations}</ul>${collationBlock}${uncertainties.length ? `<h3>仍需复核的地方</h3><ul class="citation-list">${uncertainties.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}<small class="detail-id">条目编号 ${esc(entry.entry_id)}</small>`;
   const dialog = byId("story-dialog");
   if (!dialog.open) dialog.showModal();
 }
@@ -368,6 +462,7 @@ function applyRouteFiltersFromHash() {
     const era = params.get("era");
     const source = params.get("source");
     const record = params.get("record");
+    const photosOnly = params.get("photos");
     const story = params.get("story");
     if (q !== null) byId("story-search").value = q;
     if (era) {
@@ -380,6 +475,9 @@ function applyRouteFiltersFromHash() {
     }
     if (record && byId("story-record-type") && [...byId("story-record-type").options].some(o => o.value === record)) {
       byId("story-record-type").value = record;
+    }
+    if (byId("story-only-photos") && photosOnly !== null) {
+      byId("story-only-photos").checked = photosOnly === "1";
     }
     if (story) {
       if (state.dataLoaded) showStory(story);
@@ -401,10 +499,12 @@ function syncStoriesHash() {
   const period = byId("story-period").value;
   const source = byId("story-source")?.value || "all";
   const record = byId("story-record-type")?.value || "all";
+  const onlyPhotos = Boolean(byId("story-only-photos")?.checked);
   if (q) params.q = q;
   if (period && period.startsWith("era:")) params.era = period.slice(4);
   if (source !== "all") params.source = source;
   if (record !== "all") params.record = record;
+  if (onlyPhotos) params.photos = "1";
   updateHash("stories", params, true);
 }
 
@@ -448,6 +548,8 @@ window.ZhangqiuApp = {
   visibleStoryEntries,
   showSource,
   showStory,
+  approvedAssets,
+  openPhotoLightbox,
   updateHash,
   copyText,
   showToast
@@ -460,11 +562,21 @@ byId("source-grid").addEventListener("click", event => { const button = event.ta
 byId("story-list").addEventListener("click", event => { const button = event.target.closest("[data-story]"); if (button) showStory(button.dataset.story); });
 byId("close-dialog").addEventListener("click", () => byId("source-dialog").close());
 byId("close-story-dialog").addEventListener("click", () => byId("story-dialog").close());
-["source-dialog", "story-dialog"].forEach(id => byId(id).addEventListener("click", event => { if (event.target === byId(id)) { const rect = byId(id).getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) byId(id).close(); } }));
+byId("close-photo-lightbox")?.addEventListener("click", () => byId("photo-lightbox")?.close());
+["source-dialog", "story-dialog", "photo-lightbox"].forEach(id => byId(id)?.addEventListener("click", event => { if (event.target === byId(id)) { const rect = byId(id).getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) byId(id).close(); } }));
 byId("story-search").addEventListener("input", () => { renderStories(); syncStoriesHash(); });
 byId("story-period").addEventListener("change", () => { renderStories(); syncStoriesHash(); });
 byId("story-record-type")?.addEventListener("change", () => { renderStories(); syncStoriesHash(); });
 byId("story-source")?.addEventListener("change", () => { renderStories(); syncStoriesHash(); });
+byId("story-only-photos")?.addEventListener("change", () => { renderStories(); syncStoriesHash(); });
+byId("photo-lightbox-prev")?.addEventListener("click", () => stepPhotoLightbox(-1));
+byId("photo-lightbox-next")?.addEventListener("click", () => stepPhotoLightbox(1));
+byId("photo-lightbox-story-btn")?.addEventListener("click", event => {
+  const eid = event.currentTarget.dataset.jumpLightboxStory;
+  if (!eid) return;
+  byId("photo-lightbox")?.close();
+  showStory(eid);
+});
 
 byId("dialog-body").addEventListener("click", event => {
   const btn = event.target.closest("[data-jump-source]");
@@ -481,6 +593,14 @@ byId("dialog-body").addEventListener("click", event => {
 });
 
 byId("story-dialog-body").addEventListener("click", event => {
+  const photoBtn = event.target.closest("[data-open-photo-idx]");
+  if (photoBtn) {
+    const idx = Number(photoBtn.dataset.openPhotoIdx);
+    if (Number.isInteger(idx) && state.activeStoryAssets[idx]) {
+      openPhotoLightbox(state.activeStoryAssets[idx], { gallery: state.activeStoryAssets, index: idx });
+    }
+    return;
+  }
   const copyLinkBtn = event.target.closest("[data-copy-story-link]");
   if (copyLinkBtn) {
     const eid = copyLinkBtn.dataset.copyStoryLink;
@@ -509,7 +629,13 @@ byId("story-dialog-body").addEventListener("click", event => {
 });
 
 byId("retry-load").addEventListener("click", loadData);
-document.addEventListener("keydown", event => { if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) && !document.querySelector("dialog[open]")) { event.preventDefault(); location.hash = "sources"; route(); byId("source-search").focus(); } });
+document.addEventListener("keydown", event => {
+  if (byId("photo-lightbox")?.open) {
+    if (event.key === "ArrowLeft") { event.preventDefault(); stepPhotoLightbox(-1); return; }
+    if (event.key === "ArrowRight") { event.preventDefault(); stepPhotoLightbox(1); return; }
+  }
+  if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) && !document.querySelector("dialog[open]")) { event.preventDefault(); location.hash = "sources"; route(); byId("source-search").focus(); }
+});
 window.addEventListener("hashchange", route);
 
 window.ZhangqiuSpacetimeMap?.init?.();

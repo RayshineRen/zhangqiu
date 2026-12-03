@@ -6,7 +6,7 @@ import argparse
 from collections import Counter, defaultdict
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import sys
 import tempfile
@@ -280,6 +280,19 @@ def scaffold_canonical_entry(
         )
         body_lines.append(f"{idx}. [{e.get('entry_id')}] {e.get('title')}（{c_refs}）：{e.get('summary')}")
 
+    inherited_assets: list[dict[str, Any]] = []
+    seen_asset_keys: set[str] = set()
+    for e in selected:
+        for asset in e.get("assets") or []:
+            if not isinstance(asset, dict) or asset.get("public_status") != "approved":
+                continue
+            akey = str(asset.get("asset_id") or asset.get("path") or "")
+            if akey and akey in seen_asset_keys:
+                continue
+            if akey:
+                seen_asset_keys.add(akey)
+            inherited_assets.append(dict(asset))
+
     canonical_id = entry_id or _slugify_ascii(topic, prefix="canonical")
     return {
         "schema_version": 1,
@@ -302,7 +315,7 @@ def scaffold_canonical_entry(
         "collation_ids": sorted(collation_ids),
         "citations": citations,
         "uncertainties": uncertainties,
-        "assets": [],
+        "assets": inherited_assets,
     }
 
 
@@ -387,6 +400,14 @@ def validate_canonical_record(entry: Any, *, line_no: int) -> list[str]:
             continue
         if entry.get("status") == "published" and asset.get("public_status") != "approved":
             errors.append(f"{prefix}: published entry cannot reference unapproved asset assets[{idx}]")
+        raw_path = asset.get("path")
+        if isinstance(raw_path, str) and raw_path.strip():
+            rel_p = PurePosixPath(raw_path.replace("\\", "/"))
+            if rel_p.is_absolute() or ".." in rel_p.parts or (
+                entry.get("status") == "published" and (not rel_p.parts or rel_p.parts[0] != "assets")
+            ):
+                errors.append(f"{prefix}: assets[{idx}].path must stay under 'assets/' (got {raw_path!r})")
+        errors.extend(_check_private_leaks(asset, f"{prefix}: assets[{idx}]"))
 
     errors.extend(_check_private_leaks(entry, prefix))
     return errors

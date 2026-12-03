@@ -1505,6 +1505,10 @@ def make_request_handler(
             ".json": "application/json; charset=utf-8",
             ".geojson": "application/geo+json; charset=utf-8",
             ".svg": "image/svg+xml",
+            ".webp": "image/webp",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".png": "image/png",
         }
 
         def __init__(self, *args: Any, **kwargs: Any) -> None:

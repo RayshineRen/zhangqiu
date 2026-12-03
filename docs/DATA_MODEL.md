@@ -14,6 +14,30 @@
 
 图片具有 `asset_id`、`sha256`、`path`、`roles` 和 `public_status`。同一图像可以出现在不同页；因此图片本体与页上出现位置分别记录。`page_scan` 不能被当成独立文物照片；透明遮罩不作为独立内容展示。
 
+对于一手老照片与自有实景拍摄图库，统一使用稳定编号 `ZQ-IMG-0001..`，私有全量台账存于被 Git 忽略的 `data/private/photos/photo_manifest.jsonl`（Schema 见 [`schemas/photo_manifest.schema.json`](../schemas/photo_manifest.schema.json)）。仅经用户确认 `public_status == "approved"` 且 `reviewed_by_user == true` 的照片，才经 `scripts/manage_photos.py export-web` 剥离全部 EXIF/GPS 并压制为 `100–250 KiB` 轻量 WebP 写入 `site/assets/photos/ZQ-IMG-xxxx.webp`，其进入 `entry.assets[]` 的公开脱敏投影字段如下：
+
+```json
+{
+  "asset_id": "ZQ-IMG-0001",
+  "sha256": "<64位导出WebP的SHA-256>",
+  "path": "assets/photos/ZQ-IMG-0001.webp",
+  "roles": ["historical_photo"],
+  "public_status": "approved",
+  "title": "照片标题",
+  "caption": "简明图注",
+  "captured_year": 1994,
+  "time_label": "1994年",
+  "place_id": "zq-place-mingshui",
+  "place_name": "明水",
+  "license": "CC BY 4.0",
+  "attribution": "摄影：rayshine / 来源：AI章丘（github.com/RayshineRen/zhangqiu）",
+  "width": 1600,
+  "height": 1067
+}
+```
+
+原始文件名、云盘路径、原始 EXIF GPS 与翻拍背面私人手写备注仅保留于私有清单，严禁投影到 `entry.assets[]` 或公开构建包中。
+
 ## 条目 Entry
 
 ```json
@@ -64,7 +88,7 @@
 - `site/data/catalog.json`：公开来源目录，本轮为空模板。真实目录为被忽略的 `catalog.local.json`，由本地模式读取。
 - `site/data/entries.json`：已进入公开站点数据层的 Tier 2 策展总条目列表；初始化为空，只由 `scripts/curate_canonical_entries.py --compile-public` 写入已核验且明确授权公开的条目。
 - `site/data/entries.local.json`：明确启用的本地模式所用的 Tier 1 私有候选条目汇总，可包含有出处的待复核草稿；不计入已核验内容，也不进入公开构建。
-- `data/private/`（含 `shards/`、`collation/`、`curated/`、`topic_packs/`）、本地 `inbox/`：被 Git 忽略的私有材料区。
+- `data/private/`（含 `shards/`、`collation/`、`curated/`、`photos/`、`topic_packs/`）、本地 `inbox/`：被 Git 忽略的私有材料区。
 
 完整 OCR 不是用于直接发布的网站内容，也不是“事实数据库”。未来问答需要检索页级证据、回答后给出处，未覆盖的问题明确说明缺少材料。
 

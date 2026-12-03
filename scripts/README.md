@@ -269,3 +269,36 @@ python3 scripts/build_topic_pack.py \
   python3 scripts/check_repo_boundary.py --staged
   python3 scripts/check_repo_boundary.py
   ```
+
+## 一手老照片与实景图库管线（`manage_photos.py`）
+
+用于从 Google Photos Takeout（目录或 `.zip`）、本地照片目录或 Google Drive 无损建档、按批考证、压制去 EXIF 轻量 WebP 并挂接到 Tier-1 / Tier-2 知识卡（原始母本与未审照片永不进入 Git）：
+
+```bash
+# 1. 无损盘点、SHA-256 去重、EXIF/Takeout/GPS 提取与纸质正反面配对
+python3 scripts/manage_photos.py scan --source "<Takeout目录或ZIP或gdrive路径>"
+
+# 2. 按 10-15 张切分待审批次并生成编号缩略图拼版（子代理 5 张/组并行看图）
+python3 scripts/manage_photos.py prepare-batch --batch-name batch-001 --batch-size 10
+
+# 3. 写入视觉 OCR 考证并结合本地 45 本语料/117 地点注册表匹配候选知识卡，输出极简核对表
+python3 scripts/manage_photos.py cross-check \
+  --findings-json data/private/photos/review_batches/batch-001_findings.json \
+  --use-corpus
+python3 scripts/manage_photos.py render-review \
+  --batch-json data/private/photos/review_batches/batch-001.json \
+  --output data/private/photos/review_batches/batch-001.md
+
+# 4. 收到用户一句话拍板后批量落盘（支持 #1/#2 序号）、导出 100-250 KiB 去 EXIF WebP 并自动注入条目库
+python3 scripts/manage_photos.py apply-review \
+  --batch-json data/private/photos/review_batches/batch-001.json \
+  --decisions-json data/private/photos/review_batches/batch-001_decisions.json
+python3 scripts/manage_photos.py export-web
+python3 scripts/merge_entry_shards.py --require-anchors --parsed-root data/private/drive_mirror/parsed
+python3 scripts/manage_photos.py sync-curated
+
+# 5. 查看入库进度、全量一致性审计与备份清单至 Google Drive
+python3 scripts/manage_photos.py status
+python3 scripts/manage_photos.py audit
+python3 scripts/manage_photos.py sync-drive --direction push
+```
