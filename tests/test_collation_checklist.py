@@ -159,6 +159,8 @@ class CollationChecklistValidatorTests(unittest.TestCase):
             "ZQ-S041": "41-jinan-kaogu-tuji",
             "ZQ-S042": "42-fengyu-qichangcheng",
             "ZQ-S043": "43-qichangcheng-manhua",
+            "ZQ-S044": "44-xiyou-bihua-dashengsi-2019",
+            "ZQ-S045": "45-dashengsi-jiulong-guanmu-2021",
         }
         for sid, slug in expected.items():
             self.assertEqual(slug, VALIDATOR.CANONICAL_BOOK_SLUGS.get(sid))

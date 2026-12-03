@@ -478,6 +478,28 @@ BOOK_CATALOG_SPECS: list[dict[str, Any]] = [
         "description": "结合文献考据与田野调查通俗阐释齐长城修筑年代、分段里程、关塞建置与齐鲁历史地理演变，为校准齐长城章丘段端点与里程口径提供依据。",
         "suggested_topics": ["齐长城修筑史", "分段里程考辨", "关塞古道", "齐鲁军事地理", "文化遗产保护"],
     },
+    {
+        "source_id": "ZQ-S044",
+        "book_slug": "44-xiyou-bihua-dashengsi-2019",
+        "title": "壁画中的西游取经人物形象演变述论——兼论济南章丘大圣寺、市中关帝庙西游取经壁画（2019）",
+        "short_title": "西游取经壁画述论（2019）",
+        "subtitle": "仝艳锋著 · 《美术与设计》2019 年第 2 期",
+        "publication_year": None,
+        "category": "文物考古",
+        "description": "仝艳锋刊于《美术与设计》2019 年第 2 期的论文，梳理西游取经壁画人物形象演变，并专论济南章丘圣井张乙郎庄大圣寺与市中区关帝庙清代壁画。",
+        "suggested_topics": ["大圣寺", "圣井", "张乙郎庄", "西游取经壁画", "清代寺观壁画"],
+    },
+    {
+        "source_id": "ZQ-S045",
+        "book_slug": "45-dashengsi-jiulong-guanmu-2021",
+        "title": "济南章丘大圣寺“九龙灌沐”壁画研究（2021）",
+        "short_title": "大圣寺九龙灌沐壁画（2021）",
+        "subtitle": "孙博奇、徐兴彬著 · 《文物鉴定与鉴赏》2021 年第 6 期（上）",
+        "publication_year": None,
+        "category": "文物考古",
+        "description": "孙博奇、徐兴彬刊于《文物鉴定与鉴赏》2021 年第 6 期（上）的论文，研究章丘圣井张乙郎村大圣寺东墙“九龙灌沐”佛传壁画的构图与画法。",
+        "suggested_topics": ["大圣寺", "九龙灌沐", "佛传壁画", "圣井", "张乙郎庄"],
+    },
 ]
 
 CANONICAL_BOOK_SLUGS: dict[str, str] = {
