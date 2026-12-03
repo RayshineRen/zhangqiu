@@ -1,6 +1,6 @@
 # 章丘语料校勘原则与长期校勘清单架构
 
-本文档定义「AI 章丘」多卷地方文献语料库的**三项核心校勘原则**、**长期校勘清单（Living Collation Checklist）数据结构**、**公开仓库与私有数据平面边界**，以及后续新书目（`ZQ-S001`–`ZQ-S043+` 及未来持续入库批次）接入时的动态回访机制。
+本文档定义「AI 章丘」多卷地方文献语料库的**三项核心校勘原则**、**长期校勘清单（Living Collation Checklist）数据结构**、**公开仓库与私有数据平面边界**，以及后续新书目（`ZQ-S001`–`ZQ-S045+` 及未来持续入库批次）接入时的动态回访机制。
 
 ---
 
@@ -55,7 +55,7 @@
    - `principle` / `applicable_principles`：主控原则（`P1` / `P2` / `P3`）及共同适用原则列表。当 `principle == "P1"` 时，Schema 强制要求 `visible_mark_spec` 非空且 `disposition == "correct_with_visible_mark_after_image_check"`。
 
 2. **实体、出处与证据分层**
-   - `volumes_involved`：涉及的语料卷号列表（`ZQ-S001`..`ZQ-S999`，当前已登记 43 卷，规范 `book_slug` 由单一事实源 [`scripts/catalog_specs.py`](../scripts/catalog_specs.py) 统一维护）。
+   - `volumes_involved`：涉及的语料卷号列表（`ZQ-S001`..`ZQ-S999`，当前已登记 45 卷，规范 `book_slug` 由单一事实源 [`scripts/catalog_specs.py`](../scripts/catalog_specs.py) 统一维护）。
    - `variants`：异文或关联节点数组。每项包含 `label`、非原文照搬的分析性短摘要 `summary`、证据层级 `record_layer`（区分一手考古碑刻、官修正志档案、通史与三亲口述、民间传说 `folklore_or_legend`、二级精编索引 `secondary_digest_or_index`），以及精确到 `source_id`、`book_slug`、`source_layer` 与 1 起算 `physical_pages` 的引用列表 `citations`（未核书影前 `printed_pages` 保持 `null`）。
 
 3. **错因分类与核验状态机**

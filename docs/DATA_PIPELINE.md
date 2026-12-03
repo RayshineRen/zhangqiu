@@ -62,6 +62,8 @@
 | `ZQ-S041` | `41-jinan-kaogu-tuji` | `20261202-zhangqiu-41-jinan-kaogu-tuji` | 济南考古图记（238 页） |
 | `ZQ-S042` | `42-fengyu-qichangcheng` | `20261202-zhangqiu-42-fengyu-qichangcheng` | 风雨齐长城（224 页） |
 | `ZQ-S043` | `43-qichangcheng-manhua` | `20261202-zhangqiu-43-qichangcheng-manhua` | 齐长城漫话（120 页） |
+| `ZQ-S044` | `44-xiyou-bihua-dashengsi-2019` | `20261202-zhangqiu-44-xiyou-bihua-dashengsi-2019` | 壁画中的西游取经人物形象演变述论（大圣寺，11 页） |
+| `ZQ-S045` | `45-dashengsi-jiulong-guanmu-2021` | `20261202-zhangqiu-45-dashengsi-jiulong-guanmu-2021` | 济南章丘大圣寺“九龙灌沐”壁画研究（3 页） |
 
 ## 2. 持续投递新材料的日常流程
 

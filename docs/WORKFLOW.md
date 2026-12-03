@@ -17,7 +17,7 @@
 
 上表对应云端总线真实目录，`AI-Cloud-Hub` 数据平面权限受个人 Google 账号控制；公开 Git 仓库严禁包含 Drive ID、私有清单或整本 OCR 文本。若离线运行 `scripts/ingest_pdf.py`，生成的 `inbox/done/<source_id>/`（含 `source.json`、`pages.jsonl`、`images.zip`、`manifest.json`）同样保留原件哈希与 `ZQ-Sxxx` 映射，并通过 `sync_mineru_to_local.py` 统一接入站点原型。
 
-每个来源保留 `source_id`（`ZQ-S001..ZQ-S043+`）、`book_slug` 与总线 `item_id` 对应关系（统一登记在 `scripts/catalog_specs.py`）；原版 PDF 保留在「章丘」目录并在 `raw-pdfs/` 存有归档副本。处理状态分别由 `cloud-ops-bus` `projects/zhangqiu/INBOX.md`（解析完成 `DONE`）与本工程私有清单三态字段协同管理。
+每个来源保留 `source_id`（`ZQ-S001..ZQ-S045+`）、`book_slug` 与总线 `item_id` 对应关系（统一登记在 `scripts/catalog_specs.py`）；原版 PDF 保留在「章丘」目录并在 `raw-pdfs/` 存有归档副本。处理状态分别由 `cloud-ops-bus` `projects/zhangqiu/INBOX.md`（解析完成 `DONE`）与本工程私有清单三态字段协同管理。
 
 ## 三种状态分别记
 
