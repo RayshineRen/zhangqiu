@@ -598,6 +598,63 @@ _PLACE_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
         "齐长城东延紧邻章丘官庄东南之莱芜—博山古道要隘，章丘长城文献常并叙。",
         evidence=_WALL_EVIDENCE,
     ),
+    # --- Expanded Villages, Historic Towns & Landmarks from ZQ-S046..ZQ-S053 ---
+    _make_place(
+        "dangjia", "党家", "township", "枣园街道", 117.3950, 36.8050, "township_center",
+        "原党家乡（1995年10月撤乡设镇，后并入枣园街道）驻地，章丘西北部交通与农业重镇。",
+    ),
+    _make_place(
+        "xibajing", "西八井", "historic_village", "官庄街道", 117.6280, 36.5780, "village_center",
+        "原阎家峪乡、今官庄街道深山石头古村，存清康熙龙王庙碑与1911年修井筑桥碑。",
+    ),
+    _make_place(
+        "guojiazhuang", "郭家庄", "historic_village", "文祖街道", 117.5180, 36.5520, "village_center",
+        "文祖街道传统古村，以清道光十二年（1832年）郭云修张氏巨石牌坊著称。",
+    ),
+    _make_place(
+        "zhaizi", "寨子", "historic_village", "相公庄街道", 117.5620, 36.7720, "village_center",
+        "相公庄街道古村，章丘末代进士、近代金融商界名流张肇全故居所在。",
+    ),
+    _make_place(
+        "sangyuan", "桑园", "historic_village", "相公庄街道", 117.5480, 36.7660, "village_center",
+        "相公庄街道古村，存高18.2米千年宋槐及清代翟中策、翟登峨父子双进士故居。",
+    ),
+    _make_place(
+        "yangguanzhuang", "杨官庄", "historic_village", "普集街道", 117.6480, 36.7020, "village_center",
+        "普集街道历史古村（旧称杨廓庄/颜郭庄），清嘉庆袭家大院与袭氏族约所在。",
+    ),
+    _make_place(
+        "liutangkou", "柳塘口", "historic_village", "刁镇街道", 117.5950, 36.8920, "village_center",
+        "原辛寨镇、今刁镇街道古村（旧称九江口），存纪氏宗祠及嘉庆十年纪昀题“九两之一”牌匾。",
+    ),
+    _make_place(
+        "mingshancun", "明山村", "historic_village", "普集街道", 117.6320, 36.6620, "village_center",
+        "原名孙官庄/孙官店村，1928年中共章丘早期建党活动及抗战清算租地史迹村。",
+    ),
+    _make_place(
+        "muchangjian", "木厂涧", "landmark", "普集街道", 117.6050, 36.6480, "approximate_area",
+        "普集南部煤炭产区，1928年天源公司靴筒地煤井（章丘炭矿工会）早期工运旧址。",
+    ),
+    _make_place(
+        "changdaoguan", "常道观", "heritage_site", "埠村街道", 117.4530, 36.6310, "exact_site",
+        "埠村东鹅庄始建于元代的“倒坐观”（坐南朝北老君殿），省级重点文物保护单位。",
+        evidence=_ARCH_EVIDENCE,
+    ),
+    _make_place(
+        "mohuding", "沫湖顶", "landmark", "相公庄街道", 117.6350, 36.7850, "exact_site",
+        "长白山主峰（摩诃峰，海拔826.8米），章丘东北与邹平交界制高点。",
+        evidence=_WATER_EVIDENCE,
+    ),
+    _make_place(
+        "hujiaan", "胡家岸", "landmark", "黄河街道", 117.3450, 37.0420, "exact_site",
+        "章丘北部黄河干流胡家岸引黄闸与胡杨浮桥所在，系北境引黄灌溉与跨河通道枢纽。",
+        evidence=_WATER_EVIDENCE,
+    ),
+    _make_place(
+        "huangtuya", "黄土崖", "archaeological_site", "圣井街道", 117.3520, 36.6380, "exact_site",
+        "圣井街道南部黄土崖汉画像石墓群遗址，紧邻山后寨与危山汉墓走廊。",
+        evidence=_ARCH_EVIDENCE,
+    ),
 )
 
 PLACES_REGISTRY: dict[str, dict[str, Any]] = dict(_PLACE_SPECS)

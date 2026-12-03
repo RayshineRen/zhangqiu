@@ -62,8 +62,16 @@
 | `ZQ-S041` | `41-jinan-kaogu-tuji` | `20261202-zhangqiu-41-jinan-kaogu-tuji` | 济南考古图记（238 页） |
 | `ZQ-S042` | `42-fengyu-qichangcheng` | `20261202-zhangqiu-42-fengyu-qichangcheng` | 风雨齐长城（224 页） |
 | `ZQ-S043` | `43-qichangcheng-manhua` | `20261202-zhangqiu-43-qichangcheng-manhua` | 齐长城漫话（120 页） |
-| `ZQ-S044` | `44-xiyou-bihua-dashengsi-2019` | `20261202-zhangqiu-44-xiyou-bihua-dashengsi-2019` | 壁画中的西游取经人物形象演变述论（大圣寺，11 页） |
-| `ZQ-S045` | `45-dashengsi-jiulong-guanmu-2021` | `20261202-zhangqiu-45-dashengsi-jiulong-guanmu-2021` | 济南章丘大圣寺“九龙灌沐”壁画研究（3 页） |
+| `ZQ-S044` | `44-xiyou-bihua-dashengsi-2019` | `20261202-zhangqiu-44-xiyou-bihua-dashengsi-2019` | 壁画中的西游取经人物形象演变述论——兼论济南章丘大圣寺、市中关帝庙西游取经壁画（2019，11 页） |
+| `ZQ-S045` | `45-dashengsi-jiulong-guanmu-2021` | `20261202-zhangqiu-45-dashengsi-jiulong-guanmu-2021` | 济南章丘大圣寺“九龙灌沐”壁画研究（2021，3 页） |
+| `ZQ-S046` | `46-zhangqiu-dangshi-ziliao-01` | `20261203-zhangqiu-46-dangshi-ziliao-01` | 章丘党史资料（第1辑，1986，183 页） |
+| `ZQ-S047` | `47-zhangqiu-dangshi-ziliao-02` | `20261203-zhangqiu-47-dangshi-ziliao-02` | 章丘党史资料（第2辑，1986，179 页） |
+| `ZQ-S048` | `48-zhangqiu-dangshi-ziliao-04` | `20261203-zhangqiu-48-dangshi-ziliao-04` | 章丘党史资料（第4辑，1988，177 页） |
+| `ZQ-S049` | `49-zhangqiu-geming-douzhengshi-1927-1949` | `20261203-zhangqiu-49-geming-douzhengshi-1927-1949` | 章丘革命斗争史 1927–1949（1999，405 页） |
+| `ZQ-S050` | `50-zhangqiu-zuzhishi-1928-1987` | `20261203-zhangqiu-50-zuzhishi-1928-1987` | 中国共产党山东省章丘县组织史资料 1928–1987（1991，539 页） |
+| `ZQ-S051` | `51-zhangqiu-zonghe-guotu-guihua` | `20261203-zhangqiu-51-zonghe-guotu-guihua` | 章丘县综合国土规划（1991，91 页） |
+| `ZQ-S052` | `52-zhangqiu-shiqing-1986-1995` | `20261203-zhangqiu-52-zhangqiu-shiqing-1986-1995` | 章丘市情 1986–1995（1997，619 页） |
+| `ZQ-S053` | `53-gucunluo-li-de-jinan` | `20261203-zhangqiu-53-gucunluo-li-de-jinan` | 古村落里的济南（2017，417 页；仅抽取章丘辖区 15 村） |
 
 ## 2. 持续投递新材料的日常流程
 

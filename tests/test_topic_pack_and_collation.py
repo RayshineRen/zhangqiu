@@ -210,6 +210,67 @@ class TopicPackAndCollationIntegrationTests(unittest.TestCase):
         kept_ids = {it["id"] for it in idx["items"]}
         self.assertEqual({"ZQ-CL-EXAMPLE-001", "ZQ-CL-EXAMPLE-097"}, kept_ids)
 
+    def test_topic_pack_strips_broken_excerpt_images_and_embeds_resolved_figures(self) -> None:
+        parsed_root = self.tmpdir / "parsed"
+        book_dir = parsed_root / "02-zhangqiu-xianzhi-1992"
+        img_dir = book_dir / "images"
+        img_dir.mkdir(parents=True)
+        (img_dir / "unrelated.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+        (img_dir / "yazhuang_fig.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+        filler = "这是一段用于测试超过四百二十字符截断边界的占位史料正文。" * 25
+        (book_dir / "full.md").write_text(
+            "<!-- page: 90 -->\n"
+            "![](images/unrelated.jpg)\n"
+            "<details>\n<summary>natural_image</summary>\nnoise\n</details>\n"
+            "图1 外地石窟对比图\n\n"
+            f"{filler}\n\n"
+            "![](images/yazhuang_fig.jpg)\n"
+            "<details>\n<summary>natural_image</summary>\nnoise2\n</details>\n"
+            "图2 芽庄湖（浒山泊）古堤遗址图\n",
+            encoding="utf-8",
+        )
+        out_dir = self.tmpdir / "topic_packs"
+        out_dir.mkdir()
+        catalog = {
+            "schema_version": 1,
+            "sources": [
+                {"source_id": "ZQ-S001", "title": "示例县志", "page_count": 200, "public_fulltext": False},
+            ],
+        }
+        entries = [
+            {
+                "entry_id": "yazhuanghu-test-1",
+                "title": "芽庄湖古堤遗址记载",
+                "summary": "记载芽庄湖古堤。",
+                "type": "泉水风物",
+                "record_type": "historical_record",
+                "time_label": "清代",
+                "start_year": 1800,
+                "end_year": 1850,
+                "place_names": ["芽庄湖"],
+                "canonical_places": ["芽庄湖"],
+                "citations": [{"source_id": "ZQ-S001", "physical_page": 90}],
+                "uncertainties": ["待考"],
+            }
+        ]
+        pack_md, pack_stats = TOPIC_PACK.build_topic_pack_markdown(
+            topic="芽庄湖",
+            catalog=catalog,
+            entries=entries,
+            collation_items=[],
+            parsed_root=parsed_root,
+            include_excerpts=True,
+            output_dir=out_dir,
+        )
+        self.assertEqual(1, pack_stats["figures_included"])
+        self.assertEqual(1, pack_stats["excerpts_included"])
+        self.assertNotIn("](images/", pack_md)
+        self.assertNotIn("<details>", pack_md)
+        self.assertNotIn("unrelated.jpg", pack_md)
+        expected_rel = "../parsed/02-zhangqiu-xianzhi-1992/images/yazhuang_fig.jpg"
+        self.assertIn(f"({expected_rel})", pack_md)
+        self.assertTrue((out_dir / expected_rel).resolve().is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

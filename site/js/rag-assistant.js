@@ -88,7 +88,7 @@
     badge.textContent = "本地卡片离线检索";
     badge.classList.add("is-fallback");
     tip.hidden = false;
-    tip.innerHTML = "当前为纯静态本地预览，仅检索已合并的知识卡与校勘注记。运行 <code>python scripts/serve_local_rag.py</code> 可解锁 43 本书页级全文索引检索。";
+    tip.innerHTML = "当前为纯静态本地预览，仅检索已合并的知识卡与校勘注记。运行 <code>python scripts/serve_local_rag.py</code> 可解锁全库已解析文献页级全文索引检索。";
   }
 
   async function probeHealth(force) {

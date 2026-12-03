@@ -919,37 +919,124 @@ class LocalRagEngine:
         self.site_dir = site_dir.resolve()
         self.parsed_root = parsed_root.resolve() if parsed_root is not None else None
         self.collation_path = collation_path.resolve() if collation_path is not None else None
+        self._catalog_arg = catalog_path.resolve() if catalog_path is not None else None
+        self._entries_arg = entries_path.resolve() if entries_path is not None else None
+        self._eras_arg = eras_path.resolve() if eras_path is not None else None
+        self._use_fts = use_fts
+        self._lock = threading.RLock()
 
-        self.catalog = self._load_catalog(catalog_path)
+        self.catalog: dict[str, Any] = {"sources": []}
         self.source_titles: dict[str, str] = dict(DEFAULT_SPEC_TITLES)
         self.excluded_pages_by_source: dict[str, set[int]] = {}
-        for src in self.catalog.get("sources", []):
-            if not isinstance(src, dict):
-                continue
-            sid = src.get("source_id")
-            if not isinstance(sid, str) or not sid.strip():
-                continue
-            sid = sid.strip()
-            if src.get("title"):
-                self.source_titles[sid] = str(src["title"])
-            excl = src.get("excluded_from_knowledge_pages")
-            if isinstance(excl, list):
-                self.excluded_pages_by_source[sid] = {
-                    p for p in excl if isinstance(p, int) and not isinstance(p, bool)
-                }
-
-        self.entries: list[dict[str, Any]] = self._load_entries(entries_path)
-        self.eras: dict[str, tuple[int, int]] = self._load_eras(eras_path)
-        self.collation_items: list[dict[str, Any]] = self._load_collations(self.collation_path)
-
+        self.entries: list[dict[str, Any]] = []
+        self.eras: dict[str, tuple[int, int]] = {}
+        self.collation_items: list[dict[str, Any]] = []
         self.page_index = PageSearchIndex(use_fts=use_fts)
-        self.page_index.build_from_parsed_root(
-            self.parsed_root,
-            excluded_pages_by_source=self.excluded_pages_by_source,
+
+        self._meta_sig: tuple[Any, ...] = ()
+        self._parsed_sig: tuple[Any, ...] = ()
+        self._reload_locked(force=True)
+
+    @staticmethod
+    def _file_sig(path: Path | None) -> tuple[str, int, int] | None:
+        if path is None:
+            return None
+        try:
+            st = path.stat()
+            return (str(path), st.st_mtime_ns, st.st_size)
+        except OSError:
+            return (str(path), -1, -1)
+
+    def _compute_meta_signature(self) -> tuple[Any, ...]:
+        cat_paths = (
+            (self._catalog_arg,)
+            if self._catalog_arg is not None
+            else (self.site_dir / "data" / "catalog.local.json", self.site_dir / "data" / "catalog.json")
+        )
+        ent_paths = (
+            (self._entries_arg,)
+            if self._entries_arg is not None
+            else (self.site_dir / "data" / "entries.local.json", self.site_dir / "data" / "entries.json")
+        )
+        era_path = self._eras_arg if self._eras_arg is not None else (self.site_dir / "data" / "eras.json")
+        return (
+            tuple(self._file_sig(p) for p in cat_paths),
+            tuple(self._file_sig(p) for p in ent_paths),
+            self._file_sig(era_path),
+            self._file_sig(self.collation_path),
         )
 
+    def _compute_parsed_signature(self) -> tuple[Any, ...]:
+        if self.parsed_root is None or not self.parsed_root.is_dir():
+            return ()
+        items: list[tuple[str, int, int]] = []
+        try:
+            for sub in sorted(self.parsed_root.iterdir(), key=lambda p: p.name):
+                if not sub.is_dir() or sub.name not in ALLOWED_BOOK_SLUGS:
+                    continue
+                md_file = sub / "full.md"
+                try:
+                    st = md_file.stat()
+                    items.append((sub.name, st.st_mtime_ns, st.st_size))
+                except OSError:
+                    continue
+        except OSError:
+            return ()
+        return tuple(items)
+
+    def _reload_locked(self, *, force: bool = False) -> bool:
+        new_meta_sig = self._compute_meta_signature()
+        new_parsed_sig = self._compute_parsed_signature()
+        reloaded = False
+        prev_excluded = self.excluded_pages_by_source
+
+        if force or new_meta_sig != self._meta_sig:
+            self.catalog = self._load_catalog(self._catalog_arg)
+            self.source_titles = dict(DEFAULT_SPEC_TITLES)
+            new_excluded: dict[str, set[int]] = {}
+            for src in self.catalog.get("sources", []):
+                if not isinstance(src, dict):
+                    continue
+                sid = src.get("source_id")
+                if not isinstance(sid, str) or not sid.strip():
+                    continue
+                sid = sid.strip()
+                if src.get("title"):
+                    self.source_titles[sid] = str(src["title"])
+                excl = src.get("excluded_from_knowledge_pages")
+                if isinstance(excl, list):
+                    new_excluded[sid] = {
+                        p for p in excl if isinstance(p, int) and not isinstance(p, bool)
+                    }
+            self.excluded_pages_by_source = new_excluded
+            self.entries = self._load_entries(self._entries_arg)
+            self.eras = self._load_eras(self._eras_arg)
+            self.collation_items = self._load_collations(self.collation_path)
+            self._meta_sig = new_meta_sig
+            reloaded = True
+
+        if force or new_parsed_sig != self._parsed_sig or self.excluded_pages_by_source != prev_excluded:
+            new_index = PageSearchIndex(use_fts=self._use_fts)
+            new_index.build_from_parsed_root(
+                self.parsed_root,
+                excluded_pages_by_source=self.excluded_pages_by_source,
+            )
+            old_index = self.page_index
+            self.page_index = new_index
+            old_index.close()
+            self._parsed_sig = new_parsed_sig
+            reloaded = True
+
+        return reloaded
+
+    def maybe_reload(self) -> bool:
+        """Hot-reload entries, catalog, collation checklist, or parsed books when disk files change."""
+        with self._lock:
+            return self._reload_locked(force=False)
+
     def close(self) -> None:
-        self.page_index.close()
+        with self._lock:
+            self.page_index.close()
 
     def _load_json_with_fallback(self, explicit: Path | None, local_name: str, public_name: str) -> Any:
         candidates: list[Path] = []
@@ -1025,15 +1112,17 @@ class LocalRagEngine:
         return items
 
     def health(self) -> dict[str, Any]:
-        return {
-            "ok": True,
-            "service": SERVICE_NAME,
-            "loopback_only": True,
-            "indexed_books": len(self.page_index.indexed_book_ids),
-            "indexed_pages": len(self.page_index.pages),
-            "loaded_entries": len(self.entries),
-            "collation_items": len(self.collation_items),
-        }
+        with self._lock:
+            self._reload_locked(force=False)
+            return {
+                "ok": True,
+                "service": SERVICE_NAME,
+                "loopback_only": True,
+                "indexed_books": len(self.page_index.indexed_book_ids),
+                "indexed_pages": len(self.page_index.pages),
+                "loaded_entries": len(self.entries),
+                "collation_items": len(self.collation_items),
+            }
 
     def _entry_matches_era(self, entry: dict[str, Any], era_id: str | None) -> bool:
         if not era_id or era_id == "all":
@@ -1334,6 +1423,25 @@ class LocalRagEngine:
         return blocks, answer_text, record_type_notice
 
     def ask(
+        self,
+        *,
+        question: str,
+        era_id: str | None = None,
+        place_name: str | None = None,
+        record_type: str | None = None,
+        max_citations: int | None = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            self._reload_locked(force=False)
+            return self._ask_locked(
+                question=question,
+                era_id=era_id,
+                place_name=place_name,
+                record_type=record_type,
+                max_citations=max_citations,
+            )
+
+    def _ask_locked(
         self,
         *,
         question: str,

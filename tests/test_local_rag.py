@@ -550,6 +550,67 @@ class LocalRagTests(unittest.TestCase):
             thread.join(timeout=5)
             engine.close()
 
+    def test_auto_reload_on_entries_and_collation_update(self) -> None:
+        engine = self._make_engine()
+        try:
+            h1 = engine.health()
+            initial_entries = h1["loaded_entries"]
+            initial_collations = h1["collation_items"]
+
+            # Append a new entry to entries.local.json
+            entries_file = self.site_dir / "data" / "entries.local.json"
+            payload = json.loads(entries_file.read_text(encoding="utf-8"))
+            payload["entries"].append(
+                {
+                    "entry_id": "s053-hotreload-demo",
+                    "title": "柳塘口纪氏宗祠与九两之一牌匾",
+                    "summary": "柳塘口纪氏宗祠存嘉庆十年纪昀题九两之一牌匾。",
+                    "type": "古村落与建筑",
+                    "record_type": "historical_record",
+                    "status": "draft",
+                    "verification_status": "source_checked",
+                    "time_label": "清嘉庆十年",
+                    "start_year": 1805,
+                    "end_year": 1805,
+                    "place_names": ["柳塘口", "辛寨"],
+                    "citations": [{"source_id": "ZQ-S053", "physical_page": 86, "printed_page": None}],
+                }
+            )
+            entries_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+            # Append a new collation item
+            with self.collation_path.open("a", encoding="utf-8") as f:
+                f.write(
+                    json.dumps(
+                        {
+                            "id": "ZQ-CL-999",
+                            "item_type": "variant_conflict",
+                            "principle": "P1",
+                            "topic": "柳塘口纪昀落款勘误测试",
+                            "entities": ["柳塘口", "纪氏宗祠"],
+                            "volumes_involved": ["ZQ-S053"],
+                            "proposed_action": "显式标改河间宗人昀拜题。",
+                            "visible_mark_spec": {
+                                "erroneous_reading": "河间宗人的拜题",
+                                "proposed_reading": "河间宗人昀拜题",
+                            },
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+
+            h2 = engine.health()
+            self.assertEqual(h2["loaded_entries"], initial_entries + 1)
+            self.assertEqual(h2["collation_items"], initial_collations + 1)
+
+            ans = engine.ask(question="柳塘口纪氏宗祠牌匾")
+            self.assertFalse(ans["abstained"])
+            self.assertTrue(any(e["entry_id"] == "s053-hotreload-demo" for e in ans["matched_entries"]))
+            self.assertTrue(any(w["id"] == "ZQ-CL-999" for w in ans["collation_warnings"]))
+        finally:
+            engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

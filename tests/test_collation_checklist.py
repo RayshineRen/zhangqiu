@@ -161,6 +161,14 @@ class CollationChecklistValidatorTests(unittest.TestCase):
             "ZQ-S043": "43-qichangcheng-manhua",
             "ZQ-S044": "44-xiyou-bihua-dashengsi-2019",
             "ZQ-S045": "45-dashengsi-jiulong-guanmu-2021",
+            "ZQ-S046": "46-zhangqiu-dangshi-ziliao-01",
+            "ZQ-S047": "47-zhangqiu-dangshi-ziliao-02",
+            "ZQ-S048": "48-zhangqiu-dangshi-ziliao-04",
+            "ZQ-S049": "49-zhangqiu-geming-douzhengshi-1927-1949",
+            "ZQ-S050": "50-zhangqiu-zuzhishi-1928-1987",
+            "ZQ-S051": "51-zhangqiu-zonghe-guotu-guihua",
+            "ZQ-S052": "52-zhangqiu-shiqing-1986-1995",
+            "ZQ-S053": "53-gucunluo-li-de-jinan",
         }
         for sid, slug in expected.items():
             self.assertEqual(slug, VALIDATOR.CANONICAL_BOOK_SLUGS.get(sid))

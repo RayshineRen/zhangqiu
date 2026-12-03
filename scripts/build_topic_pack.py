@@ -6,6 +6,7 @@ import argparse
 from collections import Counter
 import datetime as dt
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -28,6 +29,57 @@ from merge_entry_shards import (  # noqa: E402
 from validate_collation_checklist import CANONICAL_BOOK_SLUGS  # noqa: E402
 
 WHITESPACE_RE = re.compile(r"\s+")
+DETAILS_BLOCK_RE = re.compile(r"<details\b[^>]*>.*?</details>", re.IGNORECASE | re.DOTALL)
+SMALL_TAG_RE = re.compile(r"<small\b[^>]*>.*?</small>", re.IGNORECASE | re.DOTALL)
+MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\r\n]+)\)")
+CAPTION_LINE_RE = re.compile(
+    r"^(?:图|圖|照片|插图|彩版|图版|附图|Fig\.?)\s*[\d一二三四五六七八九十零〇]+.*$",
+    re.IGNORECASE,
+)
+
+
+def _clean_page_text_for_excerpt(raw_page: str) -> str:
+    cleaned = DETAILS_BLOCK_RE.sub(" ", raw_page)
+    cleaned = SMALL_TAG_RE.sub(" ", cleaned)
+    cleaned = MD_IMAGE_RE.sub(" ", cleaned)
+    return WHITESPACE_RE.sub(" ", cleaned).strip()
+
+
+def _extract_page_figures(raw_page: str) -> list[tuple[str, str]]:
+    """Extract (images/<file>, caption) pairs from one parsed full.md page."""
+    without_details = DETAILS_BLOCK_RE.sub("\n", raw_page)
+    lines = without_details.splitlines()
+    figures: list[tuple[str, str]] = []
+    for idx, line in enumerate(lines):
+        m = MD_IMAGE_RE.search(line)
+        if not m:
+            continue
+        alt = m.group(1).strip()
+        img_rel = m.group(2).strip()
+        if not img_rel.startswith("images/"):
+            continue
+        caption = ""
+        for nxt in lines[idx + 1 :]:
+            cand = nxt.strip()
+            if not cand:
+                continue
+            if MD_IMAGE_RE.search(cand) or cand.startswith("#"):
+                break
+            if CAPTION_LINE_RE.match(cand) or (len(cand) <= 80 and not cand.startswith("<")):
+                caption = cand
+            break
+        figures.append((img_rel, caption or alt))
+    return figures
+
+
+def _resolve_figure_path(img_file: Path, output_dir: Path | None) -> str:
+    if output_dir is not None:
+        try:
+            rel = os.path.relpath(img_file.resolve(), start=output_dir.resolve())
+            return rel.replace("\\", "/")
+        except ValueError:
+            return img_file.resolve().as_uri()
+    return img_file.as_posix()
 
 
 def _slugify_filename(text: str) -> str:
@@ -147,6 +199,8 @@ def build_topic_pack_markdown(
     parsed_root: Path | None = None,
     include_excerpts: bool = False,
     max_excerpts: int = 12,
+    max_figures: int = 12,
+    output_dir: Path | None = None,
 ) -> tuple[str, dict[str, Any]]:
     strict_terms = expand_topic_terms(topic, include_thematic_cluster=False)
     all_terms = expand_topic_terms(topic, include_thematic_cluster=include_cluster)
@@ -265,16 +319,19 @@ def build_topic_pack_markdown(
             lines.append("")
 
     excerpts_included = 0
+    figures_included = 0
     if include_excerpts and parsed_root is not None and parsed_root.is_dir():
-        lines.extend(["---", "", "## 三、重点原书物理页原文切片（Primary Page Excerpts）", ""])
         pages_cache: dict[str, dict[int, str]] = {}
         seen_pages: set[tuple[str, int]] = set()
+        excerpt_blocks: list[str] = []
+
+        strict_fig_terms = [t for t in strict_terms if len(t) >= 2 and t not in {"章丘", "章丘县", "章丘市", "章丘区"}]
+        cluster_fig_terms = [t for t in cluster_only if len(t) >= 2 and t not in {"章丘", "章丘县", "章丘市", "章丘区"}]
+        matched_figures: list[tuple[int, str, int, str, str, str]] = []
+        seen_figs: set[tuple[str, str]] = set()
+
         for entry in matched_entries:
-            if excerpts_included >= max_excerpts:
-                break
             for cit in entry.get("citations") or []:
-                if excerpts_included >= max_excerpts:
-                    break
                 sid = cit.get("source_id")
                 pg = cit.get("physical_page")
                 if not isinstance(sid, str) or not isinstance(pg, int) or (sid, pg) in seen_pages:
@@ -289,16 +346,59 @@ def build_topic_pack_markdown(
                 if not raw_page:
                     continue
                 seen_pages.add((sid, pg))
-                excerpts_included += 1
-                compact = WHITESPACE_RE.sub(" ", raw_page)
-                snippet = compact[:420] + ("…" if len(compact) > 420 else "")
+
+                for img_rel, caption in _extract_page_figures(raw_page):
+                    fig_key = (slug, img_rel)
+                    if fig_key in seen_figs or not caption:
+                        continue
+                    fig_score = 0
+                    if any(t in caption for t in strict_fig_terms):
+                        fig_score = 10
+                    elif any(t in caption for t in cluster_fig_terms):
+                        fig_score = 4
+                    if fig_score <= 0:
+                        continue
+                    img_abs = parsed_root / slug / img_rel
+                    if not img_abs.is_file():
+                        continue
+                    seen_figs.add(fig_key)
+                    matched_figures.append(
+                        (fig_score, sid, pg, caption, _resolve_figure_path(img_abs, output_dir), img_rel)
+                    )
+
+                if excerpts_included < max_excerpts:
+                    compact = _clean_page_text_for_excerpt(raw_page)
+                    if compact:
+                        excerpts_included += 1
+                        snippet = compact[:420] + ("…" if len(compact) > 420 else "")
+                        excerpt_blocks.extend(
+                            [
+                                f"- **`{sid}`《{source_titles.get(sid, sid)}》物理第 {pg} 页**（关联条目：`{entry.get('entry_id')}`）：",
+                                f"  > {snippet}",
+                                "",
+                            ]
+                        )
+
+        matched_figures.sort(key=lambda item: (-item[0], item[1], item[2], item[5]))
+        selected_figures = matched_figures[: max(0, max_figures)]
+        figures_included = len(selected_figures)
+
+        lines.extend(["---", "", "## 三、重点原书图版与物理页原文切片（Source Figures & Excerpts）", ""])
+        if selected_figures:
+            lines.extend([f"### 3.1 关联原书图版预览（共 {figures_included} 幅）", ""])
+            for _, sid, pg, caption, resolved_path, _ in selected_figures:
+                safe_alt = caption.replace("[", "（").replace("]", "）")
                 lines.extend(
                     [
-                        f"- **`{sid}`《{source_titles.get(sid, sid)}》物理第 {pg} 页**（关联条目：`{entry.get('entry_id')}`）：",
-                        f"  > {snippet}",
+                        f"- **`{sid}`《{source_titles.get(sid, sid)}》物理第 {pg} 页** — {caption}",
+                        "",
+                        f"  ![{safe_alt}]({resolved_path})",
                         "",
                     ]
                 )
+        if excerpt_blocks:
+            lines.extend(["### 3.2 重点原书物理页原文切片（Primary Page Excerpts）", ""])
+            lines.extend(excerpt_blocks)
 
     stats = {
         "topic": topic,
@@ -308,6 +408,7 @@ def build_topic_pack_markdown(
         "cards_included": len(matched_entries),
         "collations_included": len(relevant_cl),
         "books_covered": len(cited_books),
+        "figures_included": figures_included,
         "excerpts_included": excerpts_included,
     }
     return "\n".join(lines).rstrip() + "\n", stats
@@ -407,6 +508,14 @@ def main(argv: list[str] | None = None) -> int:
             if ln.strip()
         ]
 
+    out_path: Path | None = None
+    if args.output != "-":
+        out_path = (
+            Path(args.output)
+            if args.output
+            else ROOT / "data" / "private" / "topic_packs" / f"{_slugify_filename(args.topic)}.md"
+        )
+
     md_text, stats = build_topic_pack_markdown(
         topic=args.topic.strip(),
         catalog=catalog,
@@ -417,23 +526,19 @@ def main(argv: list[str] | None = None) -> int:
         parsed_root=args.parsed_root if args.include_excerpts else None,
         include_excerpts=args.include_excerpts,
         max_excerpts=args.max_excerpts,
+        output_dir=out_path.parent if out_path is not None else None,
     )
 
-    if args.output == "-":
+    if out_path is None:
         print(md_text)
         return 0
 
-    out_path = (
-        Path(args.output)
-        if args.output
-        else ROOT / "data" / "private" / "topic_packs" / f"{_slugify_filename(args.topic)}.md"
-    )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(md_text, encoding="utf-8")
     print(
         f"Assembled topic pack '{stats['topic']}': {stats['cards_included']}/{stats['total_matched_pool']} cards "
         f"across {stats['books_covered']} books, {stats['collations_included']} collation guardrails, "
-        f"{stats['excerpts_included']} page excerpts -> {out_path}"
+        f"{stats['figures_included']} source figures, {stats['excerpts_included']} page excerpts -> {out_path}"
     )
     return 0
 
