@@ -612,57 +612,64 @@ for _name, _rec in PLACES_REGISTRY.items():
 
 def _clone_place(record: dict[str, Any]) -> dict[str, Any]:
     return {
-        "place_id": str(record["place_id"]),
-        "name": str(record["name"]),
+        "place_id": record["place_id"],
+        "name": record["name"],
         "aliases": list(record.get("aliases") or [record["name"]]),
-        "category": str(record.get("category") or "landmark"),
-        "township": str(record.get("township") or ""),
-        "coordinates": [float(record["coordinates"][0]), float(record["coordinates"][1])],
-        "crs": str(record.get("crs") or "WGS84"),
-        "precision": str(record.get("precision") or "approximate_area"),
-        "evidence": str(record.get("evidence") or _DEFAULT_EVIDENCE),
-        "location_note": str(record.get("location_note") or ""),
-        "verification_status": str(record.get("verification_status") or "source_checked"),
+        "category": record.get("category") or "landmark",
+        "township": record.get("township") or "",
+        "coordinates": list(record["coordinates"]) if record.get("coordinates") is not None else None,
+        "crs": record.get("crs"),
+        "precision": record.get("precision"),
+        "evidence": record.get("evidence"),
+        "location_note": record.get("location_note") or "",
+        "verification_status": record.get("verification_status") or "source_checked",
     }
 
 
 def load_gazetteer_jsonl(path: Path) -> dict[str, dict[str, Any]]:
-    """Load optional JSONL gazetteer overrides indexed by canonical name and aliases."""
-    overrides: dict[str, dict[str, Any]] = {}
+    """Load overrides with the same checks as the programmatic merge entry point."""
     if not path.is_file():
-        return overrides
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        stripped = raw_line.strip()
-        if not stripped:
-            continue
-        item = json.loads(stripped)
-        if not isinstance(item, dict) or not item.get("place_id") or not item.get("name"):
-            continue
-        cloned = _clone_place(item)
-        overrides[cloned["name"]] = cloned
-        for al in cloned.get("aliases", ()):
-            overrides.setdefault(al, cloned)
-    return overrides
+        return {}
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return _normalize_overrides(records)
 
 
 def _normalize_overrides(
     gazetteer_overrides: dict[str, dict[str, Any]] | list[dict[str, Any]] | None,
 ) -> dict[str, dict[str, Any]]:
-    if not gazetteer_overrides:
-        return {}
     indexed: dict[str, dict[str, Any]] = {}
-    items = (
-        gazetteer_overrides
-        if isinstance(gazetteer_overrides, list)
-        else list(gazetteer_overrides.values())
-    )
-    for item in items:
-        if not isinstance(item, dict) or not item.get("place_id") or not item.get("name"):
-            continue
-        cloned = _clone_place(item)
-        indexed[cloned["name"]] = cloned
-        for al in cloned.get("aliases", ()):
-            indexed.setdefault(al, cloned)
+    by_id: dict[str, dict[str, Any]] = {}
+    if not gazetteer_overrides:
+        return indexed
+    items = gazetteer_overrides.values() if isinstance(gazetteer_overrides, dict) else gazetteer_overrides
+    for record in items:
+        if not isinstance(record, dict) or not all(isinstance(record.get(k), str) and record[k].strip()
+                                                   for k in ("name", "place_id")):
+            raise ValueError("gazetteer record requires a name and place_id")
+        name, pid = record["name"], record["place_id"]
+        if pid in PLACES_BY_ID and normalize_place_name(name) != PLACES_BY_ID[pid]["name"]:
+            raise ValueError(f"gazetteer place_id belongs to another place: {pid}")
+        if pid in by_id and by_id[pid] != record:
+            raise ValueError(f"conflicting gazetteer place_id: {pid}")
+        by_id[pid] = record
+        coords = record.get("coordinates")
+        if coords is not None:
+            west, east, south, north = ZHANGQIU_WGS84_BOUNDS
+            if (not isinstance(coords, list) or len(coords) != 2 or any(type(v) not in (float, int) for v in coords)
+                    or not (west <= coords[0] <= east and south <= coords[1] <= north)
+                    or record.get("crs") != "WGS84" or record.get("precision") not in ALLOWED_PRECISIONS
+                    or not isinstance(record.get("evidence"), str) or not record["evidence"].strip()):
+                raise ValueError(f"{name}: coordinates require in-bounds WGS84 [lon, lat], precision and evidence")
+        aliases = record.get("aliases", [])
+        if not isinstance(aliases, list) or any(not isinstance(a, str) or not a.strip() for a in aliases):
+            raise ValueError(f"{name}: invalid gazetteer aliases")
+        for alias in (name, *aliases):
+            registered = _ALIAS_TO_CANONICAL_NAME.get(alias)
+            if registered and PLACES_REGISTRY[registered]["place_id"] != pid:
+                raise ValueError(f"gazetteer name belongs to another place: {alias}")
+            if alias in indexed and indexed[alias]["place_id"] != pid:
+                raise ValueError(f"ambiguous gazetteer name: {alias}")
+            indexed[alias] = record
     return indexed
 
 
@@ -672,6 +679,10 @@ def resolve_place(
     gazetteer_overrides: dict[str, dict[str, Any]] | list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """Resolve a single attested place name to a WGS84 place object (macro '章丘' returns None)."""
+    return _resolve_indexed(raw_name, _normalize_overrides(gazetteer_overrides))
+
+
+def _resolve_indexed(raw_name: str, override_index: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     if not isinstance(raw_name, str):
         return None
     cleaned = raw_name.strip()
@@ -681,7 +692,6 @@ def resolve_place(
     if canon in MACRO_UNPINNED_PLACES:
         return None
 
-    override_index = _normalize_overrides(gazetteer_overrides)
     for cand in (cleaned, canon):
         if cand in override_index:
             return _clone_place(override_index[cand])
@@ -713,7 +723,7 @@ def resolve_entry_places(
                     candidates.append(item.strip())
 
     for cand in candidates:
-        place = resolve_place(cand, gazetteer_overrides=override_index)
+        place = _resolve_indexed(cand, override_index)
         if place is None:
             continue
         pid = place["place_id"]

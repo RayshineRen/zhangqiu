@@ -1,8 +1,15 @@
 """Unit tests for expanded place aliases, WGS84 places registry, eras.json, and GeoJSON layers."""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
+import threading
+import time
 import tempfile
 import unittest
 
@@ -11,6 +18,7 @@ SCRIPTS_DIR = ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+from build_public import build_public_site  # noqa: E402
 import entity_aliases  # noqa: E402
 import places_registry  # noqa: E402
 from validate_collation_checklist import DRIVE_ID_RE  # noqa: E402
@@ -127,6 +135,20 @@ class PlacesAndLayersTests(unittest.TestCase):
             self.assertEqual(1, len(got))
             self.assertEqual("zq-place-custom-test", got[0]["place_id"])
 
+    def test_gazetteer_requires_known_crs_evidence_and_unambiguous_names(self):
+        base = {"place_id": "test-village", "name": "示例村", "aliases": ["合成别名"],
+                "coordinates": [117.5, 36.7], "crs": "WGS84", "precision": "village_center", "evidence": "合成"}
+        for edit in ({"crs": None}, {"crs": "GCJ02"}, {"coordinates": [36.7, 117.5]},
+                     {"coordinates": [True, 36.7]}, {"evidence": ""}, {"place_id": "zq-place-mingshui"}):
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                places_registry.resolve_place("示例村", gazetteer_overrides=[{**base, **edit}])
+        with self.assertRaises(ValueError):
+            places_registry.resolve_place("合成别名", gazetteer_overrides=[base, {**base, "name": "另一村", "place_id": "other"}])
+        unknown = places_registry.resolve_place("示例村", gazetteer_overrides=[{**base, "coordinates": None}])
+        self.assertIsNone(unknown["coordinates"])
+        for name in ("章丘县城", "西鹅庄"):
+            self.assertIsNone(places_registry.resolve_place(name))
+
     def test_eras_json_chronology_and_seat_references(self):
         eras_path = ROOT / "site" / "data" / "eras.json"
         self.assertTrue(eras_path.is_file())
@@ -175,6 +197,7 @@ class PlacesAndLayersTests(unittest.TestCase):
 
         # 1. Townships: 18 closed polygons
         town_feats = loaded["zhangqiu_townships.geojson"]["features"]
+        self.assertEqual(18, len({f["properties"]["place_id"] for f in town_feats}))
         self.assertEqual(18, len(town_feats))
         for feat in town_feats:
             props = feat["properties"]
@@ -184,7 +207,7 @@ class PlacesAndLayersTests(unittest.TestCase):
             self.assertEqual(ring[0], ring[-1])
             self.assertEqual("township", props["category"])
             self.assertIn(props["place_id"], places_registry.PLACES_BY_ID)
-            self.assertEqual(2, len(props["center"]))
+            self.assertEqual(places_registry.PLACES_BY_ID[props["place_id"]]["coordinates"], props["center"])
             self.assertTrue(props["geometry_note"])
 
         # 2. Ancient seats: seat Points + migration LineStrings
@@ -193,7 +216,12 @@ class PlacesAndLayersTests(unittest.TestCase):
         migs = [f for f in seat_feats if f["properties"].get("feature_kind") == "migration"]
         self.assertGreaterEqual(len(seats), 9)
         self.assertGreaterEqual(len(migs), 4)
+        seat_ids = {f["properties"]["place_id"] for f in seats}
+        eras = json.loads((ROOT / "site/data/eras.json").read_text(encoding="utf-8"))["eras"]
+        self.assertTrue(all(set(era["active_seat_place_ids"]) <= seat_ids for era in eras))
         for s in seats:
+            self.assertEqual(places_registry.PLACES_BY_ID[s["properties"]["place_id"]]["coordinates"], s["geometry"]["coordinates"])
+            self.assertLessEqual(s["properties"]["start_year"], s["properties"]["end_year"])
             self.assertEqual("Point", s["geometry"]["type"])
             self.assertIn(s["properties"]["place_id"], places_registry.PLACES_BY_ID)
             self.assertNotEqual(0, s["properties"]["start_year"])
@@ -211,6 +239,225 @@ class PlacesAndLayersTests(unittest.TestCase):
         # 4. Qi Great Wall
         wall_kinds = {f["properties"].get("feature_kind") for f in loaded["qi_great_wall.geojson"]["features"]}
         self.assertEqual({"wall", "pass"}, wall_kinds)
+
+
+def _chromium():
+    for name in ("chromium", "chromium-browser", "google-chrome", "msedge", "chrome"):
+        if binary := shutil.which(name):
+            return binary
+    for base in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        for app in ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"):
+            path = Path(os.environ.get(base, "")) / app
+            if path.is_file():
+                return str(path)
+    mac = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    return str(mac) if mac.is_file() else None
+
+
+class BrowserBoundaryTests(unittest.TestCase):
+    def test_public_loopback_and_offline_ui(self):
+        browser = _chromium()
+        if not browser:
+            self.skipTest("Chrome/Chromium/Edge is required for the browser regression")
+        with tempfile.TemporaryDirectory(prefix="zq-browser-") as td:
+            root = Path(td)
+            site = root / "site"
+            build_public_site(ROOT / "site", site)
+            catalog = {"sources": [{"source_id": "S1", "title": "合成书", "page_count": 9,
+                                    "excluded_from_knowledge_pages": [9]}]}
+            pin = {"place_id": "sample-pin", "name": "示例古村", "coordinates": [117.4, 36.7],
+                   "crs": "WGS84", "verification_status": "source_checked"}
+            entry = {"entry_id": "draft", "status": "draft", "verification_status": "source_checked",
+                     "title": "示例古村 <em data-marker>测试</em>", "summary": "示例古村",
+                     "start_year": -1, "end_year": 1, "place_names": ["示例古村"],
+                     "places": [pin], "citations": [{"source_id": "S1", "physical_page": 1}]}
+            reviewed = {**entry, "entry_id": "reviewed", "status": "published", "verification_status": "reviewed",
+                        "places": [{**pin, "verification_status": "reviewed", "coordinates": [117.6, 36.8]}]}
+            excluded = {**entry, "entry_id": "excluded", "citations": [{"source_id": "S1", "physical_page": 9}]}
+            (site / "data/catalog.local.json").write_text(json.dumps(catalog), encoding="utf8")
+            (site / "data/entries.local.json").write_text(json.dumps({"entries": [entry, reviewed, excluded]}), encoding="utf8")
+            eras = json.loads((site / "data/eras.json").read_text(encoding="utf8"))
+            eras["eras"][0]["start_year"] = "<em data-marker>wrong type</em>"
+            (site / "data/eras.json").write_text(json.dumps(eras), encoding="utf8")
+            page = site / "index.html"
+            page.write_text(page.read_text(encoding="utf8").replace("</body>", '<script src="check.js" defer></script></body>'), encoding="utf8")
+            (site / "check.js").write_text(self.BROWSER_CHECK, encoding="utf8")
+            requests = []
+
+            class Handler(SimpleHTTPRequestHandler):
+                def reply(self, payload, status=200):
+                    body = json.dumps(payload).encode()
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def do_GET(self):
+                    requests.append(self.path)
+                    if live and self.path == "/api/health":
+                        time.sleep(0.15)
+                        self.reply({"service": "zhangqiu-local-rag", "ok": True, "loopback_only": True})
+                    else:
+                        super().do_GET()
+
+                def do_POST(self):
+                    requests.append(self.path)
+                    if live and self.path == "/api/ask":
+                        if int(self.headers["Content-Length"]) > 8192:
+                            self.reply({"ok": False, "error": "合成请求过长"}, 413)
+                        else:
+                            self.reply({"ok": True, "answer_text": "合成服务已收到问题"})
+                    else:
+                        self.send_error(404)
+
+                def log_message(self, *args):
+                    pass
+
+            server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=site))
+            worker = threading.Thread(target=server.serve_forever)
+            live = False
+            worker.start()
+            try:
+                for i, (host, query, private) in enumerate((("bridge.test", "?local=1", False),
+                                                           ("127.0.0.1", "", False),
+                                                           ("127.0.0.1", "?local=1", True),
+                                                           ("127.0.0.1", "?local=1&backend=1", True))):
+                    with self.subTest(host=host, query=query):
+                        live = "backend=1" in query
+                        if i == 1:
+                            (site / "data/catalog.json").write_text(json.dumps(catalog), encoding="utf8")
+                            (site / "data/entries.json").write_text(json.dumps({"entries": [entry]}), encoding="utf8")
+                        requests.clear()
+                        args = [browser, "--headless", "--disable-gpu", "--no-first-run", "--no-proxy-server",
+                                "--disable-background-networking", "--host-resolver-rules=MAP bridge.test 127.0.0.1",
+                                "--window-size=410,820", "--virtual-time-budget=12000", "--dump-dom",
+                                f"--user-data-dir={root / ('profile' + str(i))}"]
+                        if hasattr(os, "geteuid") and os.geteuid() == 0:
+                            args.append("--no-sandbox")
+                        url = f"http://{host}:{server.server_port}/{query}#map"
+                        proc = subprocess.run([*args, url], capture_output=True, encoding="utf8", errors="replace", timeout=40)
+                        self.assertEqual(0, proc.returncode, proc.stderr[-800:])
+                        result = re.search(r'data-bridge-check="([^"]+)"', proc.stdout)
+                        self.assertEqual("ok", result.group(1) if result else "browser check did not finish")
+                        sensitive = {p for p in requests if ".local." in p or p.startswith("/api/")}
+                        expected = {"/data/catalog.local.json", "/data/entries.local.json", "/api/health"} if private else set()
+                        if live:
+                            expected.add("/api/ask")
+                        self.assertEqual(expected, sensitive)
+            finally:
+                server.shutdown()
+                server.server_close()
+                worker.join()
+
+    BROWSER_CHECK = """
+(async () => {
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  const el = id => document.getElementById(id);
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const app = window.ZhangqiuApp, map = window.ZhangqiuSpacetimeMap, rag = window.ZhangqiuRagAssistant;
+  try {
+    if (location.search.includes("backend=1")) {
+      rag.open({question:"示例古村"});
+      for (let i = 0; i < 300 && !el("rag-results").textContent.includes("合成服务已收到问题"); i++) await pause(10);
+      check(el("rag-results").textContent.includes("合成服务已收到问题"), "pending health probe lost first question");
+      await rag.ask("长".repeat(3000));
+      check(el("rag-results").textContent.includes("合成请求过长"), "body error disguised as offline search");
+      await rag.ask("示例古村");
+      check(el("rag-results").textContent.includes("合成服务已收到问题"), "valid question after body error");
+      document.documentElement.dataset.bridgeCheck = "ok";
+      return;
+    }
+    for (let i = 0; i < 300 && !(app.state.dataLoaded && el("map-status-line").textContent.includes("4/4")); i++) await pause(10);
+    check(app.state.dataLoaded && app.state.eras[0].start_year === -6500, "era validation");
+    check(!document.querySelector("em[data-marker]"), "markup reached DOM");
+    check(el("stat-entries").textContent === (app.localMode ? "1" : "0"), "verified stories");
+    check(el("place-count").textContent === (app.localMode ? "1" : "0"), "verified places");
+    check(el("map-era-stats").textContent.includes(app.localMode ? "已核验 1" : "已核验文献地点 0"), "map statistics");
+    const slider = el("map-year-scrubber");
+    slider.value = "299"; slider.dispatchEvent(new Event("input", {bubbles:true}));
+    check(el("map-year-readout").textContent.includes("公元 220 年"), "last year of segmented era");
+    slider.value = "300"; slider.dispatchEvent(new Event("input", {bubbles:true}));
+    check(el("map-year-readout").textContent.includes("公元 221 年"), "first year of next era");
+    map.setYear(-1);
+    map.setYear(0.25);
+    check(el("map-year-readout").textContent.includes("公元前 1 年"), "fraction reached timeline");
+    map.setYear(1950);
+    check(!document.querySelector('.seat-marker[data-feature-key="seat:zq-place-mingshui"]').classList.contains("is-active"), "premature seat");
+    map.setEra("all");
+    const town = document.querySelector('.township-poly[data-feature-key="township:zq-place-mingshui"]');
+    const svg = el("spacetime-svg"), vp = el("map-viewport");
+    const capture = Element.prototype.setPointerCapture;
+    let captured;
+    Element.prototype.setPointerCapture = function() { captured = this; };
+    const pointer = (target, type, id, x, y) => target.dispatchEvent(new PointerEvent(type,
+      { pointerId:id, pointerType:"touch", clientX:x, clientY:y, bubbles:true }));
+    pointer(town, "pointerdown", 1, 120, 200);
+    check(captured === town, "feature lost pointer capture");
+    pointer(svg, "pointerdown", 2, 180, 200);
+    pointer(svg, "pointermove", 2, 210, 200);
+    const pinched = vp.getAttribute("transform");
+    check(pinched.includes("scale(1.5000)"), "pinch zoom");
+    pointer(svg, "pointerup", 2, 210, 200);
+    pointer(svg, "pointermove", 1, 131, 210);
+    check(vp.getAttribute("transform") !== pinched, "remaining finger did not pan");
+    pointer(svg, "pointercancel", 1, 131, 210);
+    Element.prototype.setPointerCapture = capture;
+    el("map-zoom-reset").click();
+    town.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true}));
+    check(map.getSelectedPlace()?.category === "township", "keyboard township inspection");
+    el("place-inspector-back").click();
+    el("map-zoom-in").click();
+    el("map-zoom-reset").click();
+    if (app.localMode) {
+      map.selectFeature("sample-pin");
+      check(map.getSelectedPlace()?.coordinates[0] === 117.6, "draft geometry promoted");
+      check(app.visibleStoryEntries().length === 2, "excluded page counted");
+      const painted = [];
+      const draw = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function(text, ...args) { painted.push(String(text)); return draw.call(this,text,...args); };
+      const draft = app.visibleStoryEntries()[0];
+      const shared = window.ZhangqiuShareCard;
+      shared.openForPlace(map.getSelectedPlace(), [draft], "测试");
+      check(painted.some(s => s.includes("本地整理草稿")), "missing draft watermark");
+      let copied;
+      app.copyText = text => { copied = text; };
+      el("share-copy-text-btn").click();
+      check(copied.includes("本地整理草稿"), "missing text draft notice");
+      el("close-share-dialog").click();
+      shared.openForStory({...draft, title:"长标题".repeat(80), entry_id:"a/b".repeat(200)});
+      check(painted.some(s => s.endsWith("……")), "long canvas lines");
+      let filename;
+      document.addEventListener("click", event => {
+        if (event.target.download) { event.preventDefault(); filename=event.target.download; }
+      }, true);
+      el("share-download-btn").click();
+      check(/^zhangqiu-[ab]{1,96}[.]png$/.test(filename), "download name");
+      CanvasRenderingContext2D.prototype.fillText = draw;
+      el("close-share-dialog").click();
+    }
+    rag.open({autoSubmit:false});
+    await rag.ask("火星卫星轨道", {placeName:"示例古村"});
+    check(el("rag-results").textContent.includes("严格拒答"), "question independent of place filter");
+    if (app.localMode) {
+      await rag.ask("示例古村");
+      check(el("rag-results").textContent.includes("命中知识卡"), "static fallback failed");
+      check(!document.querySelector("em[data-marker]"), "evidence became markup");
+    }
+    el("close-rag-dialog").click();
+    map.setEra("contemporary");
+    el("map-play-btn").click();
+    check(el("map-play-btn").getAttribute("aria-pressed") === "true", "last-era playback");
+    location.hash = "stories";
+    await pause(30);
+    check(el("map-play-btn").getAttribute("aria-pressed") === "false", "route timer cleanup");
+    const stopped = el("map-era-title").textContent;
+    await pause(2500);
+    check(el("map-era-title").textContent === stopped && location.hash === "#stories", "timer advanced hidden map");
+    document.documentElement.dataset.bridgeCheck = "ok";
+  } catch (error) { document.documentElement.dataset.bridgeCheck = error.message; }
+})();
+"""
 
 
 if __name__ == "__main__":

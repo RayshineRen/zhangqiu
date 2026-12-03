@@ -1,7 +1,7 @@
 "use strict";
 
 (function () {
-  const SERIF_FONT = '"Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, serif';
+  const SERIF_FONT = '"Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", "STSong", SimSun, "Microsoft YaHei", Georgia, serif';
   const SANS_FONT = '"Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif';
 
   const RECORD_STYLES = {
@@ -59,7 +59,7 @@
   }
 
   function buildPlacePlainText(placeInfo, matchedStories, eraLabel) {
-    const isDraft = placeInfo.isDraft;
+    const isDraft = placeInfo.isDraft || matchedStories?.some(entry => entry.status === "draft");
     const coords = Array.isArray(placeInfo.coordinates)
       ? `WGS84 ${Number(placeInfo.coordinates[0]).toFixed(4)}°E, ${Number(placeInfo.coordinates[1]).toFixed(4)}°N`
       : "坐标待核验";
@@ -91,7 +91,7 @@
     if (!raw) return [];
     const paragraphs = raw.split(/\n+/);
     const lines = [];
-    for (const para of paragraphs) {
+    for (const [index, para] of paragraphs.entries()) {
       let current = "";
       for (const ch of para) {
         const next = current + ch;
@@ -109,7 +109,7 @@
       if (current) {
         lines.push(current);
         if (maxLines && lines.length >= maxLines) {
-          if (paragraphs.indexOf(para) < paragraphs.length - 1) {
+          if (index < paragraphs.length - 1) {
             lines[maxLines - 1] = truncateWithEllipsis(ctx, lines[maxLines - 1], maxWidth);
           }
           return lines.slice(0, maxLines);
@@ -120,11 +120,9 @@
   }
 
   function truncateWithEllipsis(ctx, line, maxWidth) {
-    let out = line.replace(/[，。；、：！？\s]+$/, "");
-    while (out.length > 1 && ctx.measureText(out + "……").width > maxWidth) {
-      out = out.slice(0, -1);
-    }
-    return out + "……";
+    const chars = Array.from(line.replace(/[，。；、：！？\s]+$/, ""));
+    while (chars.length && ctx.measureText(chars.join("") + "……").width > maxWidth) chars.pop();
+    return chars.join("") + "……";
   }
 
   function drawRoundedRect(ctx, x, y, w, h, r) {
@@ -382,6 +380,10 @@
     }
   }
 
+  function safeFilenameId(id, fallback) {
+    return String(id || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 96) || fallback;
+  }
+
   function ensureBindings() {
     if (bound) return;
     bound = true;
@@ -434,7 +436,7 @@
       : "";
 
     currentTextSummary = buildStoryPlainText(entry);
-    currentFilename = `zhangqiu-${String(entry.entry_id || "story").replace(/[^a-zA-Z0-9_-]/g, "")}.png`;
+    currentFilename = `zhangqiu-${safeFilenameId(entry.entry_id, "story")}.png`;
 
     renderArchivalCard({
       badge: rec,
@@ -461,8 +463,8 @@
   function openForPlace(placeInfo, matchedStories, eraLabel) {
     if (!placeInfo) return;
     ensureBindings();
-    const isDraft = Boolean(placeInfo.isDraft);
-    const badge = isDraft
+    const isDraft = placeInfo.isDraft || matchedStories?.some(entry => entry.status === "draft");
+    const badge = placeInfo.isDraft
       ? { label: "草稿坐标 · 待复核", bg: "#f2e7d6", border: "#d8bea0", color: "#987043" }
       : placeInfo.verified
         ? { label: "已核验坐标", bg: "#e6efe8", border: "#b8c9bc", color: "#3f5c47" }
@@ -486,7 +488,7 @@
     });
 
     currentTextSummary = buildPlacePlainText(placeInfo, matchedStories, eraLabel);
-    currentFilename = `zhangqiu-place-${String(placeInfo.place_id || "map").replace(/[^a-zA-Z0-9_-]/g, "")}.png`;
+    currentFilename = `zhangqiu-place-${safeFilenameId(placeInfo.place_id, "map")}.png`;
 
     renderArchivalCard({
       badge,

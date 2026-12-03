@@ -1,17 +1,20 @@
 "use strict";
 
 const DEFAULT_ERAS = [
-  { era_id: "prehistoric", label: "史前 · 后李至龙山文化", short_label: "史前龙山", start_year: -6500, end_year: -1600, active_seat_place_ids: ["zq-place-chengziya"], seat_label: "城子崖 / 焦家中心聚落", headline: "从后李、大汶口到城子崖龙山黑陶，章丘是海岱早期文明核心腹地。", summary: "" },
-  { era_id: "shang-zhou", label: "商周 · 谭国与齐国东境", short_label: "商周齐国", start_year: -1599, end_year: -222, active_seat_place_ids: ["zq-place-chengziya", "zq-place-dongpingling"], seat_label: "谭国城子崖 / 齐平陵邑", headline: "谭国故城与东周齐国平陵邑、南部齐长城共同构成章丘早期山河格局。", summary: "" },
-  { era_id: "qin-han", label: "秦汉 · 东平陵郡国时代", short_label: "秦汉平陵", start_year: -221, end_year: 220, active_seat_place_ids: ["zq-place-dongpingling"], seat_label: "东平陵故城（济南郡治）", headline: "东平陵成为济南郡与济南国治所，洛庄、危山汉墓见证两汉繁盛。", summary: "" },
-  { era_id: "weijin-suitang", label: "魏晋隋唐 · 定名章丘", short_label: "魏晋隋唐", start_year: 221, end_year: 907, active_seat_place_ids: ["zq-place-gaotang", "zq-place-nvlangshan"], seat_label: "高唐 → 女郎山北章丘故城", headline: "隋开皇十六年（596年）高唐改名章丘，县治由女郎山北逐步奠定。", summary: "" },
-  { era_id: "song-jin-yuan", label: "宋金元 · 绣惠建城与百脉文风", short_label: "宋金元", start_year: 908, end_year: 1367, active_seat_place_ids: ["zq-place-xiuhui"], seat_label: "绣惠旧县城", headline: "北宋景德三年（1006年）移治绣惠，李清照、辛弃疾文脉流芳百世。", summary: "" },
-  { era_id: "ming", label: "明代 · 中麓戏曲与绣惠兴盛", short_label: "明代", start_year: 1368, end_year: 1643, active_seat_place_ids: ["zq-place-xiuhui"], seat_label: "绣惠县城", headline: "明代绣惠城池定型，李开先曲学与地方宗族书院兴盛一时。", summary: "" },
-  { era_id: "qing", label: "清代 · 铁匠之乡与旧军祥字号", short_label: "清代", start_year: 1644, end_year: 1911, active_seat_place_ids: ["zq-place-xiuhui"], seat_label: "绣惠县城", headline: "章丘铁匠与旧军孟氏瑞蚨祥、谦祥益商帮辐射全国，胶济铁路开通。", summary: "" },
-  { era_id: "republic", label: "民国 · 城子崖发掘与烽火岁月", short_label: "民国", start_year: 1912, end_year: 1949, active_seat_place_ids: ["zq-place-xiuhui"], seat_label: "绣惠县城", headline: "1930年城子崖科学发掘震惊中外，章丘军民历经抗战与解放风雨。", summary: "" },
-  { era_id: "prc-1949-1985", label: "1949—1985 · 移治明水与县域建设", short_label: "1949-1985", start_year: 1950, end_year: 1985, active_seat_place_ids: ["zq-place-mingshui"], seat_label: "明水镇（1958年移治）", headline: "1958年章丘与历城合县后分置并迁治明水，水利煤矿与乡镇全面建设。", summary: "" },
-  { era_id: "contemporary", label: "1986—今 · 撤县设市至济南章丘区", short_label: "1986-今", start_year: 1986, end_year: 2026, active_seat_place_ids: ["zq-place-mingshui", "zq-place-shuangshan"], seat_label: "明水 / 双山新城", headline: "1992年撤县设市、2016年撤市设区，焦家等新考古不断续写千年章丘。", summary: "" }
-];
+  ["prehistoric", "史前", -6500, -1600],
+  ["shang-zhou", "商周战国", -1599, -222],
+  ["qin-han", "秦汉", -221, 220],
+  ["weijin-suitang", "魏晋隋唐", 221, 907],
+  ["song-jin-yuan", "宋金元", 908, 1367],
+  ["ming", "明代", 1368, 1643],
+  ["qing", "清代", 1644, 1911],
+  ["republic", "民国", 1912, 1949],
+  ["prc-1949-1985", "1950–1985", 1950, 1985],
+  ["contemporary", "1986–今", 1986, 2026]
+].map(([era_id, label, start_year, end_year]) => ({
+  era_id, label, short_label: label, start_year, end_year, active_seat_place_ids: [],
+  seat_label: "见治所图层", headline: "断代说明暂未加载。"
+}));
 
 const state = { catalog: null, entries: [], eras: [...DEFAULT_ERAS], category: "全部资料", query: "", view: "sources", dataLoaded: false };
 const views = new Set(["sources", "map", "stories", "about"]);
@@ -32,7 +35,6 @@ const countLabel = value => Number.isFinite(value) ? value.toLocaleString("zh-CN
 const safeUrl = value => { try { const u = new URL(value); return ["http:", "https:"].includes(u.protocol) ? u.href : null; } catch { return null; } };
 
 let toastTimer = null;
-let pendingHashStory = null;
 
 function showToast(message) {
   const el = byId("site-toast");
@@ -169,12 +171,32 @@ function populateStorySourceOptions() {
   if ([...select.options].some(opt => opt.value === current)) select.value = current;
 }
 
+function historicalRange(start, end) {
+  const first = start ?? end;
+  const last = end ?? start;
+  return Number.isSafeInteger(first) && Number.isSafeInteger(last) && first !== 0 && last !== 0 && first <= last
+    ? [first, last] : null;
+}
+
+function isMapPlace(place) {
+  const coords = place?.coordinates;
+  return Boolean(place?.place_id && place.name && place.crs === "WGS84" && Array.isArray(coords) &&
+    coords.length === 2 && coords.every(Number.isFinite) && Math.abs(coords[0]) <= 180 && Math.abs(coords[1]) <= 90);
+}
+
 async function loadOptionalEras() {
   try {
-    const resp = await fetch("data/eras.json", { cache: "no-store" });
+    const resp = await fetch("data/eras.json", { cache: "no-store", redirect: "error", mode: "same-origin" });
     if (!resp.ok) return;
     const data = await resp.json();
-    if (data && Array.isArray(data.eras) && data.eras.length) {
+    const ids = new Set();
+    if (Array.isArray(data?.eras) && data.eras.length && data.eras.every((era, index) => {
+      if (!era || typeof era.era_id !== "string" || !era.era_id || ids.has(era.era_id) ||
+          era.start_year == null || era.end_year == null || !historicalRange(era.start_year, era.end_year) ||
+          (index && era.start_year <= data.eras[index - 1].end_year) || !Array.isArray(era.active_seat_place_ids)) return false;
+      ids.add(era.era_id);
+      return true;
+    })) {
       state.eras = data.eras;
     }
   } catch {
@@ -187,8 +209,8 @@ async function loadData() {
   byId("mode-label").textContent = localMode ? "本地资料预览" : "通用站点模板";
   try {
     const [catalogResponse, entriesResponse] = await Promise.all([
-      fetch(catalogPath, { cache: "no-store" }),
-      fetch(entriesPath, { cache: "no-store" }),
+      fetch(catalogPath, { cache: "no-store", redirect: "error", mode: "same-origin" }),
+      fetch(entriesPath, { cache: "no-store", redirect: "error", mode: "same-origin" }),
       loadOptionalEras()
     ]);
     if (!catalogResponse.ok || !entriesResponse.ok) throw new Error("Data response failed");
@@ -197,7 +219,16 @@ async function loadData() {
     if (!Array.isArray(catalog.sources) || !Array.isArray(content.entries)) throw new Error("Invalid data structure");
     if (catalog.sources.some(source => !source.source_id || !source.title)) throw new Error("Invalid source catalog");
     state.catalog = catalog;
-    state.entries = content.entries;
+    const sourceById = new Map(catalog.sources.map(source => [source.source_id, source]));
+    state.entries = content.entries.filter(entry => entry &&
+      ((entry.start_year == null && entry.end_year == null) || historicalRange(entry.start_year, entry.end_year)) &&
+      Array.isArray(entry.citations) &&
+      entry.citations.length && entry.citations.every(c => {
+        const source = sourceById.get(c?.source_id);
+        const page = c?.physical_page ?? c?.pdf_page;
+        return source && Number.isSafeInteger(page) && page > 0 && (source.page_count == null || page <= source.page_count) &&
+          !(source.excluded_from_knowledge_pages || []).includes(page);
+      }));
     state.dataLoaded = true;
 
     renderStats();
@@ -214,11 +245,6 @@ async function loadData() {
     const { view, params } = parseHash();
     if (view === "map") {
       window.ZhangqiuSpacetimeMap?.applyRouteParams?.(params);
-    }
-    if (pendingHashStory) {
-      const targetId = pendingHashStory;
-      pendingHashStory = null;
-      showStory(targetId);
     }
   } catch (error) {
     byId("load-error").hidden = false;
@@ -289,8 +315,7 @@ function showSource(sourceId) {
 
 function matchesStoryPeriod(entry, period) {
   if (!period || period === "all") return true;
-  const year = Number.isFinite(entry.start_year) ? entry.start_year : null;
-  const endYear = Number.isFinite(entry.end_year) ? entry.end_year : year;
+  const [year, endYear] = historicalRange(entry.start_year, entry.end_year) || [null, null];
   if (period === "unknown") return year === null;
   if (period === "ancient") return year !== null && year < 0;
   if (period === "imperial") return year !== null && year <= 1911 && endYear >= 1;
@@ -298,7 +323,7 @@ function matchesStoryPeriod(entry, period) {
   if (period.startsWith("era:")) {
     const eraId = period.slice(4);
     const era = (state.eras || []).find(item => item.era_id === eraId);
-    if (!era) return true;
+    if (!era) return false;
     return year !== null && year <= era.end_year && endYear >= era.start_year;
   }
   return true;
@@ -346,7 +371,7 @@ function showStory(entryId) {
   const collationNotes = Array.isArray(entry.collation_notes) ? entry.collation_notes : [];
   const collationBlock = collationNotes.length ? `<h3>跨卷校勘与互证提示</h3><ul class="citation-list">${collationNotes.map(note => `<li><strong>${esc(note.id)}（${esc(note.principle)}）</strong>：${esc(note.topic)}${note.warning ? `<br><small>${esc(note.warning)}</small>` : ""}</li>`).join("")}</ul>` : "";
 
-  const geoPlaces = (entry.places || []).filter(p => p?.place_id && p.name && Array.isArray(p.coordinates) && p.coordinates.length === 2);
+  const geoPlaces = (entry.places || []).filter(p => isMapPlace(p) && (localMode || p.verification_status === "reviewed"));
   let placesLine = "";
   if (geoPlaces.length) {
     placesLine = `<div class="card-tags">${geoPlaces.map(p => `<button type="button" class="place-jump-chip" data-jump-place="${esc(p.place_id)}">📍 ${esc(p.name)} ↗</button>`).join("")}</div>`;
@@ -369,28 +394,17 @@ function applyRouteFiltersFromHash() {
     const source = params.get("source");
     const record = params.get("record");
     const story = params.get("story");
-    if (q !== null) byId("story-search").value = q;
-    if (era) {
-      const val = era.startsWith("era:") ? era : `era:${era}`;
-      const periodEl = byId("story-period");
-      if (periodEl && [...periodEl.options].some(o => o.value === val)) periodEl.value = val;
+    byId("story-search").value = q || "";
+    const period = ["ancient", "imperial", "modern", "unknown"].includes(era) ? era : `era:${(era || "").replace(/^era:/, "")}`;
+    for (const [id, value] of [["story-period", period], ["story-source", source], ["story-record-type", record]]) {
+      const select = byId(id);
+      select.value = [...select.options].some(option => option.value === value) ? value : "all";
     }
-    if (source && byId("story-source") && [...byId("story-source").options].some(o => o.value === source)) {
-      byId("story-source").value = source;
-    }
-    if (record && byId("story-record-type") && [...byId("story-record-type").options].some(o => o.value === record)) {
-      byId("story-record-type").value = record;
-    }
-    if (story) {
-      if (state.dataLoaded) showStory(story);
-      else pendingHashStory = story;
-    }
+    if (story) showStory(story);
   } else if (view === "sources") {
     const q = params.get("q");
-    if (q !== null) {
-      state.query = q;
-      byId("source-search").value = q;
-    }
+    state.query = q || "";
+    byId("source-search").value = state.query;
   }
 }
 
@@ -402,7 +416,7 @@ function syncStoriesHash() {
   const source = byId("story-source")?.value || "all";
   const record = byId("story-record-type")?.value || "all";
   if (q) params.q = q;
-  if (period && period.startsWith("era:")) params.era = period.slice(4);
+  if (period && period !== "all") params.era = period.replace(/^era:/, "");
   if (source !== "all") params.source = source;
   if (record !== "all") params.record = record;
   updateHash("stories", params, true);
@@ -427,8 +441,6 @@ function route() {
     if (nextView === "stories") renderStories();
     if (nextView === "sources") renderSources();
     if (nextView === "map") window.ZhangqiuSpacetimeMap?.applyRouteParams?.(params);
-  } else if (nextView === "stories" && params.get("story")) {
-    pendingHashStory = params.get("story");
   } else if (nextView === "map" && [...params.keys()].length) {
     window.ZhangqiuSpacetimeMap?.applyRouteParams?.(params);
   }
@@ -439,6 +451,8 @@ function route() {
 window.ZhangqiuApp = {
   state,
   localMode,
+  historicalRange,
+  isMapPlace,
   esc,
   safeUrl,
   recordTypeBadge,

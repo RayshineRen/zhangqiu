@@ -102,16 +102,6 @@
     return `${s < 0 ? "公元" : "公元 "}${sStr}—${eStr}年`;
   }
 
-  function calcSpanYears(entry) {
-    if (Number.isFinite(entry.span_years)) return Math.abs(entry.span_years);
-    const s = Number.isFinite(entry.start_year) ? entry.start_year : null;
-    const e = Number.isFinite(entry.end_year) ? entry.end_year : s;
-    if (s === null || e === null) return Infinity;
-    let span = e - s;
-    if (s < 0 && e > 0) span -= 1; // no year 0
-    return Math.max(0, span);
-  }
-
   function yearCountNoZero(start, end) {
     if (start < 0 && end > 0) return Math.abs(start) + end;
     return Math.max(1, end - start + 1);
@@ -135,7 +125,9 @@
     const segSize = 1000 / eras.length;
     const idx = Math.min(eras.length - 1, Math.floor(clamped / segSize));
     const era = eras[idx];
-    const localRatio = Math.max(0, Math.min(1, (clamped - idx * segSize) / segSize));
+    const first = Math.ceil(idx * segSize);
+    const last = idx === eras.length - 1 ? 1000 : Math.ceil((idx + 1) * segSize) - 1;
+    const localRatio = (clamped - first) / Math.max(1, last - first);
     const count = yearCountNoZero(era.start_year, era.end_year);
     const offset = Math.round(localRatio * (count - 1));
     const y = addYearsNoZero(era.start_year, offset);
@@ -162,7 +154,9 @@
       offset = yearCountNoZero(era.start_year, safeYear) - 1;
     }
     const ratio = count > 1 ? offset / (count - 1) : 0.5;
-    return Math.round(idx * segSize + ratio * segSize);
+    const first = Math.ceil(idx * segSize);
+    const last = idx === eras.length - 1 ? 1000 : Math.ceil((idx + 1) * segSize) - 1;
+    return first + Math.round(ratio * (last - first));
   }
 
   function eraForYear(year) {
@@ -183,6 +177,11 @@
     const el = document.createElementNS(SVG_NS, tag);
     for (const [k, v] of Object.entries(attrs)) {
       if (v !== undefined && v !== null) el.setAttribute(k, String(v));
+    }
+    if (attrs["data-feature-key"]) {
+      el.setAttribute("tabindex", "0");
+      el.setAttribute("role", "button");
+      el.setAttribute("aria-label", attrs["data-tip-title"]);
     }
     return el;
   }
@@ -286,10 +285,9 @@
   }
 
   function geometryCenter(geom, fallbackCenter) {
-    if (Array.isArray(fallbackCenter) && fallbackCenter.length === 2 && Number.isFinite(fallbackCenter[0])) {
+    if (fallbackCenter) {
       return fallbackCenter;
     }
-    if (!geom) return [117.52, 36.72];
     if (geom.type === "Point") return geom.coordinates;
     const pts = [];
     function collect(c) {
@@ -298,7 +296,6 @@
       else c.forEach(collect);
     }
     collect(geom.coordinates);
-    if (!pts.length) return [117.52, 36.72];
     const sum = pts.reduce((acc, p) => [acc[0] + p[0], acc[1] + p[1]], [0, 0]);
     return [sum[0] / pts.length, sum[1] / pts.length];
   }
@@ -420,9 +417,8 @@
   }
 
   function entryMatchesTime(entry) {
-    const s = Number.isFinite(entry.start_year) ? entry.start_year : null;
-    const e = Number.isFinite(entry.end_year) ? entry.end_year : s;
-    const span = calcSpanYears(entry);
+    const [s, e] = getApp().historicalRange(entry.start_year, entry.end_year) || [null, null];
+    const span = s === null ? Infinity : yearCountNoZero(s, e) - 1;
 
     if (mapState.eraMode === "all") {
       if (mapState.focusMode === "focal") {
@@ -446,15 +442,7 @@
     // Exact year scrubber mode
     const y = mapState.activeYear;
     if (s === null) return false;
-    const era = eraForYear(y);
-    const exactOverlap = s <= y && e >= y;
-    const nearWindow = era ? Math.max(12, Math.round(yearCountNoZero(era.start_year, era.end_year) * 0.08)) : 25;
-    const nearMatch = Math.abs(s - y) <= nearWindow || Math.abs(e - y) <= nearWindow;
-    if (!exactOverlap && !nearMatch) return false;
-    if (mapState.focusMode === "focal") {
-      return span <= 120 || nearMatch;
-    }
-    return true;
+    return s <= y && y <= e && (mapState.focusMode !== "focal" || span <= 120);
   }
 
   function rebuildAggregatedPlaces() {
@@ -471,17 +459,17 @@
       const places = Array.isArray(entry.places) ? entry.places : [];
       let entryHasGeo = false;
       places.forEach(place => {
-        if (!place || !place.place_id || !place.name) return;
+        if (!app.isMapPlace(place)) return;
         const coords = place.coordinates;
-        if (!Array.isArray(coords) || coords.length !== 2 || !Number.isFinite(coords[0]) || !Number.isFinite(coords[1])) return;
-        entryHasGeo = true;
         const isReviewedPin = readableSet.has(entry.entry_id) && place.verification_status === "reviewed";
+        if (!app.localMode && !isReviewedPin) return;
+        entryHasGeo = true;
         let bucket = map.get(place.place_id);
-        if (!bucket) {
+        if (!bucket || (isReviewedPin && !bucket.verified)) {
           bucket = {
             place_id: place.place_id,
             name: place.name,
-            aliases: Array.isArray(place.aliases) ? [...place.aliases] : [],
+            aliases: [...new Set([...(bucket?.aliases || []), ...(place.aliases || [])])],
             category: place.category || "landmark",
             township: place.township || "",
             coordinates: [coords[0], coords[1]],
@@ -492,15 +480,10 @@
             verification_status: isReviewedPin ? "reviewed" : (place.verification_status || "source_checked"),
             verified: isReviewedPin,
             isDraft: !isReviewedPin,
-            entries: []
+            entries: bucket?.entries || []
           };
           map.set(place.place_id, bucket);
         } else {
-          if (isReviewedPin) {
-            bucket.verified = true;
-            bucket.isDraft = false;
-            bucket.verification_status = "reviewed";
-          }
           if (Array.isArray(place.aliases)) {
             place.aliases.forEach(a => {
               if (a && !bucket.aliases.includes(a)) bucket.aliases.push(a);
@@ -516,20 +499,10 @@
 
     mapState.aggregatedPlaces = map;
 
-    // Count verified literature places across readableEntries (always truthful in public mode!)
-    const verifiedIds = new Set();
-    readable.forEach(entry => {
-      (entry.places || []).forEach(p => {
-        if (p?.place_id && p.verification_status === "reviewed" && Array.isArray(p.coordinates) && p.coordinates.length === 2) {
-          verifiedIds.add(p.place_id);
-        }
-      });
-    });
-
     return {
       totalPins: map.size,
       matchedEntries: matchedEntriesSet.size,
-      verifiedCount: verifiedIds.size
+      verifiedCount: [...map.values()].filter(p => p.verified).length
     };
   }
 
@@ -561,8 +534,11 @@
     }
   }
 
-  function registerFeature(key, info) {
-    if (key) mapState.featureLookup.set(key, info);
+  function registerFeature(layer, info) {
+    const key = `${layer}:${info.place_id}`;
+    mapState.featureLookup.set(info.place_id, info);
+    mapState.featureLookup.set(key, info);
+    return key;
   }
 
   function renderBaseLayers() {
@@ -584,7 +560,7 @@
         const name = props.name || props.short_name || `镇街 ${idx + 1}`;
         const shortName = props.short_name || name.replace(/(街道办事处|街道|镇)$/, "");
 
-        registerFeature(pid, {
+        const key = registerFeature("township", {
           place_id: pid,
           name,
           short_name: shortName,
@@ -601,9 +577,9 @@
 
         const path = svgEl("path", {
           d,
-          class: `township-poly${mapState.selectedKey === pid ? " is-selected" : ""}`,
+          class: `township-poly${mapState.selectedKey === key ? " is-selected" : ""}`,
           "vector-effect": "non-scaling-stroke",
-          "data-feature-key": pid,
+          "data-feature-key": key,
           "data-tip-title": name,
           "data-tip-sub": "章丘镇街分区 · 点击查看详情"
         });
@@ -612,7 +588,7 @@
         const label = svgEl("text", {
           x: cx.toFixed(1),
           y: cy.toFixed(1),
-          class: `township-label${mapState.selectedKey === pid ? " is-selected" : ""}`
+          class: `township-label${mapState.selectedKey === key ? " is-selected" : ""}`
         });
         label.textContent = shortName;
         tg.appendChild(label);
@@ -631,7 +607,7 @@
         const pid = props.place_id || `water-${kind}-${idx}`;
         const center = geometryCenter(f.geometry, props.center);
 
-        registerFeature(pid, {
+        const key = registerFeature("water", {
           place_id: pid,
           name: name || "章丘水系",
           aliases: props.aliases || [],
@@ -652,7 +628,7 @@
               d,
               class: "water-lake",
               "vector-effect": "non-scaling-stroke",
-              "data-feature-key": pid,
+              "data-feature-key": key,
               "data-tip-title": name || "湖泊湿地",
               "data-tip-sub": props.summary || "章丘湖泊水系"
             }));
@@ -670,7 +646,7 @@
               d,
               class: "water-river",
               "vector-effect": "non-scaling-stroke",
-              "data-feature-key": pid,
+              "data-feature-key": key,
               "data-tip-title": name || "河流",
               "data-tip-sub": props.summary || "章丘水系"
             }));
@@ -687,7 +663,7 @@
             class: "water-spring map-point-group",
             "data-x": x.toFixed(1),
             "data-y": y.toFixed(1),
-            "data-feature-key": pid,
+            "data-feature-key": key,
             "data-tip-title": name || "泉点",
             "data-tip-sub": props.summary || "百脉泉群 / 名泉"
           });
@@ -715,7 +691,7 @@
         const pid = props.place_id || `greatwall-${kind}-${idx}`;
         const center = geometryCenter(f.geometry, props.center);
 
-        registerFeature(pid, {
+        const key = registerFeature("wall", {
           place_id: pid,
           name,
           aliases: props.aliases || [],
@@ -736,7 +712,7 @@
               d,
               class: "wall-line",
               "vector-effect": "non-scaling-stroke",
-              "data-feature-key": pid,
+              "data-feature-key": key,
               "data-tip-title": name,
               "data-tip-sub": props.summary || "春秋战国齐长城南线遗存"
             }));
@@ -748,7 +724,7 @@
             class: "wall-pass map-point-group",
             "data-x": x.toFixed(1),
             "data-y": y.toFixed(1),
-            "data-feature-key": pid,
+            "data-feature-key": key,
             "data-tip-title": name,
             "data-tip-sub": props.summary || "齐长城关隘/隘口"
           });
@@ -806,12 +782,13 @@
       if (mapState.eraMode === "all") {
         isActive = true;
       } else if (mapState.eraMode === "year") {
-        isActive = (sYear !== null && eYear !== null && mapState.activeYear >= sYear && mapState.activeYear <= eYear) || activeSeatIds.has(pid);
+        isActive = sYear !== null && eYear !== null && sYear <= activeYear && activeYear <= eYear;
       } else if (era) {
-        isActive = activeSeatIds.has(pid) || seatEraIds.includes(era.era_id);
+        isActive = (activeSeatIds.has(pid) || seatEraIds.includes(era.era_id)) &&
+          sYear !== null && eYear !== null && sYear <= era.end_year && eYear >= era.start_year;
       }
 
-      registerFeature(pid, {
+      const key = registerFeature("seat", {
         place_id: pid,
         name,
         aliases: props.aliases || [],
@@ -831,7 +808,7 @@
         class: `seat-marker map-point-group${isActive ? " is-active" : ""}`,
         "data-x": x.toFixed(1),
         "data-y": y.toFixed(1),
-        "data-feature-key": pid,
+        "data-feature-key": key,
         "data-tip-title": `${name}（古治所）`,
         "data-tip-sub": props.period_label || formatYearRange(sYear, eYear)
       });
@@ -940,7 +917,9 @@
           `<button type="button" class="era-pill${isActive ? " active" : ""}" data-era="${esc(era.era_id)}" title="${esc(era.label)}" aria-pressed="${isActive}">${esc(era.short_label || era.label)}</button>`
         );
       });
+      const focusedEra = pillsWrap.contains(document.activeElement) ? document.activeElement.dataset.era : null;
       pillsWrap.innerHTML = pills.join("");
+      if (focusedEra) [...pillsWrap.children].find(btn => btn.dataset.era === focusedEra)?.focus({ preventScroll: true });
     }
 
     const ticksWrap = byId("map-scrubber-ticks");
@@ -972,6 +951,7 @@
       if (headEl) headEl.textContent = era.headline || era.summary || "";
     }
 
+    byId("map-year-scrubber")?.setAttribute("aria-valuetext", yearEl?.textContent || "全时段");
     const app = getApp();
     if (statsEl) {
       if (!app?.localMode && stats.verifiedCount === 0) {
@@ -1061,6 +1041,7 @@
     if (!indexPanel || !inspector || !body) return;
 
     if (!mapState.selectedKey) {
+      mapState.selectedFeature = null;
       indexPanel.hidden = false;
       inspector.hidden = true;
       return;
@@ -1070,13 +1051,14 @@
     const base = mapState.featureLookup.get(mapState.selectedKey);
     if (!agg && !base) {
       mapState.selectedKey = null;
+      mapState.selectedFeature = null;
       indexPanel.hidden = false;
       inspector.hidden = true;
       return;
     }
 
     const info = {
-      place_id: mapState.selectedKey,
+      place_id: agg?.place_id || base.place_id,
       name: agg?.name || base?.name || "章丘地点",
       short_name: base?.short_name || "",
       aliases: [...new Set([...(agg?.aliases || []), ...(base?.aliases || [])])].filter(a => a && a !== (agg?.name || base?.name)),
@@ -1232,8 +1214,9 @@
       btn.setAttribute("aria-pressed", "true");
       btn.textContent = "❚❚ 暂停巡礼";
     }
-    step();
+    if (idx === eras.length - 1) idx = -1;
     mapState.playTimer = setInterval(step, 2400);
+    step();
   }
 
   function setEra(eraId, opts = {}) {
@@ -1261,9 +1244,10 @@
   function setYear(year, opts = {}) {
     stopPlayback();
     const safeYear = Number(year);
-    if (!Number.isFinite(safeYear) || safeYear === 0) return;
+    if (!Number.isSafeInteger(safeYear) || safeYear === 0) return;
     mapState.eraMode = "year";
-    mapState.activeYear = Math.max(-6500, Math.min(2026, Math.round(safeYear)));
+    const eras = getEras();
+    mapState.activeYear = Math.max(eras[0].start_year, Math.min(eras[eras.length - 1].end_year, safeYear));
     const era = eraForYear(mapState.activeYear);
     mapState.activeEraId = era ? era.era_id : "all";
     const scrubber = byId("map-year-scrubber");
@@ -1272,6 +1256,28 @@
     }
     refreshAll();
     if (!opts.silentHash) syncMapHash();
+  }
+
+  function validLayerFeature(feature) {
+    const point = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) &&
+      p[0] >= DEFAULT_BOUNDS.minLon && p[0] <= DEFAULT_BOUNDS.maxLon &&
+      p[1] >= DEFAULT_BOUNDS.minLat && p[1] <= DEFAULT_BOUNDS.maxLat;
+    const line = a => Array.isArray(a) && a.length >= 2 && a.every(point);
+    const rings = a => Array.isArray(a) && a.length > 0 && a.every(r =>
+      line(r) && r.length >= 4 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1]);
+    const props = feature?.properties;
+    if (feature?.type !== "Feature" || !props || (props.center && !point(props.center)) ||
+        (props.aliases && !Array.isArray(props.aliases))) return false;
+    const geom = feature.geometry;
+    const coords = geom?.coordinates;
+    switch (geom?.type) {
+      case "Point": return point(coords);
+      case "LineString": return line(coords);
+      case "Polygon": return rings(coords);
+      case "MultiLineString": return Array.isArray(coords) && coords.length > 0 && coords.every(line);
+      case "MultiPolygon": return Array.isArray(coords) && coords.length > 0 && coords.every(rings);
+      default: return false;
+    }
   }
 
   async function loadGeoLayers() {
@@ -1283,10 +1289,11 @@
     ];
     const results = await Promise.allSettled(
       specs.map(async ([key, url]) => {
-        const resp = await fetch(url, { cache: "no-store" });
+        const resp = await fetch(url, { cache: "no-store", redirect: "error", mode: "same-origin" });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const json = await resp.json();
-        if (!json || !Array.isArray(json.features)) throw new Error("Invalid GeoJSON");
+        if (json?.type !== "FeatureCollection" || !Array.isArray(json.features) ||
+            !json.features.every(validLayerFeature)) throw new Error("Invalid map layer");
         return [key, json];
       })
     );
@@ -1329,7 +1336,7 @@
 
     svg.addEventListener("pointerdown", event => {
       if (event.button !== 0 && event.pointerType === "mouse") return;
-      svg.setPointerCapture?.(event.pointerId);
+      (event.target.closest("[data-feature-key]") || svg).setPointerCapture?.(event.pointerId);
       mapState.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       mapState.didDrag = false;
       if (mapState.pointers.size === 1) {
@@ -1377,11 +1384,9 @@
             hideTooltip();
           }
           if (mapState.didDrag) {
-            const rect = svg.getBoundingClientRect();
-            const ratioX = VIEW_W / Math.max(1, rect.width);
-            const ratioY = VIEW_H / Math.max(1, rect.height);
-            mapState.viewport.tx = mapState.dragOrigin.tx + dxClient * ratioX;
-            mapState.viewport.ty = mapState.dragOrigin.ty + dyClient * ratioY;
+            const [ox, oy] = clientToSvgPoint(mapState.dragOrigin.clientX, mapState.dragOrigin.clientY);
+            mapState.viewport.tx = mapState.dragOrigin.tx + sx - ox;
+            mapState.viewport.ty = mapState.dragOrigin.ty + sy - oy;
             applyViewportTransform();
           }
         } else if (mapState.pointers.size === 2 && mapState.pinchStart) {
@@ -1411,8 +1416,12 @@
     });
 
     function endPointer(event) {
-      mapState.pointers.delete(event.pointerId);
-      if (mapState.pointers.size === 0) {
+      if (!mapState.pointers.delete(event.pointerId)) return;
+      if (mapState.pointers.size === 1) {
+        const point = mapState.pointers.values().next().value;
+        mapState.dragOrigin = { clientX: point.x, clientY: point.y, tx: mapState.viewport.tx, ty: mapState.viewport.ty };
+        mapState.pinchStart = null;
+      } else if (mapState.pointers.size === 0) {
         svg.classList.remove("is-panning");
         mapState.dragOrigin = null;
         mapState.pinchStart = null;
@@ -1421,6 +1430,7 @@
 
     svg.addEventListener("pointerup", endPointer);
     svg.addEventListener("pointercancel", endPointer);
+    svg.addEventListener("lostpointercapture", endPointer);
     svg.addEventListener("pointerleave", () => {
       if (!mapState.pointers.size) hideTooltip();
     });
@@ -1437,6 +1447,13 @@
     });
 
     svg.addEventListener("keydown", event => {
+      const feature = event.target.closest("[data-feature-key]");
+      if (feature && (event.key === "Enter" || event.key === " ")) {
+        event.preventDefault();
+        selectFeature(feature.dataset.featureKey, { zoom: true });
+        byId("place-inspector-back")?.focus();
+        return;
+      }
       const step = 64;
       if (event.key === "ArrowLeft") {
         event.preventDefault();
@@ -1514,7 +1531,10 @@
       if (btn) selectFeature(btn.dataset.selectPlace, { zoom: true });
     });
 
-    byId("place-inspector-back")?.addEventListener("click", () => selectFeature(null));
+    byId("place-inspector-back")?.addEventListener("click", () => {
+      selectFeature(null);
+      byId("spacetime-svg")?.focus();
+    });
 
     byId("place-inspector-body")?.addEventListener("click", event => {
       const storyBtn = event.target.closest("[data-open-story]");
@@ -1526,7 +1546,7 @@
         const params = new URLSearchParams();
         if (mapState.eraMode === "era" && mapState.activeEraId !== "all") params.set("era", mapState.activeEraId);
         if (mapState.eraMode === "year") params.set("year", String(mapState.activeYear));
-        params.set("place", mapState.selectedFeature.info.place_id);
+        params.set("place", mapState.selectedKey);
         const url = `${location.origin}${location.pathname}${location.search}#map?${params.toString()}`;
         getApp()?.copyText(url, "已复制地点深链");
         return;
@@ -1558,22 +1578,21 @@
 
   function applyRouteParams(params) {
     if (!params) return;
-    if (!mapState.layersLoaded) {
-      mapState.pendingRouteParams = new URLSearchParams(params.toString());
+    if (!mapState.layersLoaded || !getApp()?.state.dataLoaded) {
+      mapState.pendingRouteParams = new URLSearchParams(params);
+      return;
     }
     const era = params.get("era");
     const year = params.get("year");
     const place = params.get("place");
     if (era) {
       setEra(era, { silentHash: true });
-    } else if (year && Number.isFinite(Number(year)) && Number(year) !== 0) {
+    } else if (year && /^-?[1-9]\d*$/.test(year) && Number.isSafeInteger(Number(year))) {
       setYear(Number(year), { silentHash: true });
-    } else if (place && mapState.eraMode !== "all" && !mapState.aggregatedPlaces.has(place)) {
+    } else if (mapState.eraMode !== "all") {
       setEra("all", { silentHash: true });
     }
-    if (place) {
-      selectFeature(place, { zoom: true, silentHash: true });
-    }
+    if (place || mapState.selectedKey) selectFeature(place, { zoom: true, silentHash: true });
   }
 
   function init() {
@@ -1597,6 +1616,10 @@
   function onViewChange(nextView) {
     if (nextView !== "map") {
       stopPlayback();
+      mapState.pendingRouteParams = null;
+      mapState.pointers.clear();
+      mapState.dragOrigin = mapState.pinchStart = null;
+      byId("spacetime-svg")?.classList.remove("is-panning");
       hideTooltip();
     } else {
       updateScaleBar();
