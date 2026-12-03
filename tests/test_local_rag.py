@@ -697,6 +697,35 @@ class LocalRagTests(unittest.TestCase):
             thread.join(timeout=5)
             engine.close()
 
+    def test_county_seat_migration_synonyms_without_literal_qianxi(self) -> None:
+        # Real Zhangqiu gazetteers typically write 迁治/移治/迁驻 rather than literal 迁徙.
+        s001_md = self.parsed_root / "02-zhangqiu-xianzhi-1992" / "full.md"
+        s001_md.write_text(
+            s001_md.read_text(encoding="utf-8").replace("迁徙", "迁治"),
+            encoding="utf-8",
+        )
+        entries_path = self.site_dir / "data" / "entries.local.json"
+        entries_path.write_text(
+            entries_path.read_text(encoding="utf-8").replace("迁徙", "迁治"),
+            encoding="utf-8",
+        )
+        for use_fts in (True, False):
+            with self.subTest(use_fts=use_fts):
+                engine = self._make_engine(use_fts=use_fts)
+                try:
+                    seat_res = engine.ask(question="章丘历代县治迁徙过哪几个地方？")
+                    self.assertFalse(seat_res["abstained"])
+                    self.assertTrue(seat_res["matched_entries"])
+                    self.assertTrue(seat_res["page_evidences"])
+
+                    # OOD mixed queries and filter-only OOD queries must still abstain strictly.
+                    mixed_ood = engine.ask(question="章丘历代县治火星卫星轨道？")
+                    self.assertTrue(mixed_ood["abstained"])
+                    filtered_ood = engine.ask(question="火星卫星轨道", place_name="明水")
+                    self.assertTrue(filtered_ood["abstained"])
+                finally:
+                    engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

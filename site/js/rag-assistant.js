@@ -10,9 +10,9 @@
   ];
 
   const LOCAL_EXPANSIONS = {
-    "县治": ["治所", "东平陵", "高唐", "女郎山", "绣惠", "明水", "迁治"],
-    "治所": ["县治", "东平陵", "高唐", "女郎山", "绣惠", "明水", "迁治"],
-    "迁徙": ["治所", "县治", "东平陵", "女郎山", "绣惠", "明水"],
+    "县治": ["治所", "东平陵", "高唐", "女郎山", "绣惠", "明水", "迁治", "移治"],
+    "治所": ["县治", "东平陵", "高唐", "女郎山", "绣惠", "明水", "迁治", "移治"],
+    "迁徙": ["治所", "县治", "东平陵", "女郎山", "绣惠", "明水", "迁治", "移治"],
     "城子崖": ["龙山文化", "黑陶", "东平陵", "城子崖遗址"],
     "东平陵": ["平陵城", "东平陵故城", "城子崖"],
     "百脉泉": ["墨泉", "梅花泉", "漱玉泉", "东麻湾", "西麻湾", "眼明泉", "明水", "李清照"],
@@ -21,6 +21,20 @@
     "旧军": ["祥字号", "孟洛川", "瑞蚨祥", "谦祥益", "万盛炉"],
     "齐长城": ["锦阳关", "青野", "石门", "鸡爪顶", "三王峪", "垛庄", "文祖"]
   };
+
+  const STRICT_SUBJECT_SYNONYMS = {
+    "县治": ["县治", "治所", "迁治", "移治"],
+    "治所": ["治所", "县治", "迁治", "移治"],
+    "迁徙": ["迁徙", "迁治", "移治", "徙治", "迁驻"],
+    "迁治": ["迁治", "移治", "县治", "治所", "迁徙"],
+    "移治": ["移治", "迁治", "县治", "治所", "迁徙"],
+    "故迹": ["故迹", "故里", "故居", "里籍"],
+    "名泉": ["名泉", "泉群"]
+  };
+
+  const GENERIC_FRAMING_TERMS = [
+    "章丘", "历代", "历史", "文献", "兴起", "起源", "由来", "变迁", "古代", "近代", "现代", "当代"
+  ];
 
   const ragState = {
     initialized: false,
@@ -168,7 +182,7 @@
     const terms = extractClientTerms(payload.question);
     let remainder = payload.question;
     const subjects = Object.keys(LOCAL_EXPANSIONS).filter(term => remainder.includes(term));
-    for (const term of [...STOP_PHRASES, ...subjects, "章丘", "历代", "历史", "文献"]) {
+    for (const term of [...STOP_PHRASES, ...subjects, ...GENERIC_FRAMING_TERMS]) {
       remainder = remainder.split(term).join(" ");
     }
     subjects.push(...remainder.split(/[^\p{L}\p{N}]+|[的与和及在是有为过之]/u).filter(s => s.length >= 2));
@@ -226,7 +240,8 @@
 
     const evidence = top.map(e => [e.title, e.summary, e.body, ...(e.place_names || []),
       ...(e.canonical_places || []), ...(e.search_aliases || [])].join(" ")).join(" ").toLowerCase();
-    if (!top.length || subjects.some(term => !evidence.includes(term.toLowerCase()))) {
+    const subjectCovered = term => (STRICT_SUBJECT_SYNONYMS[term] || [term]).some(syn => evidence.includes(syn.toLowerCase()));
+    if (!top.length || subjects.some(term => !subjectCovered(term))) {
       return {
         ok: true,
         question: payload.question,
