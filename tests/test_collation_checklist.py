@@ -169,6 +169,13 @@ class CollationChecklistValidatorTests(unittest.TestCase):
             "ZQ-S051": "51-zhangqiu-zonghe-guotu-guihua",
             "ZQ-S052": "52-zhangqiu-shiqing-1986-1995",
             "ZQ-S053": "53-gucunluo-li-de-jinan",
+            "ZQ-S054": "54-weishan-hanmu-k1-shouji",
+            "ZQ-S055": "55-weishan-taoyong-caihui-yanliao",
+            "ZQ-S056": "56-luozhuang-hanmu-peizangkeng-qingli",
+            "ZQ-S057": "57-dongpingling-handai-tongqi",
+            "ZQ-S058": "58-dongpingling-zhuzaoqu-2009-jianbao",
+            "ZQ-S059": "59-dongpingling-zhuzaoqu-2012-jianbao",
+            "ZQ-S060": "60-dongpingling-yetiequ-2012-keji-kaogu",
         }
         for sid, slug in expected.items():
             self.assertEqual(slug, VALIDATOR.CANONICAL_BOOK_SLUGS.get(sid))

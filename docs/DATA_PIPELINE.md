@@ -72,6 +72,13 @@
 | `ZQ-S051` | `51-zhangqiu-zonghe-guotu-guihua` | `20261203-zhangqiu-51-zonghe-guotu-guihua` | 章丘县综合国土规划（1991，91 页） |
 | `ZQ-S052` | `52-zhangqiu-shiqing-1986-1995` | `20261203-zhangqiu-52-zhangqiu-shiqing-1986-1995` | 章丘市情 1986–1995（1997，619 页） |
 | `ZQ-S053` | `53-gucunluo-li-de-jinan` | `20261203-zhangqiu-53-gucunluo-li-de-jinan` | 古村落里的济南（2017，417 页；仅抽取章丘辖区 15 村） |
+| `ZQ-S054` | `54-weishan-hanmu-k1-shouji` | `20261204-zhangqiu-54-weishan-hanmu-k1-shouji` | 危山汉墓一号陪葬坑发掘手记（王守功等，10 页） |
+| `ZQ-S055` | `55-weishan-taoyong-caihui-yanliao` | `20261204-zhangqiu-55-weishan-taoyong-caihui-yanliao` | 山东危山西汉墓出土陶器彩绘颜料研究（夏寅等，2008，8 页） |
+| `ZQ-S056` | `56-luozhuang-hanmu-peizangkeng-qingli` | `20261204-zhangqiu-56-luozhuang-hanmu-peizangkeng-qingli` | 山东章丘市洛庄汉墓陪葬坑的清理（《考古》2004，NSSD 完整含折页图六版，22 页） |
+| `ZQ-S057` | `57-dongpingling-handai-tongqi` | `20261204-zhangqiu-57-dongpingling-handai-tongqi` | 山东章丘市东平陵故城出土汉代铜器（宁荫棠、牛祺安，1997，3 页） |
+| `ZQ-S058` | `58-dongpingling-zhuzaoqu-2009-jianbao` | `20261204-zhangqiu-58-dongpingling-zhuzaoqu-2009-jianbao` | 济南市章丘区东平陵城遗址铸造区2009年发掘简报（《考古》2019，18 页） |
+| `ZQ-S059` | `59-dongpingling-zhuzaoqu-2012-jianbao` | `20261204-zhangqiu-59-dongpingling-zhuzaoqu-2012-jianbao` | 济南市章丘区东平陵城遗址铸造区2012年发掘简报（《考古》2020，12 页） |
+| `ZQ-S060` | `60-dongpingling-yetiequ-2012-keji-kaogu` | `20261204-zhangqiu-60-dongpingling-yetiequ-2012-keji-kaogu` | 科技为传统田野考古装上火眼金睛——以2012年度山东章丘东平陵故城冶铁区考古为例（赵兰会，6 页） |
 
 ## 2. 持续投递新材料的日常流程
 
