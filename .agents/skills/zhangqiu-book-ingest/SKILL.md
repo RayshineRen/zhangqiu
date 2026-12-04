@@ -23,11 +23,24 @@ Follow this end-to-end procedure whenever new Zhangqiu source books arrive or an
    - Complete GPU MinerU parsing and `CORPUS_INDEX.md` refresh **before** running collation merges that cite that volume.
    - Compare old vs. new `page_count` and `source_sha256` in `metadata.json`. If physical page count shifted, audit physical-page offsets in `data/private/shards/ZQ-Sxxx.entries.jsonl` and `corpus_collation_checklist.jsonl`, and re-check whether legacy `ocr_or_refine` misreadings resolved in the HD scan.
 
+## Phase 0.5: Bulk GPU Parsing & Two-Phase Mirroring (`scripts/batch_gpu_ingest.py`)
+
+When ingesting multiple new PDFs at once via `ky-4090` (4× RTX 4090 D), use `scripts/batch_gpu_ingest.py` (configurable via env vars `ZHANGQIU_RCLONE_BIN`, `ZHANGQIU_GPU_HOST`, `ZHANGQIU_REMOTE_INCOMING`, `ZHANGQIU_REMOTE_OUTPUT`, `ZHANGQIU_REMOTE_PARSER_BIN`):
+
+1. **Drive parity & no-proxy rule for `rclone`**:
+   - Run `python scripts/batch_gpu_ingest.py sync-raw` using the default environment — **never override `HTTP_PROXY`/`HTTPS_PROXY` on `rclone`**, as forcing local proxy ports causes large media transfers to time out.
+2. **Single-SSH remote 4-GPU dynamic scheduling**:
+   - Avoid launching multiple simultaneous local `ssh` sessions over WAN/FRP tunnels (simultaneous handshakes can stall). Run `python scripts/batch_gpu_ingest.py parse-remote --source-ids ZQ-Sxxx ... --gpus 0,1,2,3`, which pushes a single LF-only remote Python dispatcher over one SSH connection, skips already-valid outputs (`parsed_pages == page_count` and `broken_image_links == 0`), and dynamically fills idle GPUs.
+3. **Two-phase pull (start shard extraction immediately) + tar pipe-drain**:
+   - First run `python scripts/batch_gpu_ingest.py pull-text --source-ids ...` (~10s for text + metadata only, excluding `.chunks/` and `images/`) so Phase 2 shard extraction can begin immediately.
+   - In parallel, run `python scripts/batch_gpu_ingest.py pull-images --source-ids ...` (explicitly drains trailing tar bytes from `stdout` before `wait()` to prevent SSH pipe deadlocks), then mirror complete parsed folders to Google Drive via `python scripts/batch_gpu_ingest.py sync-drive --source-ids ...` and audit all local volumes via `python scripts/batch_gpu_ingest.py audit-images`.
+
 ## Phase 1: Register Volumes & Sync Local Catalog
 
 1. **Register new volumes in the single source of truth**:
    - Register every new `(ZQ-Sxxx, <nn>-<book-slug>)` once in `BOOK_CATALOG_SPECS` inside `scripts/catalog_specs.py` (populate `publication_year` only when explicitly attested on copyright page/title; otherwise `None`). Both `scripts/sync_mineru_to_local.py` and `scripts/validate_collation_checklist.py` import `catalog_specs.py` automatically.
-   - Update `docs/DATA_PIPELINE.md` and `docs/PROJECT_CONTEXT.md` volume mapping and totals.
+   - Register newly attested Zhangqiu villages, towns, and landmarks in **both** `scripts/entity_aliases.py` (strictly collision-free) **and** `scripts/places_registry.py` (WGS84 coordinates inside `ZHANGQIU_WGS84_BOUNDS`), then run `python scripts/places_registry.py` so new cards receive map coordinates automatically on merge.
+   - Update `docs/DATA_PIPELINE.md`, `docs/PROJECT_CONTEXT.md`, and canonical slug coverage in `tests/test_collation_checklist.py`.
 2. **Refresh `site/data/catalog.local.json` safely**:
    ```bash
    # From local mirror (fastest when full.md/metadata.json already mirrored locally):
@@ -82,7 +95,9 @@ python scripts/merge_entry_shards.py \
    - **P2**: Single-witness, competing figures, or fact-vs-folklore split -> preserve all `variants` with citations.
    - **P3**: Deduplicate reprints/compilations (e.g., local monograph -> 政协文史集粹) so reprints are never counted as independent corroboration.
    - Unchecked LLM findings MUST stay `verification_status="model_conclusion_unverified"` with `printed_pages=null`; upgrade to `image_verified` only after inspecting rendered original PDF page images. Use `resolution_status="revisit_on_new_ingest"` and extensible `batch:*` / `topic:*` / `vol:*` `revisit_tags` for future batches.
-2. Render companion Markdown deterministically to the canonical unversioned local baseline (`data/private/collation/corpus_collation_checklist.jsonl` and `CORPUS_COLLATION_CHECKLIST.md`; archive any historical dated snapshots under `data/private/collation/archive/`) and validate both files:
+2. **Update affected existing `ZQ-CL-*` items in-place (living checklist)**:
+   - Whenever new volumes resolve, narrow, or corroborate an existing checklist item (e.g., area/date/person disambiguation), update that existing `ZQ-CL-*` item in-place (`volumes_involved`, `locus_summary`, `variants`, `proposed_action`, `resolution_status`) in addition to appending new `ZQ-CL-xxx` IDs. Preserve existing `image_verified` statuses and keep `source_reports` within `maxItems: 3` aligned with `model_attribution`.
+3. Render companion Markdown deterministically to the canonical unversioned local baseline (`data/private/collation/corpus_collation_checklist.jsonl` and `CORPUS_COLLATION_CHECKLIST.md`; archive any historical dated snapshots under `data/private/collation/archive/`) and validate both files sequentially (never run render and validate concurrently):
    ```bash
    python scripts/render_collation_markdown.py \
      data/private/collation/corpus_collation_checklist.jsonl \
@@ -93,14 +108,16 @@ python scripts/merge_entry_shards.py \
      data/private/collation/corpus_collation_checklist.jsonl \
      --markdown data/private/collation/CORPUS_COLLATION_CHECKLIST.md
    ```
-3. **Re-run `scripts/merge_entry_shards.py`** once the updated canonical checklist lands at `data/private/collation/corpus_collation_checklist.jsonl` (`discover_default_collation_jsonl` picks it up automatically) so `site/data/entries.local.json` links all new high-signal `ZQ-CL-xxx` notes. Optionally run `python scripts/curate_canonical_entries.py --discover-clusters` to inspect multi-book topics ready for Tier-2 curation.
+   - Mirror the updated `.jsonl` and `.md` to `data/private/drive_mirror/research/` as well so no stale local mirror copy lingers.
+4. **Re-run `scripts/merge_entry_shards.py`** once the updated canonical checklist lands at `data/private/collation/corpus_collation_checklist.jsonl` (`discover_default_collation_jsonl` picks it up automatically) so `site/data/entries.local.json` links all new high-signal `ZQ-CL-xxx` notes and WGS84 places. Note: `scripts/serve_local_rag.py` supports mtime-based hot-reload and automatically picks up refreshed catalog, entries, collations, and parsed books on the next request without manual restart. Optionally run `python scripts/curate_canonical_entries.py --discover-clusters` to inspect multi-book topics ready for Tier-2 curation.
 
 ## Phase 4: Cloud Alignment Sync & Public Boundary Gates (Mandatory)
 
 1. **Sync private research artifacts back to Google Drive** (`gdrive:AI-Cloud-Hub/research/zhangqiu/`) so local disk and Drive never diverge:
    - Updated `corpus_collation_checklist.jsonl` and `CORPUS_COLLATION_CHECKLIST.md`
    - New/updated `shards/ZQ-S*.entries.jsonl` -> `gdrive:AI-Cloud-Hub/research/zhangqiu/shards/`
-   - Updated `CORPUS_INDEX.md` and any new collation revisit reports (`*.md`)
+   - Updated `CORPUS_INDEX.md`, Phase-2 Chinese digests (`inbox-processed/YYYY-MM/`), and any new collation revisit reports (`*.md`)
+   - Verify local image parity across all volumes with `python scripts/batch_gpu_ingest.py audit-images` (0 mismatches, 0 broken links).
 2. **Ensure local pre-commit hook & run all four public repository gates before any Git commit/push** (every command must exit 0):
    ```bash
    python scripts/install_git_hooks.py  # once per clone

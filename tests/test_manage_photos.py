@@ -197,7 +197,7 @@ class PhotoPipelineTests(unittest.TestCase):
                     "title": "xiuhui_gate_front.jpg",
                     "description": "绣惠老城南门老照片翻拍",
                     "photoTakenTime": {"timestamp": "788918400"},  # 1995-01-01 UTC
-                    "geoDataExif": {"latitude": 36.7971, "longitude": 117.4681},
+                    "geoDataExif": {"latitude": 36.8121, "longitude": 117.4841},
                     "people": [],
                 },
                 ensure_ascii=False,
