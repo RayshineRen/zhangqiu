@@ -787,6 +787,84 @@ class LocalRagTests(unittest.TestCase):
                 finally:
                     engine.close()
 
+    def test_vlm_details_toc_downweight_trad_simp_comma_and_p1_warning(self) -> None:
+        s001_md = self.parsed_root / "02-zhangqiu-xianzhi-1992" / "full.md"
+        extra_pages = (
+            "\n\n<!-- page: 5 -->\n"
+            "## 目录\n"
+            "第一章 城子崖发掘 …… 12\n"
+            "第二章 城子崖发掘面积 …… 37\n"
+            "第三章 城子崖黑陶 …… 45\n"
+            "第四章 城子崖遗址 …… 58\n"
+            "\n\n<!-- page: 6 -->\n"
+            "<details><summary>Image Description</summary>natural image Portrait of a person in traditional attire</details>\n"
+            "城子崖第二次發掘佔面積15,208方公尺，龍山遺址出土蛋殼黑陶。\n"
+            "\n\n<!-- page: 7 -->\n"
+            "民国时期龙山街道文献记载，并附2025号档案编号。\n"
+            "\n\n<!-- page: 8 -->\n"
+            "全区工业与GDP统计表摘录。\n"
+        )
+        s001_md.write_text(s001_md.read_text(encoding="utf-8") + extra_pages, encoding="utf-8")
+        cat_path = self.site_dir / "data" / "catalog.local.json"
+        cat_obj = json.loads(cat_path.read_text(encoding="utf-8"))
+        for src in cat_obj["sources"]:
+            if src["source_id"] == "ZQ-S001":
+                src["page_count"] = 20
+        cat_path.write_text(json.dumps(cat_obj, ensure_ascii=False), encoding="utf-8")
+
+        with self.collation_path.open("a", encoding="utf-8") as fh:
+            fh.write(
+                json.dumps(
+                    {
+                        "id": "ZQ-CL-888",
+                        "item_type": "variant_conflict",
+                        "principle": "P1",
+                        "topic": "城子崖面积排印校勘",
+                        "entities": ["城子崖"],
+                        "volumes_involved": ["ZQ-S001"],
+                        "locus_summary": "ZQ-S001 p.6",
+                        "variants": [
+                            {
+                                "label": "原页排印待核",
+                                "citations": [{"source_id": "ZQ-S001", "physical_pages": "6"}],
+                            }
+                        ],
+                        "proposed_action": "显式标明原页面积数字待核原书影像。",
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+
+        for use_fts in (True, False):
+            with self.subTest(use_fts=use_fts):
+                engine = self._make_engine(use_fts=use_fts)
+                try:
+                    res = engine.ask(question="城子崖第二次发掘面积15208")
+                    self.assertFalse(res["abstained"])
+                    p6_hits = [p for p in res["page_evidences"] if p["source_id"] == "ZQ-S001" and p["physical_page"] == 6]
+                    self.assertTrue(p6_hits, "Traditional + 15,208 page 6 should be recalled")
+                    self.assertNotIn("natural image", p6_hits[0]["excerpt"])
+                    self.assertNotIn("Portrait", p6_hits[0]["excerpt"])
+                    self.assertTrue(p6_hits[0].get("p1_warning"))
+                    self.assertFalse(
+                        any(p["source_id"] == "ZQ-S001" and p["physical_page"] == 5 for p in res["page_evidences"]),
+                        "TOC page 5 should be excluded when body page 6 matches",
+                    )
+
+                    for trap in (
+                        "纽约自由女神像是在哪一年建成的？",
+                        "2026年明水古城景区门票多少钱？",
+                        "城子崖遗址里有没有出土恐龙化石？",
+                        "章丘龙山街道2025年GDP有多少亿元？",
+                        "明水百脉泉旁边出土过秦始皇兵马俑或者三星堆青铜神树吗？",
+                    ):
+                        with self.subTest(trap=trap):
+                            trap_res = engine.ask(question=trap)
+                            self.assertTrue(trap_res["abstained"], f"Expected abstention for OOD trap: {trap}")
+                finally:
+                    engine.close()
+
 
 if __name__ == "__main__":
     unittest.main()

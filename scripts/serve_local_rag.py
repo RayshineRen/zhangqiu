@@ -71,6 +71,13 @@ DEFAULT_ERA_RANGES: dict[str, tuple[int, int]] = {
 }
 
 MACRO_TERMS = frozenset({"章丘", "章丘县", "章丘市", "章丘区", "济南", "山东"})
+TOWNSHIP_BROAD_TERMS = frozenset(
+    {
+        "明水", "双山", "枣园", "龙山", "埠村", "圣井", "普集", "绣惠", "相公庄",
+        "文祖", "官庄", "高官寨", "白云湖", "宁家埠", "曹范", "刁镇", "黄河镇", "垛庄",
+    }
+)
+FOLKLORE_ONLY_SOURCES = frozenset({"ZQ-S005"})
 
 # Natural-language question intent synonyms (strictly bounded historical/cultural terminology).
 QUERY_INTENT_STRICT_SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -83,7 +90,19 @@ QUERY_INTENT_STRICT_SYNONYMS: dict[str, tuple[str, ...]] = {
     "故里": ("故里", "故居", "里籍", "故迹"),
     "故居": ("故居", "故里", "里籍", "故迹"),
     "名泉": ("名泉", "泉群"),
+    "发掘": ("发掘", "考古发掘"),
+    "面积": ("面积", "占地面积", "占面积"),
+    "画宅子": ("画宅子", "相宅子"),
+    "相宅子": ("相宅子", "画宅子"),
+    "开皇十六年": ("开皇十六年", "596年"),
+    "开皇十八年": ("开皇十八年", "598年"),
 }
+DOMAIN_VOCAB_TERMS: frozenset[str] = frozenset(
+    {
+        "遗址", "墓地", "汉墓", "兵马俑", "黑陶", "蛋壳黑陶",
+        "牌匾", "宗祠", "石窟", "壁画", "煤矿", "铁匠", "商帮",
+    }
+)
 QUERY_INTENT_CLUSTER_SYNONYMS: dict[str, tuple[str, ...]] = {
     "县治": ("旧章丘城", "高唐", "建置沿革", "县城"),
     "治所": ("旧章丘城", "高唐", "建置沿革"),
@@ -93,18 +112,27 @@ QUERY_INTENT_CLUSTER_SYNONYMS: dict[str, tuple[str, ...]] = {
 }
 
 STOP_PHRASES: tuple[str, ...] = (
+    "是什么意思",
     "是什么关系",
     "有什么关系",
     "是怎么回事",
     "是什么时候",
     "什么时候",
     "是什么原因",
+    "怎么起家",
+    "一共开了",
+    "是不是",
+    "一回事",
+    "的意思",
     "有哪些",
     "有什么",
     "有多少",
+    "多少钱",
     "哪几个",
     "哪一年",
     "多少年",
+    "出土过",
+    "建成的",
     "是什么",
     "什么是",
     "在哪里",
@@ -116,6 +144,20 @@ STOP_PHRASES: tuple[str, ...] = (
     "有多高",
     "有多大",
     "有没有",
+    "意思",
+    "各在",
+    "哪个",
+    "朝代",
+    "做过",
+    "到底",
+    "究竟",
+    "听说",
+    "据说",
+    "旁边",
+    "那边",
+    "几家",
+    "亿元",
+    "是在",
     "哪年",
     "何时",
     "几年",
@@ -154,7 +196,7 @@ STOP_PHRASES: tuple[str, ...] = (
     "历史",
     "记载",
 )
-STOP_CHARS = frozenset("的了吗呢啊吧呀与和及跟同在从到向被把将对为是有过着之于么啥哪谁几都也还就很最更请问查看")
+STOP_CHARS = frozenset("的了吗呢啊吧呀与和及跟同在从到向被把将对为是有过着之于么啥哪谁几都也还就很最更请问查看里中上下各个每曾")
 GENERIC_NOISE_TERMS = frozenset(
     {
         "中国",
@@ -162,6 +204,7 @@ GENERIC_NOISE_TERMS = frozenset(
         "发展",
         "建设",
         "建成",
+        "出土",
         "工作",
         "文化",
         "历史",
@@ -171,8 +214,8 @@ GENERIC_NOISE_TERMS = frozenset(
         "时期",
         "传统",
         "文献",
-    "沿革",
-    "历代",
+        "沿革",
+        "历代",
         "古代",
         "近代",
         "现代",
@@ -186,6 +229,29 @@ GENERIC_NOISE_TERMS = frozenset(
         "长度",
     }
 )
+
+_TRAD_TO_SIMP_PAIRS = (
+    ("發", "发"), ("積", "积"), ("歷", "历"), ("歴", "历"), ("縣", "县"), ("龍", "龙"),
+    ("譚", "谭"), ("遺", "遗"), ("廣", "广"), ("漢", "汉"), ("齊", "齐"), ("魯", "鲁"),
+    ("舊", "旧"), ("繡", "绣"), ("鐵", "铁"), ("窯", "窑"), ("鑄", "铸"), ("銅", "铜"),
+    ("鐘", "钟"), ("衛", "卫"), ("國", "国"), ("鄉", "乡"), ("鎮", "镇"), ("區", "区"),
+    ("莊", "庄"), ("臺", "台"), ("廟", "庙"), ("橋", "桥"), ("關", "关"), ("嶺", "岭"),
+    ("劉", "刘"), ("張", "张"), ("趙", "赵"), ("孫", "孙"), ("陳", "陈"), ("陽", "阳"),
+    ("陰", "阴"), ("華", "华"), ("東", "东"), ("濟", "济"), ("萊", "莱"), ("蕪", "芜"),
+    ("鄒", "邹"), ("佔", "占"), ("畝", "亩"), ("層", "层"), ("牆", "墙"), ("獸", "兽"),
+    ("處", "处"), ("號", "号"), ("萬", "万"), ("餘", "余"), ("學", "学"), ("報", "报"),
+    ("圖", "图"), ("錄", "录"), ("誌", "志"), ("門", "门"), ("開", "开"), ("閉", "闭"),
+    ("間", "间"), ("時", "时"), ("實", "实"), ("體", "体"), ("點", "点"), ("數", "数"),
+    ("變", "变"), ("遷", "迁"), ("築", "筑"), ("蹟", "迹"), ("跡", "迹"), ("據", "据"),
+    ("墳", "坟"), ("營", "营"), ("寫", "写"), ("畫", "画"), ("歲", "岁"), ("義", "义"),
+    ("禮", "礼"), ("樂", "乐"), ("麵", "面"), ("經", "经"), ("紀", "纪"), ("傳", "传"),
+)
+_TRAD_TO_SIMP_TABLE = str.maketrans({t: s for t, s in _TRAD_TO_SIMP_PAIRS})
+_THOUSAND_SEP_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+_ORDINAL_PREFIX_RE = re.compile(r"第[一二三四五六七八九十百千万两\d]+[次批期代届卷章回年座处层]?")
+_DETAILS_BLOCK_RE = re.compile(r"<details\b[^>]*>.*?</details>", re.IGNORECASE | re.DOTALL)
+_TOC_HEADING_RE = re.compile(r"(?:^|\n)\s*#+\s*目\s*录\b|^\s*目\s*录\s*(?:$|\n)")
+_TOC_DOT_ROW_RE = re.compile(r"[….·\.]{3,}\s*[（(]?\d+[）)]?")
 
 _STOP_PHRASES_RE = re.compile("|".join(re.escape(p) for p in sorted(STOP_PHRASES, key=len, reverse=True)))
 _PUNCT_RE = re.compile(r"[^\u3400-\u4dbf\u4e00-\u9fffA-Za-z0-9]+")
@@ -201,12 +267,31 @@ _SENTENCE_BREAK_CHARS = frozenset("。！？；!?;")
 _CLAUSE_BREAK_CHARS = frozenset("。！？；，、,!?;:： ")
 
 
+def fold_for_matching(text: str) -> str:
+    """Fold thousand-separator commas and historical Traditional Chinese chars for matching."""
+    if not text:
+        return ""
+    return _THOUSAND_SEP_RE.sub("", text).translate(_TRAD_TO_SIMP_TABLE)
+
+
+def _is_toc_page(raw_page: str, clean_text: str) -> bool:
+    if _TOC_HEADING_RE.search(raw_page):
+        return True
+    if len(_TOC_DOT_ROW_RE.findall(raw_page)) >= 4:
+        return True
+    if clean_text.startswith("目录 ") and len(re.findall(r"[（(]\d+[）)]", clean_text)) >= 5:
+        return True
+    return False
+
+
 @dataclass(frozen=True)
 class PageRecord:
     doc_id: int
     source_id: str
     physical_page: int
     clean_text: str
+    folded_text: str = ""
+    is_toc: bool = False
 
 
 @dataclass(frozen=True)
@@ -219,6 +304,7 @@ class QueryPlan:
     expanded_terms: list[str]
     focal_groups: list[set[str]]
     has_recognized_domain_term: bool
+    recognized_group_indices: frozenset[int] = frozenset()
 
 
 def validate_loopback_host(host: str) -> str:
@@ -232,10 +318,11 @@ def validate_loopback_host(host: str) -> str:
 
 
 def sanitize_page_text(raw_text: str) -> str:
-    """Strip markdown image refs, HTML tags, forbidden markers, and collapse whitespace."""
+    """Strip <details> VLM captions, markdown image refs, HTML tags, forbidden markers, and collapse whitespace."""
     if not raw_text:
         return ""
-    text = _MD_IMAGE_RE.sub(" ", raw_text)
+    text = _DETAILS_BLOCK_RE.sub(" ", raw_text)
+    text = _MD_IMAGE_RE.sub(" ", text)
     text = _MD_LINK_RE.sub(r"\1", text)
     text = _HTML_COMMENT_RE.sub(" ", text)
     text = _HTML_TAG_RE.sub(" ", text)
@@ -253,9 +340,10 @@ def sanitize_page_text(raw_text: str) -> str:
 
 
 def tokenize_cjk_bigrams(text: str) -> list[str]:
-    """Tokenize mixed Chinese/ASCII text into CJK bigrams and lowercase ASCII words."""
+    """Tokenize folded mixed Chinese/ASCII text into CJK bigrams and lowercase ASCII words."""
+    folded = fold_for_matching(text)
     tokens: list[str] = []
-    for match in _CJK_OR_ASCII_RE.finditer(text):
+    for match in _CJK_OR_ASCII_RE.finditer(folded):
         span = match.group(0)
         if span[0] < "\u0080":
             if len(span) >= 2:
@@ -281,7 +369,7 @@ def _term_to_fts_phrase(term: str) -> str | None:
 
 def _collect_known_lexicon() -> tuple[list[str], set[str]]:
     """Build longest-first known place/entity/cluster lexicon from entity_aliases."""
-    terms: set[str] = set()
+    terms: set[str] = set(DOMAIN_VOCAB_TERMS)
     for head, variants in CANONICAL_PLACE_ALIASES.items():
         if len(head) >= 2:
             terms.add(head)
@@ -300,9 +388,12 @@ def _collect_known_lexicon() -> tuple[list[str], set[str]]:
         for a in assocs:
             if len(a) >= 2:
                 terms.add(a)
-    for head in QUERY_INTENT_STRICT_SYNONYMS:
+    for head, syns in QUERY_INTENT_STRICT_SYNONYMS.items():
         if len(head) >= 2:
             terms.add(head)
+        for s in syns:
+            if len(s) >= 2:
+                terms.add(s)
     ordered = sorted(terms, key=lambda s: (-len(s), s))
     return ordered, terms
 
@@ -322,60 +413,61 @@ def _strip_macro_edges(chunk: str) -> str:
     return cur
 
 
-def _extract_cjk_keywords_from_span(span: str, known_in_span: list[str]) -> list[str]:
+def _extract_cjk_keywords_from_span(
+    span: str,
+    known_in_span: list[str],
+    known_lexicon: set[str] | None = None,
+) -> list[str]:
     """Extract clean 2-4 char CJK keywords from a stop-word-stripped Chinese span."""
     span = _strip_macro_edges(span)
     if len(span) < 2 or span in MACRO_TERMS:
         return []
     out: list[str] = []
     seen: set[str] = set()
+    lex = known_lexicon or set()
 
     def _add(tok: str) -> None:
         if 2 <= len(tok) <= 4 and tok not in MACRO_TERMS and tok not in seen:
             seen.add(tok)
             out.append(tok)
 
-    if 2 <= len(span) <= 4:
-        _add(span)
-        if len(span) == 4 and span not in known_in_span:
-            _add(span[:2])
-            _add(span[2:])
-        return out
-
-    # Subtract recognized entities first so residual words (e.g., 故迹 in 李清照故迹) emerge cleanly.
+    # Always subtract recognized entities first (even on 3-4 char spans, e.g., 叫净明泉 -> skip 叫)
+    # and strip ordinal prefixes (e.g., 第二次发掘面积 -> 发掘面积).
     residual = span
     for ent in sorted(known_in_span, key=len, reverse=True):
         if ent in residual:
             residual = residual.replace(ent, " ")
+    residual = _ORDINAL_PREFIX_RE.sub(" ", residual)
+
     for piece in residual.split():
         piece = _strip_macro_edges(piece)
         n = len(piece)
         if n < 2 or piece in MACRO_TERMS:
             continue
         if n <= 4:
-            _add(piece)
-            if n == 4:
+            if n == 4 and piece not in known_in_span and (piece[:2] in lex or piece[2:] in lex):
                 _add(piece[:2])
                 _add(piece[2:])
+            else:
+                _add(piece)
         else:
-            # Segment longer unrecognized CJK spans into 2-char chunks (+ tail pair if odd length).
+            # Segment longer unrecognized CJK spans into non-overlapping 2-char chunks (no overlapping tail duplicate).
             for i in range(0, n - 1, 2):
                 _add(piece[i : i + 2])
-            if n % 2 == 1:
-                _add(piece[n - 2 : n])
     return out
 
 
 def analyze_query(question: str) -> QueryPlan:
     """Expand query terms via entity_aliases and extract natural-language CJK 2-4 char keywords."""
-    q = question.strip()
-    known_ordered, _known_set = _collect_known_lexicon()
+    q = fold_for_matching(question.strip())
+    known_ordered, known_set = _collect_known_lexicon()
 
     primary_terms: list[str] = []
     alias_terms: list[str] = []
     cluster_terms: list[str] = []
     macro_terms: list[str] = []
     focal_groups: list[set[str]] = []
+    recognized_group_indices: set[int] = set()
     has_recognized = False
 
     def _append_unique(target: list[str], value: str) -> None:
@@ -408,10 +500,7 @@ def analyze_query(question: str) -> QueryPlan:
         if term in MACRO_TERMS:
             _append_unique(macro_terms, term)
             continue
-        # Avoid capturing shorter substrings already covered by a longer recognized entity unless distinct.
         if any(term in longer and len(longer) > len(term) for longer in recognized_hits):
-            # Still allow distinct sub-concepts like 东平陵 inside 城子崖与东平陵 (not substring),
-            # while skipping 孟氏 inside 旧军孟氏 or 百脉泉 inside 百脉泉群 (already handled by canonicalization).
             continue
         recognized_hits.append(term)
         has_recognized = True
@@ -442,12 +531,12 @@ def analyze_query(question: str) -> QueryPlan:
                 if cl not in primary_terms and cl not in alias_terms:
                     _append_unique(cluster_terms, cl)
         if group:
+            recognized_group_indices.add(len(focal_groups))
             focal_groups.append(group)
 
     # 3. Extract natural-language 2-4 char CJK keywords & ASCII tokens after stripping stop words.
     stripped = _STOP_PHRASES_RE.sub(" ", q)
     stripped = _PUNCT_RE.sub(" ", stripped)
-    # Split further on single-char Chinese function/particle words.
     segments: list[str] = []
     for raw_seg in stripped.split():
         buf: list[str] = []
@@ -472,14 +561,16 @@ def analyze_query(question: str) -> QueryPlan:
             if token in MACRO_TERMS:
                 _append_unique(macro_terms, token)
                 continue
-            extracted = _extract_cjk_keywords_from_span(token, recognized_hits)
+            extracted = _extract_cjk_keywords_from_span(token, recognized_hits, known_set)
             for kw in extracted:
                 if kw in primary_terms or kw in alias_terms:
                     continue
                 _append_unique(primary_terms, kw)
                 kw_group = {kw}
+                is_rec_kw = False
                 if kw in QUERY_INTENT_STRICT_SYNONYMS:
                     has_recognized = True
+                    is_rec_kw = True
                     for syn in QUERY_INTENT_STRICT_SYNONYMS[kw]:
                         if syn not in primary_terms:
                             _append_unique(alias_terms, syn)
@@ -488,11 +579,11 @@ def analyze_query(question: str) -> QueryPlan:
                         if cl not in primary_terms and cl not in alias_terms:
                             _append_unique(cluster_terms, cl)
                 else:
-                    # Also check if extracted keyword triggers entity_aliases!
                     kw_strict = expand_topic_terms(kw, include_thematic_cluster=False)
                     kw_broad = expand_topic_terms(kw, include_thematic_cluster=True)
-                    if len(kw_strict) > 1 or len(kw_broad) > 1:
+                    if len(kw_strict) > 1 or len(kw_broad) > 1 or kw in known_set:
                         has_recognized = True
+                        is_rec_kw = True
                     for t in kw_strict:
                         if t != kw and t not in MACRO_TERMS:
                             _append_unique(alias_terms, t)
@@ -500,6 +591,8 @@ def analyze_query(question: str) -> QueryPlan:
                     for t in kw_broad:
                         if t != kw and t not in MACRO_TERMS and t not in primary_terms and t not in alias_terms:
                             _append_unique(cluster_terms, t)
+                if is_rec_kw:
+                    recognized_group_indices.add(len(focal_groups))
                 focal_groups.append(kw_group)
 
     # 4. If user ONLY queried a macro term (e.g., "章丘"), promote macro_terms into primary_terms.
@@ -509,10 +602,10 @@ def analyze_query(question: str) -> QueryPlan:
             for v in expand_topic_terms(m, include_thematic_cluster=False):
                 if v not in primary_terms:
                     _append_unique(alias_terms, v)
+        recognized_group_indices.add(len(focal_groups))
         focal_groups.append(set(primary_terms) | set(alias_terms))
         has_recognized = True
 
-    # Deduplicate alias/cluster lists cleanly against higher-priority lists.
     primary_set = set(primary_terms)
     alias_terms = [t for t in alias_terms if t not in primary_set]
     strict_set = primary_set | set(alias_terms)
@@ -529,7 +622,7 @@ def analyze_query(question: str) -> QueryPlan:
             break
 
     return QueryPlan(
-        question=q,
+        question=question.strip(),
         primary_terms=primary_terms,
         alias_terms=alias_terms,
         cluster_terms=cluster_terms,
@@ -537,6 +630,7 @@ def analyze_query(question: str) -> QueryPlan:
         expanded_terms=expanded_terms,
         focal_groups=focal_groups,
         has_recognized_domain_term=has_recognized,
+        recognized_group_indices=frozenset(recognized_group_indices),
     )
 
 
@@ -548,14 +642,26 @@ def build_bounded_excerpt(clean_text: str, highlight_terms: list[str], max_chars
         return clean_text
 
     lower_text = clean_text.lower()
+    trad_folded = clean_text.translate(_TRAD_TO_SIMP_TABLE)
     hit_pos = -1
     hit_len = 0
     for term in highlight_terms:
         if not term:
             continue
         pos = clean_text.find(term)
+        if pos == -1:
+            folded_term = fold_for_matching(term)
+            pos = trad_folded.find(folded_term)
         if pos == -1 and term.isascii():
             pos = lower_text.find(term.lower())
+        if pos == -1 and term.isdigit() and len(term) >= 4:
+            # Match thousand-separated numbers like 15,208 for query 15208.
+            pat = ",".join(term[max(0, i - 3) : i] for i in range(len(term) % 3 or 3, len(term) + 1, 3))
+            pos = clean_text.find(pat)
+            if pos != -1:
+                hit_pos = pos
+                hit_len = len(pat)
+                break
         if pos != -1:
             hit_pos = pos
             hit_len = len(term)
@@ -564,10 +670,9 @@ def build_bounded_excerpt(clean_text: str, highlight_terms: list[str], max_chars
     if hit_pos == -1:
         hit_pos = 0
 
-    budget = max_chars - 2  # reserve up to 2 ellipsis chars
+    budget = max_chars - 2
     pre = min(44, budget // 3)
     start = max(0, hit_pos - pre)
-    # Snap start slightly forward to a clean sentence/clause boundary when very close.
     if start > 0:
         for idx in range(start, min(hit_pos, start + 18)):
             if clean_text[idx] in _SENTENCE_BREAK_CHARS:
@@ -659,10 +764,12 @@ class PageSearchIndex:
             for page_no in sorted(raw_pages):
                 if page_no < 1 or page_no in excluded_pages or page_no > page_counts.get(source_id, page_no):
                     continue
-                cleaned = sanitize_page_text(raw_pages[page_no])
+                raw_page = raw_pages[page_no]
+                cleaned = sanitize_page_text(raw_page)
                 if len(cleaned) < 6:
                     continue
-                tokens = tokenize_cjk_bigrams(cleaned)
+                folded = fold_for_matching(cleaned)
+                tokens = tokenize_cjk_bigrams(folded)
                 if not tokens:
                     continue
                 doc_id = len(self.pages) + 1
@@ -672,6 +779,8 @@ class PageSearchIndex:
                         source_id=source_id,
                         physical_page=page_no,
                         clean_text=cleaned,
+                        folded_text=folded,
+                        is_toc=_is_toc_page(raw_page, cleaned),
                     )
                 )
                 book_added = True
@@ -720,7 +829,6 @@ class PageSearchIndex:
         toks = tokenize_cjk_bigrams(term)
         if not toks:
             return 0.0
-        # Rare tokens in a phrase govern specificity.
         min_df = min(self._doc_freq.get(t, 0) for t in toks)
         return math.log(1.0 + (n_docs - min_df + 0.5) / (min_df + 0.5))
 
@@ -731,6 +839,7 @@ class PageSearchIndex:
         place_variants: set[str] | None = None,
         limit: int = MAX_PAGE_EVIDENCES,
         cited_pages: set[tuple[str, int]] | None = None,
+        exclude_sources: set[str] | None = None,
     ) -> list[tuple[PageRecord, float, list[str]]]:
         """Return high-confidence ranked (PageRecord, positive_score, matched_terms) hits."""
         if not self.pages:
@@ -743,12 +852,31 @@ class PageSearchIndex:
 
         raw_candidates: list[tuple[int, float]]
         if cited_pages is not None:
-            # Only cited pages inherit a card's era or record type.
             raw_candidates = [(p.doc_id, 0.0) for p in self.pages if (p.source_id, p.physical_page) in cited_pages]
         elif self._conn is not None:
-            raw_candidates = self._search_fts5(search_terms, limit=max(60, limit * 12))
+            raw_candidates = self._search_fts5(search_terms, limit=max(80, limit * 16))
+            if len(plan.focal_groups) >= 2:
+                seen_ids = {doc_id for doc_id, _ in raw_candidates}
+                for grp in plan.focal_groups:
+                    grp_terms = [t for t in grp if len(t) >= 2 and t not in GENERIC_NOISE_TERMS][:4]
+                    if not grp_terms:
+                        continue
+                    for doc_id, sc in self._search_fts5(grp_terms, limit=12):
+                        if doc_id not in seen_ids:
+                            seen_ids.add(doc_id)
+                            raw_candidates.append((doc_id, sc))
         else:
-            raw_candidates = self._search_bm25_fallback(search_terms, limit=max(60, limit * 12))
+            raw_candidates = self._search_bm25_fallback(search_terms, limit=max(80, limit * 16))
+            if len(plan.focal_groups) >= 2:
+                seen_ids = {doc_id for doc_id, _ in raw_candidates}
+                for grp in plan.focal_groups:
+                    grp_terms = [t for t in grp if len(t) >= 2 and t not in GENERIC_NOISE_TERMS][:4]
+                    if not grp_terms:
+                        continue
+                    for doc_id, sc in self._search_bm25_fallback(grp_terms, limit=12):
+                        if doc_id not in seen_ids:
+                            seen_ids.add(doc_id)
+                            raw_candidates.append((doc_id, sc))
 
         if not raw_candidates:
             return []
@@ -761,13 +889,16 @@ class PageSearchIndex:
         scored_hits: list[tuple[float, PageRecord, list[str]]] = []
         for doc_id, base_bm25 in raw_candidates:
             page = self.pages[doc_id - 1]
-            text = page.clean_text
+            if exclude_sources and page.source_id in exclude_sources:
+                continue
+            text = page.folded_text or fold_for_matching(page.clean_text)
             text_lower = text.lower()
 
             def _contains(term: str) -> bool:
-                if term in text:
+                ft = fold_for_matching(term)
+                if ft in text:
                     return True
-                return term.isascii() and term.lower() in text_lower
+                return ft.isascii() and ft.lower() in text_lower
 
             matched_primary = [t for t in plan.primary_terms if len(t) >= 2 and _contains(t)]
             matched_alias = [t for t in plan.alias_terms if len(t) >= 2 and _contains(t)]
@@ -776,11 +907,9 @@ class PageSearchIndex:
             if not strict_hits:
                 continue
 
-            # If place_name filter was requested, require page to mention that place or its aliases.
             if place_variants and not any(_contains(pv) for pv in place_variants):
                 continue
 
-            # High-confidence abstention guard against incidental single-word collisions on OOD queries.
             groups_hit = sum(1 for grp in plan.focal_groups if any(_contains(t) for t in grp))
             if not plan.has_recognized_domain_term:
                 non_generic_hits = [t for t in matched_primary if t in non_generic_primaries]
@@ -791,8 +920,6 @@ class PageSearchIndex:
                 best_hit_len = max(len(t) for t in non_generic_hits)
                 best_idf = max(self._term_idf(t) for t in non_generic_hits)
                 if total_needed >= 2 and len(non_generic_hits) < 2:
-                    # Single hit out of a multi-word unrecognized query -> reject unless an exact
-                    # 4+ char specific phrase matches with high rarity.
                     min_idf = 4.0 if n_docs >= 100 else 0.5
                     if best_hit_len < 4 or best_idf < min_idf or coverage < 0.4:
                         continue
@@ -814,24 +941,49 @@ class PageSearchIndex:
             )
             if place_variants and any(_contains(pv) for pv in place_variants):
                 score += 6.0
+            if page.is_toc:
+                score *= 0.25
 
             highlight_order = specific_primary_hits + matched_alias + matched_cluster + generic_primary_hits
             scored_hits.append((score, page, highlight_order))
 
+        if any(not p.is_toc for _, p, _ in scored_hits):
+            scored_hits = [item for item in scored_hits if not item[1].is_toc]
+
         scored_hits.sort(key=lambda tup: (-tup[0], tup[1].source_id, tup[1].physical_page))
 
-        # Diversify across sources (max 2 pages per book when >= 3 books have hits).
+        # Diversify across focal groups (round-robin quota) and sources.
         unique_books = {p.source_id for _, p, _ in scored_hits}
         per_book_cap = 2 if len(unique_books) >= 3 else limit
         per_book_counts: Counter[str] = Counter()
         results: list[tuple[PageRecord, float, list[str]]] = []
-        for score, page, highlights in scored_hits:
-            if per_book_counts[page.source_id] >= per_book_cap:
-                continue
+        selected_doc_ids: set[int] = set()
+
+        def _try_add(score: float, page: PageRecord, highlights: list[str]) -> bool:
+            if page.doc_id in selected_doc_ids or per_book_counts[page.source_id] >= per_book_cap:
+                return False
+            selected_doc_ids.add(page.doc_id)
             per_book_counts[page.source_id] += 1
             results.append((page, score, highlights))
+            return True
+
+        specific_groups = [g for g in plan.focal_groups if g - GENERIC_NOISE_TERMS]
+        if len(specific_groups) >= 2 and len(scored_hits) > 1:
+            # First ensure every uncovered focal group gets at least one strong page if available.
+            for grp in specific_groups:
+                if len(results) >= limit:
+                    break
+                folded_grp = [fold_for_matching(t).lower() for t in grp]
+                for score, page, highlights in scored_hits:
+                    ft = (page.folded_text or fold_for_matching(page.clean_text)).lower()
+                    if any(t in ft for t in folded_grp):
+                        if _try_add(score, page, highlights):
+                            break
+
+        for score, page, highlights in scored_hits:
             if len(results) >= limit:
                 break
+            _try_add(score, page, highlights)
         return results
 
     def _search_fts5(self, terms: list[str], *, limit: int) -> list[tuple[int, float]]:
@@ -857,7 +1009,6 @@ class PageSearchIndex:
                 rows = cur.fetchall()
             except sqlite3.OperationalError:
                 return []
-        # SQLite FTS5 bm25() is negative (more negative = stronger match); invert to positive.
         return [(int(rowid), max(0.01, -float(raw_bm25))) for rowid, raw_bm25 in rows]
 
     def _search_bm25_fallback(self, terms: list[str], *, limit: int) -> list[tuple[int, float]]:
@@ -870,10 +1021,10 @@ class PageSearchIndex:
         scores: dict[int, float] = {}
 
         for term in terms:
-            toks = tokenize_cjk_bigrams(term)
+            folded_term = fold_for_matching(term)
+            toks = tokenize_cjk_bigrams(folded_term)
             if not toks:
                 continue
-            # Intersect docs containing every token of the term.
             posting_maps: list[dict[int, int]] = []
             missing = False
             for tok in toks:
@@ -890,13 +1041,12 @@ class PageSearchIndex:
             if not common_docs:
                 continue
 
-            # Confirm literal substring match for multi-bigram phrases.
             matched_docs: list[tuple[int, int]] = []
-            term_lower = term.lower()
-            is_ascii = term.isascii()
+            term_lower = folded_term.lower()
+            is_ascii = folded_term.isascii()
             for doc_id in common_docs:
-                txt = self.pages[doc_id - 1].clean_text
-                if term in txt or (is_ascii and term_lower in txt.lower()):
+                txt = self.pages[doc_id - 1].folded_text or fold_for_matching(self.pages[doc_id - 1].clean_text)
+                if folded_term in txt or (is_ascii and term_lower in txt.lower()):
                     tf = min(pmap[doc_id] for pmap in posting_maps)
                     matched_docs.append((doc_id, tf))
             if not matched_docs:
@@ -1199,12 +1349,12 @@ class LocalRagEngine:
         plan: QueryPlan,
         place_variants: set[str],
     ) -> float:
-        title = str(entry.get("title") or "")
-        summary = str(entry.get("summary") or "")
-        body = str(entry.get("body") or "")
-        tags = " ".join(str(t) for t in (entry.get("tags") or []))
-        places = [str(p).strip() for p in (entry.get("place_names") or []) if str(p).strip()] + [
-            str(p).strip() for p in (entry.get("canonical_places") or []) if str(p).strip()
+        title = fold_for_matching(str(entry.get("title") or ""))
+        summary = fold_for_matching(str(entry.get("summary") or ""))
+        body = fold_for_matching(str(entry.get("body") or ""))
+        tags = fold_for_matching(" ".join(str(t) for t in (entry.get("tags") or [])))
+        places = [fold_for_matching(str(p).strip()) for p in (entry.get("place_names") or []) if str(p).strip()] + [
+            fold_for_matching(str(p).strip()) for p in (entry.get("canonical_places") or []) if str(p).strip()
         ]
         places_set = set(places)
         place_blob = " ".join(places)
@@ -1212,9 +1362,10 @@ class LocalRagEngine:
         full_lower = full_blob.lower()
 
         def _hit_in(term: str, haystack: str) -> bool:
-            if term in haystack:
+            ft = fold_for_matching(term)
+            if ft in haystack:
                 return True
-            return term.isascii() and term.lower() in haystack.lower()
+            return ft.isascii() and ft.lower() in haystack.lower()
 
         strict_terms = plan.primary_terms + plan.alias_terms
         primary_set = set(plan.primary_terms)
@@ -1422,23 +1573,15 @@ class LocalRagEngine:
                     + "\n".join(_entry_line(e) for e in folk[:4]),
                 }
             )
-        if page_evidences:
+        if not blocks and page_evidences:
             ev_lines = [
                 f"· 《{ev['source_title']}》[{ev['source_id']} · 物理第 {ev['physical_page']} 页]：{ev['excerpt']}"
                 for ev in page_evidences[:4]
             ]
             blocks.append(
                 {
-                    "heading": f"原书页级证据切片（{len(page_evidences)} 处）",
+                    "heading": f"原书页级直接证据（{len(page_evidences)} 处）",
                     "text": "\n".join(ev_lines),
-                }
-            )
-        if collation_warnings:
-            cl_lines = [f"· [{cw['id']} · {cw['principle']}] {cw['warning']}" for cw in collation_warnings[:4]]
-            blocks.append(
-                {
-                    "heading": f"跨卷校勘提示（{len(collation_warnings)} 条）",
-                    "text": "\n".join(cl_lines),
                 }
             )
 
@@ -1567,31 +1710,71 @@ class LocalRagEngine:
 
         # Retrieve high-confidence page evidences from FTS5 / BM25 index.
         cited_pages = {(c["source_id"], c["physical_page"]) for e in matched_entries for c in e["citations"]}
+        exclude_sources = set(FOLKLORE_ONLY_SOURCES) if rtype_clean == "historical_record" else None
         raw_page_hits = self.page_index.search(
-            plan, place_variants=place_variants, limit=page_limit,
+            plan,
+            place_variants=place_variants,
+            limit=page_limit,
             cited_pages=cited_pages if era_clean or rtype_clean else None,
+            exclude_sources=exclude_sources,
         )
         page_evidences: list[dict[str, Any]] = []
         for page, score, highlights in raw_page_hits:
             excerpt = build_bounded_excerpt(page.clean_text, highlights, max_chars=MAX_EXCERPT_CHARS)
-            page_evidences.append(
-                {
-                    "source_id": page.source_id,
-                    "source_title": self.source_titles.get(page.source_id, page.source_id),
-                    "physical_page": page.physical_page,
-                    "excerpt": excerpt,
-                    "score": round(score, 4),
-                }
-            )
+            ev_obj: dict[str, Any] = {
+                "source_id": page.source_id,
+                "source_title": self.source_titles.get(page.source_id, page.source_id),
+                "physical_page": page.physical_page,
+                "excerpt": excerpt,
+                "score": round(score, 4),
+            }
+            page_cl_items = self.collation_index["by_page"].get((page.source_id, page.physical_page), [])
+            p1_items = [it for it in page_cl_items if str(it.get("principle") or "").upper() == "P1"]
+            if p1_items:
+                ev_obj["p1_warning"] = self._format_collation_warning(p1_items[0])["warning"]
+            page_evidences.append(ev_obj)
 
-        # Strict abstention when neither entries nor high-confidence page evidence exist.
-        supporting_text = " ".join(
-            [p["excerpt"] for p in page_evidences]
-            + [" ".join([str(e.get(k) or "") for k in ("title", "summary", "body")] + list(e.get("place_names") or []))
-               for e in selected_raw_entries]
-        ).lower()
-        specific_groups = [g for g in plan.focal_groups if g - GENERIC_NOISE_TERMS]
-        covered = all(any(term.lower() in supporting_text for term in group) for group in specific_groups)
+        # Strict abstention: global group coverage + per-document co-occurrence for unrecognized constraints.
+        entry_folded_docs = [
+            fold_for_matching(
+                " ".join(
+                    [str(e.get(k) or "") for k in ("title", "summary", "body")]
+                    + list(e.get("place_names") or [])
+                    + list(e.get("canonical_places") or [])
+                )
+            ).lower()
+            for e in selected_raw_entries
+        ]
+        page_folded_docs = [
+            fold_for_matching(
+                f"{self.source_titles.get(page.source_id, '')} {page.clean_text}"
+            ).lower()
+            for page, _, _ in raw_page_hits
+        ]
+        supporting_text = " ".join(page_folded_docs + entry_folded_docs)
+
+        def _group_in_doc(grp: set[str], doc: str) -> bool:
+            return any(fold_for_matching(term).lower() in doc for term in grp)
+
+        specific_groups = [
+            (idx, g) for idx, g in enumerate(plan.focal_groups) if g - GENERIC_NOISE_TERMS
+        ]
+        covered = all(_group_in_doc(grp, supporting_text) for _, grp in specific_groups)
+
+        # Block stitched cross-document false positives (e.g., 龙山 on page A + 2025 on page B + GDP on page C).
+        if covered:
+            rec_groups = [grp for idx, grp in specific_groups if idx in plan.recognized_group_indices]
+            unrec_groups = [grp for idx, grp in specific_groups if idx not in plan.recognized_group_indices]
+            if rec_groups and unrec_groups:
+                all_docs = entry_folded_docs + page_folded_docs
+                co_occurs = any(
+                    any(_group_in_doc(rg, doc) for rg in rec_groups)
+                    and all(_group_in_doc(ug, doc) for ug in unrec_groups)
+                    for doc in all_docs
+                )
+                if not co_occurs:
+                    covered = False
+
         if (not matched_entries and not page_evidences) or not covered:
             return {
                 "ok": True,
@@ -1606,14 +1789,21 @@ class LocalRagEngine:
                 "record_type_notice": "",
             }
 
-        # Select relevant cross-volume collation warnings (P1/P2/P3).
-        collation_terms = [t for t in plan.primary_terms + plan.alias_terms
-                           if t not in MACRO_TERMS and t not in GENERIC_NOISE_TERMS]
+        # Select relevant cross-volume collation warnings (P1/P2/P3) without township-broad noise.
+        raw_cl_terms = [
+            t for t in plan.primary_terms + plan.alias_terms
+            if t not in MACRO_TERMS and t not in GENERIC_NOISE_TERMS
+        ]
+        narrow_cl_terms = [t for t in raw_cl_terms if t not in TOWNSHIP_BROAD_TERMS]
+        collation_terms = narrow_cl_terms if narrow_cl_terms else raw_cl_terms
         evidence_pages = cited_pages | {(p["source_id"], p["physical_page"]) for p in page_evidences}
         source_ids = {sid for sid, _ in evidence_pages}
         related = select_relevant_collations(self.collation_index["items"], selected_raw_entries, collation_terms)
-        warnings = {it["id"]: self._format_collation_warning(it) for it in related
-                    if source_ids.intersection(it.get("volumes_involved", []))}
+        warnings = {
+            it["id"]: self._format_collation_warning(it)
+            for it in related
+            if source_ids.intersection(it.get("volumes_involved", []))
+        }
         direct_ids = set()
         for entry in selected_raw_entries:
             for note in entry.get("collation_notes", []):
