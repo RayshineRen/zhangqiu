@@ -1589,10 +1589,14 @@
     svg.addEventListener("pointerdown", event => {
       if (event.button !== 0 && event.pointerType === "mouse") return;
       const featureEl = event.target.closest("[data-feature-key]");
-      (featureEl || svg).setPointerCapture?.(event.pointerId);
       mapState.downFeatureKey = featureEl?.dataset.featureKey || null;
       mapState.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       mapState.didDrag = false;
+      try {
+        (featureEl || svg).setPointerCapture?.(event.pointerId);
+      } catch {
+        // Ignore NotFoundError for synthetic or already-released pointers
+      }
       if (mapState.pointers.size === 1) {
         mapState.dragOrigin = {
           clientX: event.clientX,

@@ -473,6 +473,11 @@ class BrowserBoundaryTests(unittest.TestCase):
     map.setYear(1950);
     check(!document.querySelector('.seat-marker[data-feature-key="seat:zq-place-mingshui"]').classList.contains("is-active"), "premature seat");
     map.setEra("all");
+    const passX = name => Number(document.querySelector(`#layer-greatwall .wall-pass[data-tip-title="${name}"]`)?.dataset.x);
+    check(passX("四界首") < passX("鸡爪顶") && passX("鸡爪顶") < passX("天门关") &&
+          passX("天门关") < passX("北门关") && passX("北门关") < passX("锦阳关") &&
+          passX("锦阳关") < passX("黄石关"), "Qi Great Wall west-to-east pass order");
+    check(getComputedStyle(document.querySelector(".site-header .preview-label")).display !== "none", "mobile preview label hidden");
     const town = document.querySelector('.township-poly[data-feature-key="township:zq-place-mingshui"]');
     const svg = el("spacetime-svg"), vp = el("map-viewport");
     const capture = Element.prototype.setPointerCapture;
@@ -498,6 +503,13 @@ class BrowserBoundaryTests(unittest.TestCase):
     el("map-zoom-in").click();
     el("map-zoom-reset").click();
     if (app.localMode) {
+      const sampleLbl = document.querySelector('.pin-marker[data-feature-key="sample-pin"] .pin-name-label');
+      check(Boolean(sampleLbl), "sample pin label missing");
+      pointer(sampleLbl, "pointerdown", 7, 150, 220);
+      pointer(sampleLbl, "pointerup", 7, 150, 220);
+      sampleLbl.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 150, clientY: 220 }));
+      check(!el("place-inspector").hidden && map.getSelectedPlace()?.place_id === "sample-pin", "direct SVG pin click failed");
+      el("place-inspector-back").click();
       map.selectFeature("sample-pin");
       check(map.getSelectedPlace()?.coordinates[0] === 117.6, "draft geometry promoted");
       check(app.visibleStoryEntries().length === 2, "excluded page counted");
@@ -533,11 +545,20 @@ class BrowserBoundaryTests(unittest.TestCase):
       check(!document.querySelector("em[data-marker]"), "evidence became markup");
     }
     el("close-rag-dialog").click();
+    location.hash = "sources";
+    await pause(30);
+    check(getComputedStyle(el("source-grid")).gridTemplateColumns.trim().split(/\\s+/).length === 1, "mobile sources not single column");
+    location.hash = "map";
+    await pause(30);
     map.setEra("contemporary");
     el("map-play-btn").click();
     check(el("map-play-btn").getAttribute("aria-pressed") === "true", "last-era playback");
+    rag.open({autoSubmit:false});
+    check(el("rag-dialog").open, "rag dialog did not open");
     location.hash = "stories";
     await pause(30);
+    check(!el("rag-dialog").open, "dialog stayed open on view switch");
+    check(document.querySelector("#view-stories .story-controls").hidden === !app.localMode, "empty stories controls visibility");
     check(el("map-play-btn").getAttribute("aria-pressed") === "false", "route timer cleanup");
     const stopped = el("map-era-title").textContent;
     await pause(2500);
