@@ -63,7 +63,7 @@ CANONICAL_PLACE_ALIASES: dict[str, tuple[str, ...]] = {
     "东姚庄": ("东姚庄", "东姚庄村", "东姚"),
     "三涧溪": ("三涧溪", "三涧溪村", "四涧溪"),
     "七星台": ("七星台", "七星台景区", "七星台风景区"),
-    "石门": ("石门", "石门村", "石门关"),
+    "石门": ("石门", "石门村", "石门关", "石门山"),
     "鸡爪顶": ("鸡爪顶", "鸡爪顶齐长城"),
     "三王峪": ("三王峪", "三王峪山水风景园"),
     "大寨": ("大寨", "南大寨", "南大寨村", "大寨村"),
@@ -90,7 +90,7 @@ CANONICAL_PLACE_ALIASES: dict[str, tuple[str, ...]] = {
     "武原河": ("武原河", "武源河"),
     "大冶": ("大冶", "大冶村", "大冶汉炉"),
     "天尊院": ("天尊院", "天尊院煤矿"),
-    "东鹅庄": ("东鹅庄", "东鹅庄村"),
+    "东鹅庄": ("东鹅庄", "东鹅庄村", "绿原村", "绿源村", "绿原"),
     "黄石关": ("黄石关", "黄石关遗址"),
     "王白庄": ("王白庄", "王白庄村"),
     "柴家村": ("柴家村", "柴家"),
@@ -107,7 +107,7 @@ CANONICAL_PLACE_ALIASES: dict[str, tuple[str, ...]] = {
     "金盘桥": ("金盘桥", "绣惠金盘桥"),
     "土鼓城": ("土鼓城", "土鼓故城", "土鼓城遗址"),
     "赵八洞": ("赵八洞", "赵八洞村", "赵八洞石窟"),
-    "兴国寺": ("兴国寺", "曹范兴国寺", "三亭山兴国寺"),
+    "兴国寺": ("兴国寺", "曹范兴国寺", "三亭山兴国寺", "叶亭山兴国寺", "叶亭山"),
     "朱公泉": ("朱公泉", "朱公泉村"),
     "小峨嵋山": ("小峨嵋山", "小峨眉山"),
     "东巴漏河": ("东巴漏河", "巴漏河"),
@@ -120,7 +120,6 @@ CANONICAL_PLACE_ALIASES: dict[str, tuple[str, ...]] = {
     "徘徊村": ("徘徊村", "大徘徊", "小徘徊"),
     "茂李村": ("茂李村", "茂李庄", "磨李庄"),
     "四界首": ("四界首", "四界首村"),
-    "绿原村": ("绿原村", "绿原", "绿源村"),
     "王官庄遗址": ("王官庄遗址", "王官庄村", "王官庄"),
     "石峪寺": ("石峪寺", "石峪村", "石玉寺"),
     "月宫村": ("月宫村", "月宫"),
@@ -176,7 +175,7 @@ TOPIC_CLUSTER_EXPANSIONS: dict[str, tuple[str, ...]] = {
     "东鹅庄": ("常道观", "绿原村", "绿源村", "李开先"),
     "龙山": ("城子崖", "龙山文化", "黑陶", "蛋壳黑陶", "焦家遗址", "东平陵", "西河遗址"),
     "城子崖": ("龙山文化", "蛋壳黑陶", "吴金鼎", "李济", "梁思永", "傅斯年", "谭国", "谭子国", "岳石文化"),
-    "齐长城": ("锦阳关", "青野", "石门", "鸡爪顶", "三王峪", "文祖", "垛庄", "闫家峪"),
+    "齐长城": ("四界首", "七星台", "长城岭", "鸡爪顶", "天门关", "北门关", "锦阳关", "黄石关", "青野", "石门", "三王峪", "文祖", "垛庄", "闫家峪"),
     "煤矿": ("埠村煤矿", "文祖煤矿", "天尊院", "旭华", "利达煤矿", "炭矿", "郭恒祥"),
     "老字号": ("瑞蚨祥", "谦祥益", "太和堂", "三和堂", "半积堂", "德和栈", "黄家烤肉", "史家盐务", "金丰当"),
     "圣井": ("大圣寺", "张乙郎庄", "危山", "东姚庄"),
@@ -192,6 +191,8 @@ for _canon, _variants in CANONICAL_PLACE_ALIASES.items():
         _PLACE_TO_CANONICAL[_v] = _canon
 
 _VILLAGE_SUFFIX_RE = re.compile(r"^(.{2,6}?)(?:街道办事处|街道|公社)$")
+_PAREN_NOTE_RE = re.compile(r"\s*[（(][^）)]*[）)]\s*")
+_HISTORIC_PLACE_SUFFIX_RE = re.compile(r"^(.{2,6}?)(?:故城遗址|故城|故址|故治|遗址|古城|老县城|旧县城)$")
 
 
 def normalize_place_name(raw_name: str) -> str:
@@ -201,9 +202,18 @@ def normalize_place_name(raw_name: str) -> str:
         return cleaned
     if cleaned in _PLACE_TO_CANONICAL:
         return _PLACE_TO_CANONICAL[cleaned]
+    stripped = _PAREN_NOTE_RE.sub("", cleaned).strip()
+    if stripped and stripped != cleaned:
+        if stripped in _PLACE_TO_CANONICAL:
+            return _PLACE_TO_CANONICAL[stripped]
+        cleaned = stripped
     m = _VILLAGE_SUFFIX_RE.match(cleaned)
     if m and m.group(1) in _PLACE_TO_CANONICAL:
         return _PLACE_TO_CANONICAL[m.group(1)]
+    if cleaned != "章丘县城":
+        hm = _HISTORIC_PLACE_SUFFIX_RE.match(cleaned)
+        if hm and hm.group(1) in _PLACE_TO_CANONICAL and _PLACE_TO_CANONICAL[hm.group(1)] != "章丘":
+            return _PLACE_TO_CANONICAL[hm.group(1)]
     return cleaned
 
 

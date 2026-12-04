@@ -240,6 +240,94 @@ class PlacesAndLayersTests(unittest.TestCase):
         wall_kinds = {f["properties"].get("feature_kind") for f in loaded["qi_great_wall.geojson"]["features"]}
         self.assertEqual({"wall", "pass"}, wall_kinds)
 
+    def test_parenthetical_and_historical_place_normalization(self):
+        self.assertEqual("旧军", entity_aliases.normalize_place_name("旧军（清平军故治）"))
+        self.assertEqual("芽庄湖", entity_aliases.normalize_place_name("芽庄湖（浒山泊）"))
+        self.assertEqual("城子崖", entity_aliases.normalize_place_name("城子崖（龙山/岳石/周城址）"))
+        self.assertEqual("东鹅庄", entity_aliases.normalize_place_name("绿原村"))
+        self.assertEqual("东鹅庄", entity_aliases.normalize_place_name("绿源村"))
+        self.assertEqual("兴国寺", entity_aliases.normalize_place_name("叶亭山"))
+        self.assertEqual("兴国寺", entity_aliases.normalize_place_name("叶亭山兴国寺"))
+        self.assertIsNone(places_registry.resolve_place("章丘县城"))
+        self.assertIsNone(places_registry.resolve_place("西鹅庄"))
+
+    def test_historical_geography_topology_and_point_in_polygon(self):
+        by_id = places_registry.PLACES_BY_ID
+        # 1. Qi Great Wall passes strictly ordered West -> East per ZQ-S042 / ZQ-S003.
+        wall_order = [
+            "zq-place-sijieshou",
+            "zq-place-qixingtai",
+            "zq-place-changchengling",
+            "zq-place-jizhuading",
+            "zq-place-tianmenguan",
+            "zq-place-beimenguan",
+            "zq-place-jinyangguan",
+            "zq-place-huangshiguan",
+            "zq-place-qingshiguan",
+        ]
+        lons = [by_id[pid]["coordinates"][0] for pid in wall_order]
+        self.assertEqual(lons, sorted(lons), f"Qi Great Wall west->east longitudes out of order: {list(zip(wall_order, lons))}")
+        self.assertEqual(len(set(lons)), len(lons))
+
+        # 2. Key directional and township invariants from ZQ-S001 / ZQ-S002 / ZQ-S015.
+        self.assertGreater(by_id["zq-place-nvlangshan"]["coordinates"][1], by_id["zq-place-xiuhui"]["coordinates"][1])
+        self.assertGreater(by_id["zq-place-yazhuanghu"]["coordinates"][0], by_id["zq-place-diaozhen"]["coordinates"][0])
+        self.assertLess(by_id["zq-place-boping"]["coordinates"][0], by_id["zq-place-puji"]["coordinates"][0])
+        self.assertGreater(by_id["zq-place-boping"]["coordinates"][1], by_id["zq-place-puji"]["coordinates"][1])
+        self.assertLess(by_id["zq-place-xiaojingshan"]["coordinates"][1], by_id["zq-place-diaozhen"]["coordinates"][1])
+        self.assertGreater(by_id["zq-place-dongpingling"]["coordinates"][0], by_id["zq-place-chengziya"]["coordinates"][0])
+        self.assertGreater(by_id["zq-place-dongpingling"]["coordinates"][1], by_id["zq-place-chengziya"]["coordinates"][1])
+        self.assertEqual("曹范街道", by_id["zq-place-tingshan"]["township"])
+        self.assertEqual("明水街道", by_id["zq-place-tugucheng"]["township"])
+        self.assertEqual("刁镇街道", by_id["zq-place-yazhuanghu"]["township"])
+        self.assertEqual("双山街道", by_id["zq-place-xusheng"]["township"])
+        self.assertEqual("曹范街道", by_id["zq-place-yujiabu"]["township"])
+        self.assertEqual("双山街道", by_id["zq-place-maan"]["township"])
+        self.assertEqual("绣惠街道", by_id["zq-place-yangqiu"]["township"])
+        self.assertEqual("刁镇街道", by_id["zq-place-gaotang"]["township"])
+        self.assertEqual("文祖街道", by_id["zq-place-jinyangguan"]["township"])
+        self.assertEqual("官庄街道", by_id["zq-place-huangshiguan"]["township"])
+        self.assertEqual("垛庄镇", by_id["zq-place-beimenguan"]["township"])
+
+        # 3. Point-in-polygon check for all in-district places (excluding external Qingshiguan pass reference).
+        town_geo = json.loads((ROOT / "site/layers/zhangqiu_townships.geojson").read_text(encoding="utf-8"))
+        polys = {f["properties"]["name"]: f["geometry"]["coordinates"][0] for f in town_geo["features"]}
+
+        def _pip(x: float, y: float, ring: list[list[float]]) -> bool:
+            inside = False
+            j = len(ring) - 1
+            for i in range(len(ring)):
+                xi, yi = ring[i]
+                xj, yj = ring[j]
+                if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / (yj - yi + 1e-12) + xi):
+                    inside = not inside
+                j = i
+            return inside
+
+        for pid, rec in by_id.items():
+            if pid == "zq-place-qingshiguan":
+                continue
+            lon, lat = rec["coordinates"]
+            ring = polys.get(rec["township"])
+            self.assertIsNotNone(ring, f"Unknown township {rec['township']} for {pid}")
+            self.assertTrue(_pip(lon, lat, ring), f"{pid} ({rec['name']}) not inside declared polygon {rec['township']}")
+
+        # 4. Bidirectional eras.json <-> ancient_seats.geojson consistency.
+        eras = json.loads((ROOT / "site/data/eras.json").read_text(encoding="utf-8"))["eras"]
+        seats_geo = json.loads((ROOT / "site/layers/ancient_seats.geojson").read_text(encoding="utf-8"))
+        seats_by_id = {
+            f["properties"]["place_id"]: f["properties"]
+            for f in seats_geo["features"]
+            if f["properties"].get("feature_kind") == "seat"
+        }
+        for era in eras:
+            for pid in era["active_seat_place_ids"]:
+                self.assertIn(pid, seats_by_id)
+                sp = seats_by_id[pid]
+                self.assertLessEqual(sp["start_year"], era["end_year"], f"{era['era_id']} vs {pid} non-overlapping")
+                self.assertGreaterEqual(sp["end_year"], era["start_year"], f"{era['era_id']} vs {pid} non-overlapping")
+                self.assertIn(era["era_id"], sp["era_ids"])
+
 
 def _chromium():
     for name in ("chromium", "chromium-browser", "google-chrome", "msedge", "chrome"):
