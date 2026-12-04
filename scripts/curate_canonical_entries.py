@@ -33,11 +33,26 @@ from merge_entry_shards import (  # noqa: E402
     ALLOWED_VERIFICATION_STATUSES,
     ENTRY_ID_RE,
     _check_private_leaks,
+    _is_card_actionable_collation,
     _is_int,
+    _summarize_collation_note,
     discover_default_collation_jsonl,
     strip_internal_citation_fields,
 )
-from validate_public import validate as validate_public_data  # noqa: E402
+from places_registry import (  # noqa: E402
+    ALLOWED_PRECISIONS,
+    MACRO_UNPINNED_PLACES,
+    resolve_entry_places,
+)
+from validate_public import PUBLIC_WGS84_BOUNDS, validate as validate_public_data  # noqa: E402
+
+
+def _compute_span_years(start_year: Any, end_year: Any) -> int | None:
+    if not _is_int(start_year) or not _is_int(end_year):
+        return None
+    if start_year < 0 < end_year:
+        return abs(start_year) + end_year - 1
+    return end_year - start_year
 
 
 def _load_collation_items(collation_jsonl: Path | None) -> list[dict[str, Any]]:
@@ -210,8 +225,24 @@ def scaffold_canonical_entry(
     if not canon_places:
         canon_places = [topic]
 
+    resolved_places = resolve_entry_places(raw_place_names, canon_places)
     place_stubs: list[dict[str, Any]] = []
+    covered_names: set[str] = set()
+    for rp in resolved_places[:6]:
+        place_stubs.append(rp)
+        covered_names.add(str(rp.get("name") or ""))
+        for al in rp.get("aliases") or []:
+            covered_names.add(str(al))
     for place in canon_places[:6]:
+        if place in MACRO_UNPINNED_PLACES or place in covered_names:
+            continue
+        if any(
+            place != c and len(c) >= 2 and place.endswith(c) and any(place.startswith(t) and t != c for t in covered_names)
+            for c in covered_names
+        ):
+            continue
+        if len(place_stubs) >= 6:
+            break
         aliases = [a for a in CANONICAL_PLACE_ALIASES.get(place, ()) if a != place]
         place_stubs.append(
             {
@@ -220,7 +251,7 @@ def scaffold_canonical_entry(
                 "aliases": aliases,
                 "coordinates": None,
                 "crs": "WGS84",
-                "precision": "unverified",
+                "precision": None,
                 "evidence": "待核对官方测绘或地方志坐标后再填经纬度",
                 "verification_status": "pending_review",
             }
@@ -307,6 +338,7 @@ def scaffold_canonical_entry(
         "time_label": time_label,
         "start_year": start_year,
         "end_year": end_year,
+        "span_years": _compute_span_years(start_year, end_year),
         "time_precision": time_precision,
         "place_names": raw_place_names[:10],
         "canonical_places": canon_places,
@@ -378,17 +410,26 @@ def validate_canonical_record(entry: Any, *, line_no: int) -> list[str]:
                 continue
             coords = pl.get("coordinates")
             if coords is not None:
+                west, east, south, north = PUBLIC_WGS84_BOUNDS
                 if (
                     not isinstance(coords, list)
                     or len(coords) != 2
                     or any(type(v) not in (int, float) for v in coords)
-                    or not (-180 <= coords[0] <= 180 and -90 <= coords[1] <= 90)
+                    or not (west <= coords[0] <= east and south <= coords[1] <= north)
                 ):
-                    errors.append(f"{prefix}: places[{idx}].coordinates must be [lon, lat] within WGS84 bounds")
+                    errors.append(f"{prefix}: places[{idx}].coordinates must be [lon, lat] within Zhangqiu WGS84 bounds")
                 if pl.get("crs") != "WGS84":
                     errors.append(f"{prefix}: places[{idx}].crs must be 'WGS84' when coordinates are set")
-                if not pl.get("precision") or not pl.get("evidence"):
-                    errors.append(f"{prefix}: places[{idx}] coordinates require precision and evidence")
+                if pl.get("precision") not in ALLOWED_PRECISIONS:
+                    errors.append(
+                        f"{prefix}: places[{idx}].precision must be one of {sorted(ALLOWED_PRECISIONS)} when coordinates are set"
+                    )
+                if not isinstance(pl.get("evidence"), str) or not pl["evidence"].strip():
+                    errors.append(f"{prefix}: places[{idx}] coordinates require non-empty evidence")
+                if entry.get("status") == "published" and pl.get("verification_status") != "reviewed":
+                    errors.append(
+                        f"{prefix}: published entry places[{idx}] with coordinates must have verification_status='reviewed'"
+                    )
 
     citations = entry.get("citations")
     if not isinstance(citations, list) or (entry.get("status") == "published" and not citations):
@@ -413,15 +454,52 @@ def validate_canonical_record(entry: Any, *, line_no: int) -> list[str]:
     return errors
 
 
+def _project_public_collation_notes(
+    collation_ids: list[str] | None,
+    collation_by_id: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    notes: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for cid in collation_ids or []:
+        if not isinstance(cid, str) or cid in seen:
+            continue
+        item = collation_by_id.get(cid)
+        if not item or not _is_card_actionable_collation(item):
+            continue
+        seen.add(cid)
+        summarized = _summarize_collation_note(item, "curated")
+        warning = str(summarized.get("warning") or "").strip()
+        if item.get("resolution_status") == "model_conclusion_unverified":
+            if warning and "待核原书影像" not in warning:
+                warning = f"{warning}（待核原书影像）"
+            elif not warning:
+                warning = "多源歧说待核原书影像"
+        notes.append(
+            {
+                "id": summarized["id"],
+                "principle": summarized["principle"],
+                "topic": summarized["topic"],
+                "warning": warning,
+            }
+        )
+    return notes
+
+
 def compile_public_entries(
     *,
     curated_jsonl: Path,
     public_catalog: dict[str, Any],
+    collation_items: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], list[str], dict[str, int]]:
     """Validate curated canonical JSONL and compile ONLY published+reviewed entries for site/data/entries.json."""
     records: list[dict[str, Any]] = []
     errors: list[str] = []
     seen_ids: set[str] = set()
+    collation_by_id = {
+        str(item["id"]): item
+        for item in (collation_items or [])
+        if isinstance(item, dict) and item.get("id")
+    }
 
     if curated_jsonl.is_file():
         for line_no, raw_line in enumerate(curated_jsonl.read_text(encoding="utf-8").splitlines(), 1):
@@ -447,6 +525,19 @@ def compile_public_entries(
     for rec in records:
         if rec.get("status") == "published" and rec.get("verification_status") == "reviewed":
             cleaned = strip_internal_citation_fields(rec, keep_anchors=False)
+            span = _compute_span_years(cleaned.get("start_year"), cleaned.get("end_year"))
+            if span is not None:
+                cleaned["span_years"] = span
+            if isinstance(cleaned.get("places"), list):
+                cleaned["places"] = [
+                    {k: v for k, v in pl.items() if k != "location_note"}
+                    if isinstance(pl, dict)
+                    else pl
+                    for pl in cleaned["places"]
+                ]
+            projected = _project_public_collation_notes(cleaned.get("collation_ids"), collation_by_id)
+            if projected:
+                cleaned["collation_notes"] = projected
             published_entries.append(cleaned)
         else:
             skipped_unapproved += 1
@@ -455,7 +546,7 @@ def compile_public_entries(
         "schema_version": 1,
         "entries": published_entries,
     }
-    errors.extend(validate_public_data(public_catalog, payload))
+    errors.extend(validate_public_data(public_catalog, payload, public_only=True))
     stats = {
         "curated_total": len(records),
         "published_compiled": len(published_entries),
@@ -577,9 +668,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: public catalog not found: {args.catalog}", file=sys.stderr)
         return 1
     public_catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
+    collation_path = args.collation_jsonl or discover_default_collation_jsonl(ROOT)
+    collation_items = _load_collation_items(collation_path)
     payload, errors, stats = compile_public_entries(
         curated_jsonl=args.curated,
         public_catalog=public_catalog,
+        collation_items=collation_items,
     )
     if errors:
         for e in errors:

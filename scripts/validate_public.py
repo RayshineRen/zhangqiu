@@ -4,6 +4,9 @@ import argparse
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
+ALLOWED_PRECISIONS = {'exact_site', 'village_center', 'township_center', 'approximate_area'}
+PUBLIC_WGS84_BOUNDS = (116.5, 118.5, 36.0, 37.6)
+
 
 def validate(catalog, content, *, public_only=False):
     errors = []
@@ -86,12 +89,19 @@ def validate(catalog, content, *, public_only=False):
             coordinates = place.get('coordinates')
             if coordinates is None:
                 continue
+            west, east, south, north = PUBLIC_WGS84_BOUNDS
             if (not isinstance(coordinates, list) or len(coordinates) != 2 or
                     any(type(v) not in (int, float) for v in coordinates) or
-                    not -180 <= coordinates[0] <= 180 or not -90 <= coordinates[1] <= 90):
-                errors.append(f'{eid}: coordinates must be [longitude, latitude]')
-            if place.get('crs') != 'WGS84' or not place.get('evidence') or not place.get('precision'):
-                errors.append(f'{eid}: coordinates require WGS84, precision and evidence')
+                    not (west <= coordinates[0] <= east and south <= coordinates[1] <= north)):
+                errors.append(f'{eid}: coordinates must be [longitude, latitude] within Zhangqiu WGS84 bounds')
+            if place.get('crs') != 'WGS84':
+                errors.append(f'{eid}: coordinates require crs="WGS84"')
+            if place.get('precision') not in ALLOWED_PRECISIONS:
+                errors.append(f'{eid}: coordinates require precision in {sorted(ALLOWED_PRECISIONS)}')
+            if not isinstance(place.get('evidence'), str) or not place['evidence'].strip():
+                errors.append(f'{eid}: coordinates require non-empty evidence')
+            if entry.get('status') == 'published' and place.get('verification_status') != 'reviewed':
+                errors.append(f'{eid}: published place with coordinates must have verification_status="reviewed"')
         for asset in entry.get('assets', []):
             if not isinstance(asset, dict):
                 errors.append(f'{eid}: asset must be an object')
@@ -151,6 +161,42 @@ def validate_eras(eras_payload):
         seats = era.get('active_seat_place_ids')
         if not isinstance(seats, list) or any(not isinstance(pid, str) or not pid.strip() for pid in seats):
             errors.append(f'{era_id or idx}: active_seat_place_ids must be a list of strings')
+    return errors
+
+
+def validate_eras_with_seats(eras_payload, seats_geojson):
+    errors = []
+    if not isinstance(eras_payload, dict) or not isinstance(eras_payload.get('eras'), list):
+        return ['eras.json must contain an eras list for seat validation']
+    if not isinstance(seats_geojson, dict) or not isinstance(seats_geojson.get('features'), list):
+        return ['ancient_seats.geojson must be a FeatureCollection with features']
+    seats_by_id = {}
+    for feat in seats_geojson.get('features', []):
+        if not isinstance(feat, dict):
+            continue
+        geom = feat.get('geometry') or {}
+        props = feat.get('properties') or {}
+        if props.get('feature_kind') == 'migration' or geom.get('type') != 'Point':
+            continue
+        pid = props.get('place_id')
+        if isinstance(pid, str) and pid.strip():
+            seats_by_id[pid] = props
+    for era in eras_payload.get('eras', []):
+        if not isinstance(era, dict):
+            continue
+        era_id = era.get('era_id') or '<unknown>'
+        e_start, e_end = era.get('start_year'), era.get('end_year')
+        for pid in era.get('active_seat_place_ids') or []:
+            seat = seats_by_id.get(pid)
+            if not seat:
+                errors.append(f'{era_id}: active_seat_place_id {pid!r} not found in ancient_seats.geojson')
+                continue
+            s_start, s_end = seat.get('start_year'), seat.get('end_year')
+            if type(e_start) is int and type(e_end) is int and type(s_start) is int and type(s_end) is int:
+                if s_start > e_end or s_end < e_start:
+                    errors.append(
+                        f'{era_id}: seat {pid!r} span ({s_start}..{s_end}) does not overlap era ({e_start}..{e_end})'
+                    )
     return errors
 
 

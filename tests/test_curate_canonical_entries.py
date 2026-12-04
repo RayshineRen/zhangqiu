@@ -104,9 +104,31 @@ class CurateCanonicalEntriesTests(unittest.TestCase):
         self.assertEqual(["ZQ-CL-001"], draft["collation_ids"])
         self.assertEqual(1930, draft["start_year"])
         self.assertEqual(1934, draft["end_year"])
+        self.assertEqual(4, draft["span_years"])
         self.assertNotIn("anchor", draft["citations"][0])
-        self.assertTrue(all(p["crs"] == "WGS84" and p["coordinates"] is None for p in draft["places"]))
+        place_ids = [p["place_id"] for p in draft["places"]]
+        self.assertIn("zq-place-chengziya", place_ids)
+        self.assertIn("zq-place-longshan", place_ids)
+        self.assertTrue(
+            all(
+                p["crs"] == "WGS84"
+                and isinstance(p["coordinates"], list)
+                and p["precision"] in CURATE.ALLOWED_PRECISIONS
+                for p in draft["places"]
+            )
+        )
         self.assertEqual([], CURATE.validate_canonical_record(draft, line_no=1))
+
+        # Unknown place keeps unpinned stub with precision=None (never "unverified")
+        unknown_draft = CURATE.scaffold_canonical_entry(
+            "孤立示例村",
+            entries=self.sample_entries,
+            entry_id="canonical-unknown-village",
+        )
+        self.assertEqual(1, len(unknown_draft["places"]))
+        self.assertIsNone(unknown_draft["places"][0]["coordinates"])
+        self.assertIsNone(unknown_draft["places"][0]["precision"])
+        self.assertEqual([], CURATE.validate_canonical_record(unknown_draft, line_no=1))
 
     def test_compile_public_excludes_drafts_and_enforces_review_and_wgs84(self) -> None:
         public_catalog = {
@@ -116,6 +138,21 @@ class CurateCanonicalEntriesTests(unittest.TestCase):
                 {"source_id": "ZQ-S035", "title": "示例发掘报告", "page_count": 200, "public_fulltext": False},
             ],
         }
+        collation_items = [
+            {
+                "id": "ZQ-CL-001",
+                "principle": "P1",
+                "item_type": "variant_conflict",
+                "error_classification": "factual_or_date_error",
+                "resolution_status": "model_conclusion_unverified",
+                "topic": "城子崖城址年代与面积口径",
+                "visible_mark_spec": {
+                    "erroneous_reading": "旧说面积",
+                    "proposed_reading": "1990年实测面积",
+                },
+                "source_sha256": "deadbeef" * 8,
+            }
+        ]
         draft = CURATE.scaffold_canonical_entry(
             "城子崖",
             entries=self.sample_entries,
@@ -128,10 +165,12 @@ class CurateCanonicalEntriesTests(unittest.TestCase):
         )
         published["status"] = "published"
         published["verification_status"] = "reviewed"
-        published["places"][0]["coordinates"] = [117.358, 36.731]
-        published["places"][0]["precision"] = "site_center"
-        published["places"][0]["evidence"] = "官方文保范围核验坐标"
-        published["places"][0]["verification_status"] = "reviewed"
+        published["start_year"] = -1
+        published["end_year"] = 1
+        for pl in published["places"]:
+            pl["precision"] = "exact_site"
+            pl["evidence"] = "官方文保范围核验坐标"
+            pl["verification_status"] = "reviewed"
 
         curated_path = self.tmpdir / "canonical_entries.jsonl"
         curated_path.write_text(
@@ -141,12 +180,20 @@ class CurateCanonicalEntriesTests(unittest.TestCase):
         payload, errors, stats = CURATE.compile_public_entries(
             curated_jsonl=curated_path,
             public_catalog=public_catalog,
+            collation_items=collation_items,
         )
         self.assertEqual([], errors)
         self.assertEqual(2, stats["curated_total"])
         self.assertEqual(1, stats["published_compiled"])
         self.assertEqual(1, stats["skipped_non_public"])
         self.assertEqual(["canonical-chengziya-pub"], [e["entry_id"] for e in payload["entries"]])
+        compiled = payload["entries"][0]
+        self.assertEqual(1, compiled["span_years"])
+        self.assertTrue(all("location_note" not in pl for pl in compiled["places"]))
+        self.assertEqual(1, len(compiled.get("collation_notes") or []))
+        note = compiled["collation_notes"][0]
+        self.assertEqual({"id", "principle", "topic", "warning"}, set(note.keys()))
+        self.assertIn("待核原书影像", note["warning"])
 
         # Reject published without reviewed
         bad_unreviewed = dict(published, entry_id="canonical-bad-unrev", verification_status="source_checked")
@@ -154,6 +201,15 @@ class CurateCanonicalEntriesTests(unittest.TestCase):
         bad_path.write_text(json.dumps(bad_unreviewed, ensure_ascii=False) + "\n", encoding="utf-8")
         _, errs_unrev, _ = CURATE.compile_public_entries(curated_jsonl=bad_path, public_catalog=public_catalog)
         self.assertTrue(any("verification_status='reviewed'" in e for e in errs_unrev), errs_unrev)
+
+        # Reject published entry with unreviewed coordinates
+        bad_place_rev = json.loads(json.dumps(published, ensure_ascii=False))
+        bad_place_rev["entry_id"] = "canonical-bad-place-rev"
+        bad_place_rev["places"][0]["verification_status"] = "source_checked"
+        bad_place_path = self.tmpdir / "bad_place_rev.jsonl"
+        bad_place_path.write_text(json.dumps(bad_place_rev, ensure_ascii=False) + "\n", encoding="utf-8")
+        _, errs_place_rev, _ = CURATE.compile_public_entries(curated_jsonl=bad_place_path, public_catalog=public_catalog)
+        self.assertTrue(any("verification_status='reviewed'" in e for e in errs_place_rev), errs_place_rev)
 
         # Reject non-WGS84 coordinates (e.g. GCJ02)
         bad_crs = json.loads(json.dumps(published, ensure_ascii=False))

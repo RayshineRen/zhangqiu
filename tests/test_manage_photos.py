@@ -480,6 +480,9 @@ class PhotoPipelineTests(unittest.TestCase):
         # Promote Tier-2 entry to published + reviewed and build public bundle
         tier2["status"] = "published"
         tier2["verification_status"] = "reviewed"
+        for place in tier2.get("places") or []:
+            if place.get("coordinates") is not None:
+                place["verification_status"] = "reviewed"
         curated_jsonl = self.root / "curated" / "canonical_entries.jsonl"
         curated_jsonl.parent.mkdir(parents=True)
         curated_jsonl.write_text(json.dumps(tier2, ensure_ascii=False) + "\n", encoding="utf-8")

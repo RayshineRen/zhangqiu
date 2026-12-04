@@ -37,6 +37,61 @@ class PublicEvidenceTests(unittest.TestCase):
         self.catalog['sources'][0]['drive_file_id'] = 'private'
         self.assertTrue(module.validate(self.catalog, {'entries': []}))
 
+    def test_reject_invalid_place_precision_bounds_or_unreviewed(self):
+        base_place = {
+            'place_id': 'zq-place-mingshui',
+            'name': '明水',
+            'coordinates': [117.523, 36.716],
+            'crs': 'WGS84',
+            'precision': 'township_center',
+            'evidence': '地方志方位参考',
+            'verification_status': 'reviewed',
+        }
+        ok_entry = dict(self.entry, places=[base_place])
+        self.assertEqual([], module.validate(self.catalog, {'entries': [ok_entry]}))
+
+        for mutate in (
+            {'precision': 'site_center'},
+            {'coordinates': [110.0, 36.7]},
+            {'verification_status': 'source_checked'},
+        ):
+            bad_place = dict(base_place, **mutate)
+            bad_entry = dict(self.entry, places=[bad_place])
+            with self.subTest(mutate=mutate):
+                self.assertTrue(module.validate(self.catalog, {'entries': [bad_entry]}))
+
+    def test_validate_eras_with_seats_detects_missing_or_non_overlapping_seat(self):
+        eras = {
+            'eras': [{
+                'era_id': 'qin-han',
+                'label': '秦汉',
+                'short_label': '秦汉',
+                'start_year': -221,
+                'end_year': 220,
+                'active_seat_place_ids': ['zq-place-dongpingling'],
+                'seat_label': '东平陵',
+                'headline': 'h',
+                'summary': 's',
+            }]
+        }
+        good_seats = {
+            'type': 'FeatureCollection',
+            'features': [{
+                'type': 'Feature',
+                'geometry': {'type': 'Point', 'coordinates': [117.362, 36.742]},
+                'properties': {'place_id': 'zq-place-dongpingling', 'feature_kind': 'seat', 'start_year': -202, 'end_year': 310},
+            }],
+        }
+        self.assertEqual([], module.validate_eras_with_seats(eras, good_seats))
+
+        non_overlap_seats = json.loads(json.dumps(good_seats))
+        non_overlap_seats['features'][0]['properties']['start_year'] = 1958
+        non_overlap_seats['features'][0]['properties']['end_year'] = 2026
+        self.assertTrue(module.validate_eras_with_seats(eras, non_overlap_seats))
+
+        missing_seats = {'type': 'FeatureCollection', 'features': []}
+        self.assertTrue(module.validate_eras_with_seats(eras, missing_seats))
+
 
 class BuildPublicAllowlistTests(unittest.TestCase):
     def setUp(self):
@@ -185,6 +240,37 @@ class BuildPublicAllowlistTests(unittest.TestCase):
         self.assertTrue(module.validate_eras(bad_eras))
         with self.assertRaises(ValueError):
             build_mod.build_public_site(self.site, self.root / 'dist_eras_bad')
+
+    def test_rejects_photo_private_keys_asset_sha_mismatch_and_oversized_files(self):
+        (self.site / 'assets').mkdir()
+        svg = self.site / 'assets' / 'ok.svg'
+        svg.write_text('<svg/>', encoding='utf-8')
+        # Photo private key in entries.json
+        (self.site / 'data' / 'entries.json').write_text(
+            json.dumps({'entries': [], 'exif_gps_wgs84': [117.5, 36.7]}),
+            encoding='utf-8',
+        )
+        with self.assertRaises(ValueError):
+            build_mod.build_public_site(self.site, self.root / 'dist_exif')
+
+        # Asset SHA-256 mismatch
+        bad_sha_entry = {
+            'entry_id': 'pub-sha',
+            'status': 'published',
+            'verification_status': 'reviewed',
+            'citations': [{'source_id': 'S1', 'physical_page': 2}],
+            'assets': [{'path': 'assets/ok.svg', 'public_status': 'approved', 'sha256': '0' * 64}],
+        }
+        (self.site / 'data' / 'entries.json').write_text(json.dumps({'entries': [bad_sha_entry]}), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'sha256 mismatch'):
+            build_mod.build_public_site(self.site, self.root / 'dist_sha')
+
+        # Oversized public file (> 512 KiB)
+        (self.site / 'data' / 'entries.json').write_text('{"entries":[]}', encoding='utf-8')
+        big = self.site / 'huge.js'
+        big.write_bytes(b' ' * (build_mod.MAX_PUBLIC_FILE_BYTES + 1))
+        with self.assertRaisesRegex(ValueError, 'size cap'):
+            build_mod.build_public_site(self.site, self.root / 'dist_big')
 
 
 if __name__ == '__main__':

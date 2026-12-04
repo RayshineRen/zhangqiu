@@ -16,18 +16,24 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from check_repo_boundary import FORBIDDEN_TEXT_PATTERNS  # noqa: E402
 from validate_collation_checklist import CANONICAL_BOOK_SLUGS, DRIVE_ID_RE  # noqa: E402
-from validate_public import validate, validate_eras  # noqa: E402
+from validate_public import validate, validate_eras, validate_eras_with_seats  # noqa: E402
 
 PRIVATE_KEYS = {
     "drive_file_id",
     "drive_url",
     "local_path",
+    "local_original_path",
     "original_filename",
+    "exif_gps_wgs84",
+    "source_rel_path",
+    "takeout_metadata",
+    "back_inscription_ocr",
     "access_token",
     "refresh_token",
     "source_url",
     "source_sha256",
 }
+MAX_PUBLIC_FILE_BYTES = 512 * 1024
 FORBIDDEN_ASSET_SUFFIXES = {".pdf", ".zip", ".onnx", ".traineddata", ".pem", ".key", ".sqlite", ".sqlite3", ".jsonl"}
 VALID_GEOJSON_TYPES = {"FeatureCollection", "Feature", "GeometryCollection"}
 
@@ -82,6 +88,8 @@ def collect_public_files(site: Path) -> dict[str, bytes]:
     def read(name: str) -> bytes:
         path = _site_member(root, PurePosixPath(name))
         data = path.read_bytes()
+        if len(data) > MAX_PUBLIC_FILE_BYTES:
+            errors.append(f"{name}: exceeds public file size cap ({len(data)} > {MAX_PUBLIC_FILE_BYTES} bytes)")
         files[name] = data
         errors.extend(_check_no_private_metadata(name, "public filename"))
         return data
@@ -97,8 +105,11 @@ def collect_public_files(site: Path) -> dict[str, bytes]:
     entries = read_json("data/entries.json")
     errors.extend(validate(catalog, entries, public_only=True))
     errors.extend(_check_no_private_metadata(read("index.html").decode("utf-8"), "index.html"))
+    eras_obj = None
+    seats_obj = None
     if _site_member(root, PurePosixPath("data/eras.json")).exists():
-        errors.extend(validate_eras(read_json("data/eras.json")))
+        eras_obj = read_json("data/eras.json")
+        errors.extend(validate_eras(eras_obj))
 
     for folder, suffixes in (("", {".js", ".css"}), ("css", {".css"}), ("js", {".js"}), ("layers", {".geojson"})):
         directory = _site_member(root, PurePosixPath(folder))
@@ -114,8 +125,13 @@ def collect_public_files(site: Path) -> dict[str, bytes]:
                 geo = read_json(name)
                 if geo.get("type") not in VALID_GEOJSON_TYPES:
                     errors.append(f"{name}: invalid GeoJSON root type")
+                elif name == "layers/ancient_seats.geojson":
+                    seats_obj = geo
             else:
                 errors.extend(_check_no_private_metadata(read(name).decode("utf-8"), name))
+
+    if eras_obj is not None and seats_obj is not None:
+        errors.extend(validate_eras_with_seats(eras_obj, seats_obj))
 
     if errors:
         raise ValueError("; ".join(errors))
@@ -134,6 +150,11 @@ def collect_public_files(site: Path) -> dict[str, bytes]:
                     or rel.name.lower() in {"full.md", "manifest.json", "corpus_collation_checklist.md"}):
                 raise ValueError(f"invalid public asset path: {rel}")
             data = read(rel.as_posix())
+            expected_sha = asset.get("sha256")
+            if expected_sha is not None:
+                actual_sha = hashlib.sha256(data).hexdigest()
+                if not isinstance(expected_sha, str) or actual_sha != expected_sha.strip().lower():
+                    errors.append(f"{rel}: asset sha256 mismatch")
             if rel.suffix.lower() in {".json", ".geojson"}:
                 errors.extend(_check_no_private_metadata(json.loads(data.decode("utf-8")), str(rel)))
             elif rel.suffix.lower() in {".svg", ".js", ".css", ".html", ".txt", ".md", ".csv"}:
