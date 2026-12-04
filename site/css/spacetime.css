@@ -639,7 +639,8 @@
   font-family: var(--serif);
   font-size: 11px;
   font-weight: 600;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
   paint-order: stroke;
   stroke: #f6f2e8;
   stroke-width: 3px;
@@ -699,7 +700,8 @@
   fill: #2f382f;
   font-size: 10px;
   font-family: var(--sans);
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
   paint-order: stroke;
   stroke: #f6f2e8;
   stroke-width: 3px;
@@ -709,6 +711,35 @@
 .pin-marker.pin-selected .pin-name-label {
   fill: var(--accent);
   font-weight: 600;
+}
+
+.pin-cluster-badge rect {
+  fill: #a54c31;
+  stroke: #fbf9f4;
+  stroke-width: 1;
+}
+
+.pin-cluster-text {
+  fill: #fffdf8;
+  font-size: 7.5px;
+  font-weight: 600;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+
+.spiderfy-spoke {
+  stroke: #8f8a77;
+  stroke-width: 1.1;
+  stroke-dasharray: 2.5 2;
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+body.is-map-panning,
+body.is-map-panning * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
 }
 
 /* Floating map HUD widgets */
@@ -991,6 +1022,11 @@
   padding: 6px 11px;
   font-size: 10px;
   gap: 6px;
+}
+
+.inspector-actions #inspector-ask-rag {
+  flex: 1 1 100%;
+  justify-content: center;
 }
 
 .inspector-section-title {
@@ -1307,6 +1343,37 @@
   line-height: 1.8;
 }
 
+.rag-more-collations {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed #e2bfb5;
+}
+
+.rag-more-collations summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: #8c3c28;
+  font-weight: 500;
+  list-style-position: inside;
+}
+
+.rag-more-collations ul {
+  margin-top: 6px;
+}
+
+.rag-p1-inline-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 2px;
+  border: 1px solid #dfa89c;
+  background: #f9e6e2;
+  color: #983722;
+  font-size: 10px;
+  line-height: 1.45;
+  vertical-align: middle;
+}
+
 .rag-entry-grid {
   display: grid;
   gap: 8px;
@@ -1338,6 +1405,20 @@
   color: #8c9481;
 }
 
+/* Catalog & Stories polish overrides */
+.result-count {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.source-card-footer {
+  margin-top: auto;
+}
+
+#story-search {
+  padding-right: 32px;
+}
+
 /* Share Card Modal */
 .share-dialog {
   width: min(640px, calc(100% - 28px));
@@ -1362,6 +1443,8 @@
 
 #share-card-canvas {
   max-width: 100%;
+  max-height: min(54vh, 500px);
+  width: auto;
   height: auto;
   display: block;
   margin: 0 auto;
@@ -1398,6 +1481,15 @@
 
 /* Responsive adjustments */
 @media (max-width: 1000px) {
+  .site-header .preview-label {
+    display: inline-flex;
+    font-size: 10px;
+    padding: 3px 8px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--paper-light);
+  }
+
   .spacetime-intro {
     flex-direction: column;
     align-items: flex-start;
@@ -1469,6 +1561,25 @@
 
   .rag-input-row {
     flex-direction: column;
+  }
+}
+
+@media (max-width: 560px) {
+  .catalog-toolbar {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .source-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+}
+
+@media (max-width: 480px) {
+  .scrubber-ticks span:nth-child(even):not(:last-child) {
+    display: none;
   }
 }
 

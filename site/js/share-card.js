@@ -36,7 +36,7 @@
 
   function buildStoryPlainText(entry) {
     const rec = RECORD_STYLES[entry.record_type] || RECORD_STYLES.historical_record;
-    const isDraft = entry.status === "draft";
+    const isDraft = entry.status !== "published" || entry.verification_status !== "reviewed";
     const places = (entry.place_names || []).slice(0, 6).join("、") || "章丘";
     const citations = (entry.citations || []).slice(0, 5).map(c => `  - ${formatCitationLine(c)}`);
     const p1Notes = (entry.collation_notes || []).filter(n => n.principle === "P1");
@@ -59,7 +59,7 @@
   }
 
   function buildPlacePlainText(placeInfo, matchedStories, eraLabel) {
-    const isDraft = placeInfo.isDraft || matchedStories?.some(entry => entry.status === "draft");
+    const isDraft = Boolean(placeInfo.isDraft || matchedStories?.some(entry => entry.status !== "published" || entry.verification_status !== "reviewed"));
     const coords = Array.isArray(placeInfo.coordinates)
       ? `WGS84 ${Number(placeInfo.coordinates[0]).toFixed(4)}°E, ${Number(placeInfo.coordinates[1]).toFixed(4)}°N`
       : "坐标待核验";
@@ -92,12 +92,13 @@
     const paragraphs = raw.split(/\n+/);
     const lines = [];
     for (const [index, para] of paragraphs.entries()) {
+      const tokens = para.match(/[A-Za-z0-9._-]+[页年km米%]*|./gu) || [];
       let current = "";
-      for (const ch of para) {
-        const next = current + ch;
+      for (const tok of tokens) {
+        const next = current + tok;
         if (ctx.measureText(next).width > maxWidth && current) {
           lines.push(current);
-          current = ch;
+          current = tok.trimStart();
           if (maxLines && lines.length >= maxLines) {
             lines[maxLines - 1] = truncateWithEllipsis(ctx, lines[maxLines - 1], maxWidth);
             return lines.slice(0, maxLines);
@@ -182,7 +183,7 @@
     ctx.font = `600 32px ${SERIF_FONT}`;
     const titleLines = wrapCjkLines(ctx, payload.title, contentW, 3);
 
-    ctx.font = `400 17px ${SANS_FONT}`;
+    ctx.font = `500 15px ${SANS_FONT}`;
     const metaLines = wrapCjkLines(ctx, payload.metaLine, contentW, 2);
 
     ctx.font = `400 20px ${SANS_FONT}`;
@@ -428,7 +429,7 @@
     if (!entry) return;
     ensureBindings();
     const rec = RECORD_STYLES[entry.record_type] || RECORD_STYLES.historical_record;
-    const isDraft = entry.status === "draft";
+    const isDraft = entry.status !== "published" || entry.verification_status !== "reviewed";
     const places = (entry.place_names || []).slice(0, 5).join(" / ") || "章丘";
     const p1Notes = (entry.collation_notes || []).filter(n => n.principle === "P1");
     const p1Warning = p1Notes.length
@@ -463,7 +464,7 @@
   function openForPlace(placeInfo, matchedStories, eraLabel) {
     if (!placeInfo) return;
     ensureBindings();
-    const isDraft = placeInfo.isDraft || matchedStories?.some(entry => entry.status === "draft");
+    const isDraft = Boolean(placeInfo.isDraft || matchedStories?.some(entry => entry.status !== "published" || entry.verification_status !== "reviewed"));
     const badge = placeInfo.isDraft
       ? { label: "草稿坐标 · 待复核", bg: "#f2e7d6", border: "#d8bea0", color: "#987043" }
       : placeInfo.verified

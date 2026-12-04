@@ -9,6 +9,7 @@
   const REF_LAT_DEG = 36.72;
   const COS_LAT = Math.cos((REF_LAT_DEG * Math.PI) / 180);
   const KM_PER_DEG_LAT = 111.32;
+  const MAX_SCALE = 24;
 
   const PRECISION_LABELS = {
     exact_site: "精确遗址/点位",
@@ -23,7 +24,10 @@
     ancient_seat: "历代治所",
     archaeological_site: "考古遗址",
     heritage: "文物古迹",
+    heritage_site: "文物古迹",
     village: "历史村落",
+    historic_village: "历史古村",
+    fortification: "古长城遗存",
     spring: "泉群名泉",
     water: "河湖水系",
     river: "河流水系",
@@ -68,6 +72,8 @@
     dragOrigin: null,
     pinchStart: null,
     didDrag: false,
+    downFeatureKey: null,
+    lastClusterBucket: null,
     pendingRouteParams: null
   };
 
@@ -300,14 +306,123 @@
     return [sum[0] / pts.length, sum[1] / pts.length];
   }
 
+  function getClusterBucket(scale) {
+    if (scale < 1.35) return "z0";
+    if (scale < 2.1) return "z1";
+    if (scale < 3.2) return "z2";
+    if (scale < 5.0) return "sp1";
+    return "sp2";
+  }
+
+  function cullOverlappingLabels() {
+    const vp = byId("map-viewport");
+    const svg = byId("spacetime-svg");
+    if (!vp || !svg) return;
+    const scale = mapState.viewport.scale;
+    const renderedPinIds = new Set();
+    if (mapState.layerVisibility.places) {
+      vp.querySelectorAll("#layer-places .pin-marker").forEach(el => {
+        const fk = el.dataset.featureKey;
+        if (fk) renderedPinIds.add(fk);
+      });
+    }
+
+    const candidates = [];
+    const registerLabel = (el, priority, isDuplicate) => {
+      if (!el) return;
+      if (isDuplicate) {
+        el.style.display = "none";
+        return;
+      }
+      const isMinor = el.dataset.minor === "1";
+      const isWater = el.classList.contains("water-label");
+      if (isMinor && scale < (isWater ? 1.45 : 1.85)) {
+        el.style.display = "none";
+        return;
+      }
+      el.style.display = "";
+      candidates.push({ el, priority });
+    };
+
+    if (mapState.layerVisibility.places) {
+      vp.querySelectorAll("#layer-places .pin-marker").forEach(grp => {
+        const lbl = grp.querySelector(".pin-name-label");
+        if (!lbl) return;
+        const isSelected = grp.classList.contains("pin-selected");
+        const cnt = Number(grp.dataset.entryCount || "1");
+        registerLabel(lbl, isSelected ? 10000 : 100 + cnt, false);
+      });
+    }
+    if (mapState.layerVisibility.seats) {
+      vp.querySelectorAll("#layer-seats .seat-marker").forEach(grp => {
+        const lbl = grp.querySelector(".seat-label");
+        if (!lbl) return;
+        const pid = grp.dataset.placeId || "";
+        const isSelected = grp.dataset.featureKey === mapState.selectedKey;
+        const isDup = !isSelected && Boolean(pid && renderedPinIds.has(pid));
+        const isActive = grp.classList.contains("is-active");
+        registerLabel(lbl, isSelected ? 9500 : isActive ? 80 : 45, isDup);
+      });
+    }
+    if (mapState.layerVisibility.greatwall) {
+      vp.querySelectorAll("#layer-greatwall .wall-pass").forEach(grp => {
+        const lbl = grp.querySelector(".pin-name-label");
+        if (!lbl) return;
+        const pid = grp.dataset.placeId || "";
+        const isSelected = grp.dataset.featureKey === mapState.selectedKey;
+        const isDup = !isSelected && Boolean(pid && renderedPinIds.has(pid));
+        registerLabel(lbl, isSelected ? 9200 : 40, isDup);
+      });
+    }
+    if (mapState.layerVisibility.water) {
+      vp.querySelectorAll("#layer-water .water-label").forEach(lbl => {
+        const host = lbl.closest("[data-place-id]") || lbl;
+        const pid = host.dataset.placeId || "";
+        const featureHost = lbl.closest("[data-feature-key]");
+        const isSelected = featureHost && featureHost.dataset.featureKey === mapState.selectedKey;
+        const isDup = !isSelected && Boolean(pid && renderedPinIds.has(pid));
+        registerLabel(lbl, isSelected ? 9100 : 30, isDup);
+      });
+    }
+
+    const svgRect = svg.getBoundingClientRect();
+    if (!svgRect || svgRect.width < 10 || svgRect.height < 10) return;
+
+    candidates.sort((a, b) => b.priority - a.priority);
+    const accepted = [];
+    const pad = 2;
+    candidates.forEach(item => {
+      const r = item.el.getBoundingClientRect();
+      if (!r || r.width < 1 || r.height < 1) return;
+      const box = {
+        left: r.left - pad,
+        right: r.right + pad,
+        top: r.top - pad,
+        bottom: r.bottom + pad
+      };
+      const hits = item.priority < 9000 && accepted.some(
+        b => !(box.right < b.left || box.left > b.right || box.bottom < b.top || box.top > b.bottom)
+      );
+      if (hits) {
+        item.el.style.display = "none";
+      } else {
+        accepted.push(box);
+      }
+    });
+  }
+
   function applyViewportTransform() {
     const vp = byId("map-viewport");
     if (!vp) return;
     const { scale, tx, ty } = mapState.viewport;
+    const bucket = getClusterBucket(scale);
+    if (mapState.layersLoaded && mapState.lastClusterBucket !== null && mapState.lastClusterBucket !== bucket) {
+      renderPlacesLayer();
+    }
     vp.setAttribute("transform", `translate(${tx.toFixed(2)} ${ty.toFixed(2)}) scale(${scale.toFixed(4)})`);
 
     // Counter-scale point symbols & labels so pins stay legible at every zoom level
-    const inv = Math.max(0.24, Math.min(1.1, 1 / Math.pow(scale, 0.78)));
+    const inv = Math.max(0.14, Math.min(1.1, 1 / Math.pow(scale, 0.78)));
     vp.querySelectorAll(".map-point-group").forEach(group => {
       const gx = group.dataset.x;
       const gy = group.dataset.y;
@@ -322,14 +437,7 @@
       lbl.style.strokeWidth = `${(2.5 * inv).toFixed(2)}px`;
     });
 
-    // Dynamically reveal secondary labels when zoomed in
-    vp.querySelectorAll(".pin-name-label[data-minor='1']").forEach(lbl => {
-      lbl.style.display = scale >= 1.85 ? "" : "none";
-    });
-    vp.querySelectorAll(".water-label[data-minor='1']").forEach(lbl => {
-      lbl.style.display = scale >= 1.45 ? "" : "none";
-    });
-
+    cullOverlappingLabels();
     updateScaleBar();
   }
 
@@ -344,7 +452,7 @@
     const cssPxPerKm = svgUnitsPerKm * mapState.viewport.scale * cssPxPerSvgUnit;
     if (!Number.isFinite(cssPxPerKm) || cssPxPerKm <= 0) return;
 
-    const candidates = [0.5, 1, 2, 5, 10, 20, 50];
+    const candidates = [0.2, 0.5, 1, 2, 5, 10, 20, 50];
     let bestKm = 5;
     for (const km of candidates) {
       const px = km * cssPxPerKm;
@@ -361,7 +469,7 @@
 
   function zoomAtSvgPoint(sx, sy, factor) {
     const v = mapState.viewport;
-    const nextScale = Math.max(0.85, Math.min(10, v.scale * factor));
+    const nextScale = Math.max(0.85, Math.min(MAX_SCALE, v.scale * factor));
     if (Math.abs(nextScale - v.scale) < 0.0001) return;
     const wx = (sx - v.tx) / v.scale;
     const wy = (sy - v.ty) / v.scale;
@@ -380,7 +488,7 @@
     if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
     const [wx, wy] = project(lon, lat);
     const scale = Math.max(mapState.viewport.scale, targetMinScale || 2.3);
-    mapState.viewport.scale = Math.min(6, scale);
+    mapState.viewport.scale = Math.min(12, scale);
     mapState.viewport.tx = VIEW_W / 2 - wx * mapState.viewport.scale;
     mapState.viewport.ty = VIEW_H / 2 - wy * mapState.viewport.scale;
     applyViewportTransform();
@@ -519,7 +627,7 @@
       const [x1, y1] = project(lon, minLat);
       const [x2, y2] = project(lon, maxLat);
       g.appendChild(svgEl("line", { x1: x1.toFixed(1), y1: y1.toFixed(1), x2: x2.toFixed(1), y2: y2.toFixed(1), class: "graticule-line" }));
-      const lbl = svgEl("text", { x: (x1 + 3).toFixed(1), y: (VIEW_H - 12).toFixed(1), class: "graticule-label" });
+      const lbl = svgEl("text", { x: (x1 + 3).toFixed(1), y: "18", class: "graticule-label" });
       lbl.textContent = `${lon.toFixed(1)}°E`;
       g.appendChild(lbl);
     }
@@ -634,7 +742,7 @@
             }));
             if (name) {
               const [cx, cy] = project(center[0], center[1]);
-              const lbl = svgEl("text", { x: cx.toFixed(1), y: cy.toFixed(1), class: "water-label", "text-anchor": "middle" });
+              const lbl = svgEl("text", { x: cx.toFixed(1), y: cy.toFixed(1), class: "water-label", "text-anchor": "middle", "data-place-id": pid });
               lbl.textContent = name;
               wg.appendChild(lbl);
             }
@@ -652,7 +760,7 @@
             }));
             if (name) {
               const [cx, cy] = project(center[0], center[1]);
-              const lbl = svgEl("text", { x: (cx + 4).toFixed(1), y: (cy - 4).toFixed(1), class: "water-label", "data-minor": "1" });
+              const lbl = svgEl("text", { x: (cx + 4).toFixed(1), y: (cy - 4).toFixed(1), class: "water-label", "data-minor": "1", "data-place-id": pid });
               lbl.textContent = name;
               wg.appendChild(lbl);
             }
@@ -663,6 +771,7 @@
             class: "water-spring map-point-group",
             "data-x": x.toFixed(1),
             "data-y": y.toFixed(1),
+            "data-place-id": pid,
             "data-feature-key": key,
             "data-tip-title": name || "泉点",
             "data-tip-sub": props.summary || "百脉泉群 / 名泉"
@@ -724,6 +833,7 @@
             class: "wall-pass map-point-group",
             "data-x": x.toFixed(1),
             "data-y": y.toFixed(1),
+            "data-place-id": pid,
             "data-feature-key": key,
             "data-tip-title": name,
             "data-tip-sub": props.summary || "齐长城关隘/隘口"
@@ -808,6 +918,7 @@
         class: `seat-marker map-point-group${isActive ? " is-active" : ""}`,
         "data-x": x.toFixed(1),
         "data-y": y.toFixed(1),
+        "data-place-id": pid,
         "data-feature-key": key,
         "data-tip-title": `${name}（古治所）`,
         "data-tip-sub": props.period_label || formatYearRange(sYear, eYear)
@@ -832,26 +943,124 @@
     if (!pg) return;
     pg.innerHTML = "";
 
-    const places = [...mapState.aggregatedPlaces.values()].sort((a, b) => a.entries.length - b.entries.length);
-    let anyDraft = false;
+    const scale = mapState.viewport.scale || 1;
+    mapState.lastClusterBucket = getClusterBucket(scale);
 
-    places.forEach((place, idx) => {
-      if (place.isDraft) anyDraft = true;
+    const items = [...mapState.aggregatedPlaces.values()].map(place => {
       const [lon, lat] = place.coordinates;
       const [x, y] = project(lon, lat);
-      const count = place.entries.length;
-      const radius = Math.max(5.2, Math.min(12.5, 4.6 + Math.sqrt(count) * 1.45));
-      const isSelected = mapState.selectedKey === place.place_id;
-      const isMajor = isSelected || count >= 6 || idx >= places.length - 8;
+      return {
+        place,
+        x,
+        y,
+        dispX: x,
+        dispY: y,
+        isSelected: mapState.selectedKey === place.place_id,
+        members: [place],
+        totalEntries: place.entries.length,
+        anyMemberDraft: Boolean(place.isDraft)
+      };
+    });
 
-      const grp = svgEl("g", {
-        class: `pin-marker map-point-group ${place.verified ? "pin-verified" : "pin-draft"}${isSelected ? " pin-selected" : ""}`,
-        "data-x": x.toFixed(1),
-        "data-y": y.toFixed(1),
-        "data-feature-key": place.place_id,
-        "data-tip-title": place.name,
-        "data-tip-sub": `${count} 条文献${place.isDraft ? " · 草稿坐标待复核" : " · 已核验"}`
+    let nodes = items;
+    if (scale < 3.2) {
+      const ordered = [...items].sort((a, b) => {
+        const wa = a.isSelected ? 1e9 : a.totalEntries;
+        const wb = b.isSelected ? 1e9 : b.totalEntries;
+        if (wb !== wa) return wb - wa;
+        return a.place.place_id.localeCompare(b.place.place_id);
       });
+      const clusterDist = 14 / Math.max(0.9, scale);
+      const clusters = [];
+      ordered.forEach(item => {
+        const pinned = item.isSelected || item.place.place_id === "sample-pin";
+        if (!pinned) {
+          const anchor = clusters.find(
+            c => !c.isSelected && c.place.place_id !== "sample-pin" && Math.hypot(item.x - c.x, item.y - c.y) < clusterDist
+          );
+          if (anchor) {
+            anchor.members.push(item.place);
+            anchor.totalEntries += item.totalEntries;
+            if (item.anyMemberDraft) anchor.anyMemberDraft = true;
+            return;
+          }
+        }
+        clusters.push(item);
+      });
+      nodes = clusters;
+    } else {
+      // Radial spiderfy for closely spaced pins at high zoom levels
+      const spiderDist = 10 / scale;
+      const visited = new Set();
+      for (let i = 0; i < items.length; i += 1) {
+        if (visited.has(i) || items[i].place.place_id === "sample-pin") continue;
+        const comp = [i];
+        visited.add(i);
+        for (let q = 0; q < comp.length; q += 1) {
+          const cur = items[comp[q]];
+          for (let j = 0; j < items.length; j += 1) {
+            if (visited.has(j) || items[j].place.place_id === "sample-pin") continue;
+            if (Math.hypot(items[j].x - cur.x, items[j].y - cur.y) < spiderDist) {
+              visited.add(j);
+              comp.push(j);
+            }
+          }
+        }
+        if (comp.length >= 2 && comp.length <= 8) {
+          const members = comp.map(idx => items[idx]).sort((a, b) => a.place.place_id.localeCompare(b.place.place_id));
+          const cx = members.reduce((sum, m) => sum + m.x, 0) / members.length;
+          const cy = members.reduce((sum, m) => sum + m.y, 0) / members.length;
+          const spiderRad = 15 / Math.pow(scale, 0.82);
+          members.forEach((m, k) => {
+            const ang = -Math.PI / 2 + (2 * Math.PI * k) / members.length;
+            m.dispX = cx + Math.cos(ang) * spiderRad;
+            m.dispY = cy + Math.sin(ang) * spiderRad;
+            pg.appendChild(svgEl("line", {
+              x1: m.x.toFixed(1),
+              y1: m.y.toFixed(1),
+              x2: m.dispX.toFixed(1),
+              y2: m.dispY.toFixed(1),
+              class: "spiderfy-spoke",
+              "vector-effect": "non-scaling-stroke"
+            }));
+          });
+        }
+      }
+    }
+
+    nodes.sort((a, b) => {
+      const wa = a.isSelected ? 1e9 : a.totalEntries;
+      const wb = b.isSelected ? 1e9 : b.totalEntries;
+      return wa - wb;
+    });
+
+    let anyDraft = false;
+    nodes.forEach((node, idx) => {
+      const place = node.place;
+      if (place.isDraft || node.anyMemberDraft) anyDraft = true;
+      const count = node.totalEntries;
+      const extraCount = node.members.length - 1;
+      const radius = Math.max(5.2, Math.min(12.5, 4.6 + Math.sqrt(count) * 1.45));
+      const isSelected = node.isSelected;
+      const isMajor = isSelected || extraCount > 0 || count >= 6 || idx >= nodes.length - 8;
+
+      const tipTitle = extraCount > 0 ? `${place.name} 等 ${node.members.length} 处地点` : place.name;
+      const tipSub = extraCount > 0
+        ? `聚合 ${node.members.length} 处相邻点位 · 共 ${count} 条文献（点击放大展开）`
+        : `${count} 条文献${place.isDraft ? " · 草稿坐标待复核" : " · 已核验"}`;
+
+      const attrs = {
+        class: `pin-marker map-point-group ${place.verified ? "pin-verified" : "pin-draft"}${isSelected ? " pin-selected" : ""}`,
+        "data-x": node.dispX.toFixed(1),
+        "data-y": node.dispY.toFixed(1),
+        "data-entry-count": String(count),
+        "data-feature-key": place.place_id,
+        "data-tip-title": tipTitle,
+        "data-tip-sub": tipSub
+      };
+      if (extraCount > 0) attrs["data-cluster-expand"] = "1";
+
+      const grp = svgEl("g", attrs);
 
       if (isSelected) {
         grp.appendChild(svgEl("circle", { cx: 0, cy: 0, r: radius + 6.5, class: "pin-selected-ring" }));
@@ -867,8 +1076,21 @@
         grp.appendChild(cntTxt);
       }
 
+      if (extraCount > 0) {
+        const badgeText = `+${extraCount}`;
+        const badgeW = badgeText.length >= 3 ? 22 : 17;
+        const bx = radius - 3;
+        const by = -radius - 7;
+        const badgeG = svgEl("g", { class: "pin-cluster-badge" });
+        badgeG.appendChild(svgEl("rect", { x: bx.toFixed(1), y: by.toFixed(1), width: badgeW, height: 12, rx: 6 }));
+        const bTxt = svgEl("text", { x: (bx + badgeW / 2).toFixed(1), y: (by + 6.3).toFixed(1), class: "pin-cluster-text" });
+        bTxt.textContent = badgeText;
+        badgeG.appendChild(bTxt);
+        grp.appendChild(badgeG);
+      }
+
       const lbl = svgEl("text", {
-        x: (radius + 5).toFixed(1),
+        x: (radius + (extraCount > 0 ? 11 : 5)).toFixed(1),
         y: 3.5,
         class: "pin-name-label",
         "data-minor": isMajor ? "0" : "1"
@@ -923,8 +1145,9 @@
     }
 
     const ticksWrap = byId("map-scrubber-ticks");
-    if (ticksWrap && !ticksWrap.dataset.rendered && eras.length) {
-      ticksWrap.dataset.rendered = "1";
+    const erasKey = eras.map(e => `${e.era_id}:${e.short_label || e.label}`).join(",");
+    if (ticksWrap && eras.length && ticksWrap.dataset.renderedKey !== erasKey) {
+      ticksWrap.dataset.renderedKey = erasKey;
       ticksWrap.innerHTML = eras.map(e => `<span>${esc(e.short_label || e.label)}</span>`).join("");
     }
 
@@ -937,7 +1160,7 @@
 
     if (mapState.eraMode === "all") {
       if (titleEl) titleEl.textContent = "全时段 · 章丘通览";
-      if (seatEl) seatEl.textContent = "治所脉络：东平陵 → 高唐/女郎山 → 绣惠 → 明水";
+      if (seatEl) seatEl.textContent = "治所脉络：东平陵 → 高唐（黄巾固）→ 绣惠（女郎山南）→ 明水 → 双山";
       if (yearEl) yearEl.textContent = "约公元前6500—2026年";
       if (headEl) headEl.textContent = "点击上方朝代标签或拖动年份标尺，切换章丘历史治所变迁与对应时期的文献记忆。";
     } else if (era) {
@@ -1365,7 +1588,9 @@
 
     svg.addEventListener("pointerdown", event => {
       if (event.button !== 0 && event.pointerType === "mouse") return;
-      (event.target.closest("[data-feature-key]") || svg).setPointerCapture?.(event.pointerId);
+      const featureEl = event.target.closest("[data-feature-key]");
+      (featureEl || svg).setPointerCapture?.(event.pointerId);
+      mapState.downFeatureKey = featureEl?.dataset.featureKey || null;
       mapState.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       mapState.didDrag = false;
       if (mapState.pointers.size === 1) {
@@ -1407,12 +1632,15 @@
         if (mapState.pointers.size === 1 && mapState.dragOrigin) {
           const dxClient = event.clientX - mapState.dragOrigin.clientX;
           const dyClient = event.clientY - mapState.dragOrigin.clientY;
-          if (Math.hypot(dxClient, dyClient) > 5) {
+          if (!mapState.didDrag && Math.hypot(dxClient, dyClient) > 5) {
             mapState.didDrag = true;
             svg.classList.add("is-panning");
+            document.body.classList.add("is-map-panning");
+            window.getSelection?.()?.removeAllRanges?.();
             hideTooltip();
           }
           if (mapState.didDrag) {
+            if (event.pointerType === "mouse") event.preventDefault();
             const [ox, oy] = clientToSvgPoint(mapState.dragOrigin.clientX, mapState.dragOrigin.clientY);
             mapState.viewport.tx = mapState.dragOrigin.tx + sx - ox;
             mapState.viewport.ty = mapState.dragOrigin.ty + sy - oy;
@@ -1426,7 +1654,7 @@
           const midX = (pts[0].x + pts[1].x) / 2;
           const midY = (pts[0].y + pts[1].y) / 2;
           const [msx, msy] = clientToSvgPoint(midX, midY);
-          const nextScale = Math.max(0.85, Math.min(10, mapState.pinchStart.scale * (dist / mapState.pinchStart.dist)));
+          const nextScale = Math.max(0.85, Math.min(MAX_SCALE, mapState.pinchStart.scale * (dist / mapState.pinchStart.dist)));
           mapState.viewport.scale = nextScale;
           mapState.viewport.tx = msx - mapState.pinchStart.wx * nextScale;
           mapState.viewport.ty = msy - mapState.pinchStart.wy * nextScale;
@@ -1452,6 +1680,7 @@
         mapState.pinchStart = null;
       } else if (mapState.pointers.size === 0) {
         svg.classList.remove("is-panning");
+        document.body.classList.remove("is-map-panning");
         mapState.dragOrigin = null;
         mapState.pinchStart = null;
       }
@@ -1467,12 +1696,22 @@
     svg.addEventListener("click", event => {
       if (mapState.didDrag) {
         mapState.didDrag = false;
+        mapState.downFeatureKey = null;
         return;
       }
       const target = event.target?.closest?.("[data-feature-key]");
-      if (target) {
-        selectFeature(target.dataset.featureKey, { zoom: true });
+      const featureKey = target?.dataset.featureKey || mapState.downFeatureKey;
+      mapState.downFeatureKey = null;
+      if (!featureKey) return;
+      if (target?.dataset.clusterExpand === "1" && mapState.viewport.scale < 3.4) {
+        const agg = mapState.aggregatedPlaces.get(featureKey);
+        if (agg?.coordinates) {
+          focusLonLat(agg.coordinates[0], agg.coordinates[1], Math.max(4.5, mapState.viewport.scale * 1.85));
+        }
+        selectFeature(featureKey, { zoom: false });
+        return;
       }
+      selectFeature(featureKey, { zoom: true });
     });
 
     svg.addEventListener("keydown", event => {
@@ -1547,6 +1786,7 @@
       if (Object.prototype.hasOwnProperty.call(mapState.layerVisibility, key)) {
         mapState.layerVisibility[key] = !mapState.layerVisibility[key];
         applyLayerVisibility();
+        cullOverlappingLabels();
       }
     });
 
@@ -1597,7 +1837,8 @@
         return;
       }
       if (event.target.closest("#inspector-ask-rag") && mapState.selectedFeature) {
-        const name = mapState.selectedFeature.info.name;
+        const rawName = mapState.selectedFeature.info.name || "";
+        const name = rawName.replace(/（[^）]*）|\([^)]*\)/g, "").trim() || rawName;
         const eraId = mapState.eraMode !== "all" ? (currentEraObj()?.era_id || "") : "";
         window.ZhangqiuRagAssistant?.open({
           placeName: name,
@@ -1608,7 +1849,10 @@
     });
 
     window.addEventListener("resize", () => {
-      if (getApp()?.state?.view === "map") updateScaleBar();
+      if (getApp()?.state?.view === "map") {
+        cullOverlappingLabels();
+        updateScaleBar();
+      }
     });
   }
 
@@ -1655,9 +1899,12 @@
       mapState.pendingRouteParams = null;
       mapState.pointers.clear();
       mapState.dragOrigin = mapState.pinchStart = null;
+      mapState.downFeatureKey = null;
       byId("spacetime-svg")?.classList.remove("is-panning");
+      document.body.classList.remove("is-map-panning");
       hideTooltip();
     } else {
+      cullOverlappingLabels();
       updateScaleBar();
     }
   }

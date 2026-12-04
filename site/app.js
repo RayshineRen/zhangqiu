@@ -407,6 +407,8 @@ function renderStories() {
   const onlyPhotosEl = byId("story-only-photos");
   const onlyPhotos = Boolean(onlyPhotosEl?.checked);
   const visible = visibleStoryEntries();
+  const controlsEl = document.querySelector("#view-stories .story-controls");
+  if (controlsEl) controlsEl.hidden = visible.length === 0;
   const totalWithPhotos = visible.filter(e => approvedAssets(e).length > 0).length;
   const photosWrap = byId("story-photos-filter-wrap");
   if (photosWrap) {
@@ -524,6 +526,9 @@ function syncStoriesHash() {
 function route() {
   const { view: nextView, params } = parseHash();
   const changed = nextView !== state.view;
+  if (changed) {
+    document.querySelectorAll("dialog[open]").forEach(dlg => dlg.close());
+  }
   state.view = nextView;
   views.forEach(view => { byId(`view-${view}`).hidden = view !== nextView; });
   document.querySelectorAll("[data-view]").forEach(link => {

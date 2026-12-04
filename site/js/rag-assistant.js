@@ -87,7 +87,7 @@
       badge.textContent = "公开模板模式 · 问答暂未接入";
       badge.classList.add("is-public");
       tip.hidden = false;
-      tip.innerHTML = "公开站点模板不包含私有文献全文与在线大模型接口，不会请求任何本地 API。如需在个人电脑体验 43 本书页级循证问答，请在本机运行 <code>python scripts/serve_local_rag.py</code> 后打开 <code>http://127.0.0.1:8080/?local=1</code>。";
+      tip.innerHTML = "公开站点模板不包含私有文献全文与在线大模型接口，不会请求任何本地 API。如需在个人电脑体验已入库地方文献页级循证问答，请在本机运行 <code>python scripts/serve_local_rag.py</code> 后打开 <code>http://127.0.0.1:8080/?local=1</code>。";
       return;
     }
 
@@ -340,18 +340,6 @@
       parts.push(`<p class="story-mode-notice">${esc(data.record_type_notice)}</p>`);
     }
 
-    const warnings = Array.isArray(data.collation_warnings) ? data.collation_warnings : [];
-    if (warnings.length) {
-      parts.push(`
-        <section class="rag-collation-alert" aria-label="跨卷校勘提示">
-          <h3>跨卷校勘与歧说提醒（${warnings.length} 条）</h3>
-          <ul>
-            ${warnings.map(w => `<li><strong>${esc(w.id)}（${esc(w.principle)}）</strong>：${esc(w.topic)}${w.warning ? ` — ${esc(w.warning)}` : ""}</li>`).join("")}
-          </ul>
-        </section>
-      `);
-    }
-
     const blocks = Array.isArray(data.answer_blocks) ? data.answer_blocks : [];
     if (blocks.length) {
       blocks.forEach(b => {
@@ -361,6 +349,22 @@
       parts.push(`<article class="rag-answer-block"><h3>循证摘要</h3><p>${esc(data.answer_text)}</p></article>`);
     }
 
+    const warnings = Array.isArray(data.collation_warnings) ? data.collation_warnings : [];
+    if (warnings.length) {
+      const renderWarnLi = w => `<li><strong>${esc(w.id)}（${esc(w.principle)}）</strong>：${esc(w.topic)}${w.warning ? ` — ${esc(w.warning)}` : ""}</li>`;
+      const primaryWarnings = warnings.slice(0, 2);
+      const extraWarnings = warnings.slice(2);
+      parts.push(`
+        <section class="rag-collation-alert" aria-label="跨卷校勘提示">
+          <h3>跨卷校勘与歧说提醒（${warnings.length} 条）</h3>
+          <ul>
+            ${primaryWarnings.map(renderWarnLi).join("")}
+          </ul>
+          ${extraWarnings.length ? `<details class="rag-more-collations"><summary>展开其余 ${extraWarnings.length} 条校勘与互证提示</summary><ul>${extraWarnings.map(renderWarnLi).join("")}</ul></details>` : ""}
+        </section>
+      `);
+    }
+
     const evidences = Array.isArray(data.page_evidences) ? data.page_evidences : [];
     if (evidences.length) {
       parts.push(`
@@ -368,7 +372,10 @@
         <div class="rag-evidence-list">
           ${evidences.map(ev => {
             const label = `[${ev.source_id || "文献"} · 物理第 ${ev.physical_page || "?"} 页]`;
-            return `<article class="rag-evidence-card"><div class="rag-evidence-head"><button type="button" class="rag-cite-btn" data-rag-source="${esc(ev.source_id)}">${esc(label)} ${esc(ev.source_title || sourceTitleFor(ev.source_id))} ↗</button></div><p class="rag-evidence-excerpt">${esc(ev.excerpt || "")}</p></article>`;
+            const p1Badge = ev.p1_warning
+              ? `<span class="rag-p1-inline-badge">${esc(ev.p1_warning)}</span>`
+              : "";
+            return `<article class="rag-evidence-card"><div class="rag-evidence-head"><button type="button" class="rag-cite-btn" data-rag-source="${esc(ev.source_id)}">${esc(label)} ${esc(ev.source_title || sourceTitleFor(ev.source_id))} ↗</button>${p1Badge}</div><p class="rag-evidence-excerpt">${esc(ev.excerpt || "")}</p></article>`;
           }).join("")}
         </div>
       `);
