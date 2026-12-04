@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """Validate public catalog and evidence references before local preview or publication."""
 import argparse
-import json
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 
-def validate(catalog, content):
+def validate(catalog, content, *, public_only=False):
     errors = []
-    sources = catalog.get('sources', [])
+    if not isinstance(catalog, dict) or not isinstance(catalog.get('sources'), list):
+        return ['catalog must contain a sources list']
+    if not isinstance(content, dict) or not isinstance(content.get('entries'), list):
+        return ['entries.json must contain an entries list']
+    sources = catalog['sources']
     source_map = {}
     for source in sources:
+        if not isinstance(source, dict) or not isinstance(source.get('source_id'), str):
+            errors.append('source must have a string source_id')
+            continue
         sid = source.get('source_id')
         if not sid or sid in source_map:
             errors.append(f'duplicate or empty source_id: {sid}')
@@ -20,6 +26,9 @@ def validate(catalog, content):
         if source.get('page_count') is not None and (
                 type(source['page_count']) is not int or source['page_count'] < 1):
             errors.append(f'{sid}: invalid page_count')
+        excluded = source.get('excluded_from_knowledge_pages', [])
+        if not isinstance(excluded, list) or any(type(p) is not int or p < 1 for p in excluded):
+            errors.append(f'{sid}: invalid excluded_from_knowledge_pages')
         if source.get('public_fulltext') is not False:
             errors.append(f'{sid}: public catalog must explicitly exclude full-book text')
         for key in ('drive_file_id', 'drive_url', 'local_path', 'original_filename', 'access_token', 'refresh_token'):
@@ -27,7 +36,12 @@ def validate(catalog, content):
                 errors.append(f'{sid}: private field in public catalog: {key}')
     seen = set()
     for entry in content.get('entries', []):
+        if not isinstance(entry, dict) or not isinstance(entry.get('entry_id'), str):
+            errors.append('entry must have a string entry_id')
+            continue
         eid = entry.get('entry_id')
+        if public_only and entry.get('status') != 'published':
+            errors.append(f'{eid}: public entries must be published')
         if not eid or eid in seen:
             errors.append(f'duplicate or empty entry_id: {eid}')
         seen.add(eid)
@@ -36,25 +50,39 @@ def validate(catalog, content):
         citations = entry.get('citations', [])
         if entry.get('status') == 'published' and not citations:
             errors.append(f'{eid}: published entry has no evidence')
+        if not isinstance(citations, list):
+            errors.append(f'{eid}: citations must be a list')
+            continue
         for citation in citations:
-            source = source_map.get(citation.get('source_id'))
+            if not isinstance(citation, dict) or not isinstance(citation.get('source_id'), str):
+                errors.append(f'{eid}: invalid citation')
+                continue
+            source = source_map.get(citation['source_id'])
             page = citation.get('physical_page', citation.get('pdf_page'))
             if not source:
                 errors.append(f'{eid}: unknown citation source')
             elif type(page) is not int or page < 1 or (
-                    source.get('page_count') is not None and page > source['page_count']):
+                    type(source.get('page_count')) is int and page > source['page_count']):
                 errors.append(f'{eid}: citation page outside source')
-            elif page in source.get('excluded_from_knowledge_pages', []):
+            elif isinstance(source.get('excluded_from_knowledge_pages'), list) and page in source['excluded_from_knowledge_pages']:
                 errors.append(f'{eid}: file-conversion page cannot support a history claim')
             url = citation.get('public_url')
-            if url and urlsplit(url).scheme not in ('http', 'https'):
+            if url and (not isinstance(url, str) or urlsplit(url).scheme not in ('http', 'https')):
                 errors.append(f'{eid}: unsupported citation URL')
         start, end = entry.get('start_year'), entry.get('end_year')
-        if start == 0 or end == 0:
+        if any(y is not None and type(y) is not int for y in (start, end)):
+            errors.append(f'{eid}: years must be integers or null')
+        elif start == 0 or end == 0:
             errors.append(f'{eid}: historical year numbering has no year zero')
-        if start is not None and end is not None and start > end:
+        elif start is not None and end is not None and start > end:
             errors.append(f'{eid}: reversed date range')
+        if not isinstance(entry.get('places', []), list) or not isinstance(entry.get('assets', []), list):
+            errors.append(f'{eid}: places and assets must be lists')
+            continue
         for place in entry.get('places', []):
+            if not isinstance(place, dict):
+                errors.append(f'{eid}: place must be an object')
+                continue
             coordinates = place.get('coordinates')
             if coordinates is None:
                 continue
@@ -62,15 +90,15 @@ def validate(catalog, content):
                     any(type(v) not in (int, float) for v in coordinates) or
                     not -180 <= coordinates[0] <= 180 or not -90 <= coordinates[1] <= 90):
                 errors.append(f'{eid}: coordinates must be [longitude, latitude]')
-            if not place.get('crs') or not place.get('evidence') or not place.get('precision'):
-                errors.append(f'{eid}: coordinates lack CRS, precision or evidence')
+            if place.get('crs') != 'WGS84' or not place.get('evidence') or not place.get('precision'):
+                errors.append(f'{eid}: coordinates require WGS84, precision and evidence')
         for asset in entry.get('assets', []):
             if not isinstance(asset, dict):
                 errors.append(f'{eid}: asset must be an object')
                 continue
             if entry.get('status') == 'published' and asset.get('public_status') != 'approved':
                 errors.append(f'{eid}: unpublished asset in a published entry')
-            for key in ('drive_file_id', 'drive_url', 'local_path', 'local_original_path', 'original_filename', 'exif_gps_wgs84', 'access_token', 'refresh_token'):
+            for key in ('drive_file_id', 'drive_url', 'local_path', 'local_original_path', 'original_filename', 'exif_gps_wgs84', 'source_rel_path', 'takeout_metadata', 'back_inscription_ocr', 'access_token', 'refresh_token'):
                 if key in asset:
                     errors.append(f'{eid}: private field in asset: {key}')
             raw_path = asset.get('path')
@@ -92,6 +120,7 @@ def validate_eras(eras_payload):
     if not isinstance(eras, list) or not eras:
         return errors + ['eras.json: eras must be a non-empty list']
     seen_ids = set()
+    previous_end = None
     for idx, era in enumerate(eras):
         if not isinstance(era, dict):
             errors.append(f'eras[{idx}]: must be an object')
@@ -116,6 +145,9 @@ def validate_eras(eras_payload):
                 errors.append(f'{era_id or idx}: historical year numbering has no year zero')
             if start > end:
                 errors.append(f'{era_id or idx}: reversed era year range')
+            if previous_end is not None and start <= previous_end:
+                errors.append(f'{era_id or idx}: eras must be chronological and disjoint')
+            previous_end = end
         seats = era.get('active_seat_place_ids')
         if not isinstance(seats, list) or any(not isinstance(pid, str) or not pid.strip() for pid in seats):
             errors.append(f'{era_id or idx}: active_seat_place_ids must be a list of strings')
@@ -127,17 +159,13 @@ def main():
     parser.add_argument('--site', default=str(Path(__file__).resolve().parents[1] / 'site'))
     args = parser.parse_args()
     site = Path(args.site)
-    catalog = json.loads((site / 'data/catalog.json').read_text('utf-8'))
-    content = json.loads((site / 'data/entries.json').read_text('utf-8'))
-    errors = validate(catalog, content)
-    eras_path = site / 'data/eras.json'
-    if eras_path.is_file():
-        try:
-            eras_payload = json.loads(eras_path.read_text('utf-8'))
-        except (OSError, json.JSONDecodeError) as exc:
-            errors.append(f'data/eras.json: invalid JSON: {exc}')
-        else:
-            errors.extend(validate_eras(eras_payload))
+    from build_public import collect_public_files
+
+    errors = []
+    try:
+        files = collect_public_files(site)
+    except (OSError, ValueError) as exc:
+        errors.append(str(exc))
     for path in site.rglob('*'):
         if path.is_file() and (path.suffix.lower() in {'.pdf', '.traineddata', '.onnx'} or path.name in {'pages.jsonl', 'manifest.json', 'images.zip'}):
             errors.append(f'private ingestion artifact inside site: {path.relative_to(site)}')
@@ -145,7 +173,7 @@ def main():
         for error in errors:
             print('ERROR:', error)
         return 1
-    print(f"Validated {len(catalog['sources'])} sources and {len(content['entries'])} site entries; no private corpus artifacts in site.")
+    print(f"Validated {len(files)} public site files and their evidence references.")
     return 0
 
 

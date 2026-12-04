@@ -454,7 +454,9 @@ def enrich_entry_metadata(
     if _is_int(start_year) and _is_int(end_year):
         if cleaned.get("time_precision") == "year" and start_year != end_year:
             cleaned["time_precision"] = "range"
-        cleaned["span_years"] = end_year - start_year
+        cleaned["span_years"] = end_year - start_year - int(start_year < 0 < end_year)
+    else:
+        cleaned.pop("span_years", None)
 
     if collation_index and collation_index.get("items"):
         matched: dict[str, tuple[int, str, dict[str, Any]]] = {}

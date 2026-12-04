@@ -35,6 +35,7 @@ from entity_aliases import (  # noqa: E402
 )
 from merge_entry_shards import (  # noqa: E402
     FORBIDDEN_SUBSTRINGS,
+    build_collation_index,
     discover_default_collation_jsonl,
     load_full_md_pages,
 )
@@ -73,9 +74,11 @@ MACRO_TERMS = frozenset({"章丘", "章丘县", "章丘市", "章丘区", "济�
 
 # Natural-language question intent synonyms (strictly bounded historical/cultural terminology).
 QUERY_INTENT_STRICT_SYNONYMS: dict[str, tuple[str, ...]] = {
-    "县治": ("县治", "治所", "迁治"),
-    "治所": ("治所", "县治", "迁治"),
-    "迁治": ("迁治", "县治", "治所"),
+    "县治": ("县治", "治所", "迁治", "移治"),
+    "治所": ("治所", "县治", "迁治", "移治"),
+    "迁治": ("迁治", "移治", "县治", "治所", "迁徙"),
+    "移治": ("移治", "迁治", "县治", "治所", "迁徙"),
+    "迁徙": ("迁徙", "迁治", "移治", "徙治", "迁驻"),
     "故迹": ("故迹", "故里", "故居", "里籍"),
     "故里": ("故里", "故居", "里籍", "故迹"),
     "故居": ("故居", "故里", "里籍", "故迹"),
@@ -85,6 +88,8 @@ QUERY_INTENT_CLUSTER_SYNONYMS: dict[str, tuple[str, ...]] = {
     "县治": ("旧章丘城", "高唐", "建置沿革", "县城"),
     "治所": ("旧章丘城", "高唐", "建置沿革"),
     "迁治": ("旧章丘城", "高唐", "建置沿革"),
+    "移治": ("旧章丘城", "高唐", "建置沿革"),
+    "迁徙": ("旧章丘城", "高唐", "建置沿革"),
 }
 
 STOP_PHRASES: tuple[str, ...] = (
@@ -165,7 +170,9 @@ GENERIC_NOISE_TERMS = frozenset(
         "年代",
         "时期",
         "传统",
-        "历代",
+        "文献",
+    "沿革",
+    "历代",
         "古代",
         "近代",
         "现代",
@@ -359,7 +366,7 @@ def _extract_cjk_keywords_from_span(span: str, known_in_span: list[str]) -> list
     return out
 
 
-def analyze_query(question: str, place_name: str | None = None) -> QueryPlan:
+def analyze_query(question: str) -> QueryPlan:
     """Expand query terms via entity_aliases and extract natural-language CJK 2-4 char keywords."""
     q = question.strip()
     known_ordered, _known_set = _collect_known_lexicon()
@@ -376,7 +383,7 @@ def analyze_query(question: str, place_name: str | None = None) -> QueryPlan:
         if v and v not in target:
             target.append(v)
 
-    # 1. Direct entity_aliases expansion on whole query (and place_name if provided).
+    # 1. Direct entity_aliases expansion on the question.
     direct_all = expand_topic_terms(q, include_thematic_cluster=True)
     direct_strict = expand_topic_terms(q, include_thematic_cluster=False)
     for t in direct_strict:
@@ -408,16 +415,6 @@ def analyze_query(question: str, place_name: str | None = None) -> QueryPlan:
             continue
         recognized_hits.append(term)
         has_recognized = True
-
-    if place_name and place_name.strip():
-        pn = place_name.strip()
-        pn_canon = normalize_place_name(pn)
-        if pn in MACRO_TERMS or pn_canon in MACRO_TERMS:
-            _append_unique(macro_terms, pn_canon)
-        else:
-            has_recognized = True
-            if pn not in recognized_hits:
-                recognized_hits.append(pn)
 
     for hit in recognized_hits:
         group: set[str] = set()
@@ -594,6 +591,13 @@ def build_bounded_excerpt(clean_text: str, highlight_terms: list[str], max_chars
     return combined[:max_chars]
 
 
+def excluded_pages(source: dict) -> set[int]:
+    pages = source.get("excluded_from_knowledge_pages", [])
+    if not isinstance(pages, list) or any(type(p) is not int or p < 1 for p in pages):
+        raise ValueError("excluded_from_knowledge_pages must contain positive physical page numbers")
+    return set(pages)
+
+
 class PageSearchIndex:
     """In-memory SQLite FTS5 page index with automatic pure-Python Okapi BM25 fallback."""
 
@@ -609,18 +613,19 @@ class PageSearchIndex:
         self._doc_freq: Counter[str] = Counter()
 
         if use_fts:
+            conn = None
             try:
                 conn = sqlite3.connect(":memory:", check_same_thread=False)
                 conn.execute("CREATE VIRTUAL TABLE pages_fts USING fts5(tokens, tokenize='unicode61')")
                 self._conn = conn
                 self.backend = "sqlite_fts5"
             except sqlite3.OperationalError:
-                self._conn = None
-                self.backend = "bm25_fallback"
+                if conn is not None:
+                    conn.close()
 
     def close(self) -> None:
-        if self._conn is not None:
-            with self._db_lock:
+        with self._db_lock:
+            if self._conn is not None:
                 self._conn.close()
                 self._conn = None
 
@@ -628,24 +633,31 @@ class PageSearchIndex:
         self,
         parsed_root: Path | None,
         *,
-        excluded_pages_by_source: dict[str, set[int]] | None = None,
+        excluded_pages_by_source: dict[str, set[int]],
+        page_counts: dict[str, int],
     ) -> None:
         if parsed_root is None or not parsed_root.is_dir():
             return
-        excluded_map = excluded_pages_by_source or {}
         fts_rows: list[tuple[int, str]] = []
+        seen_sources: set[str] = set()
 
         for book_dir in sorted(p for p in parsed_root.iterdir() if p.is_dir()):
             md_path = book_dir / "full.md"
             if not md_path.is_file():
                 continue
             source_id, extra_excluded = self._resolve_book_meta(book_dir)
-            excluded_pages = set(excluded_map.get(source_id, set())) | extra_excluded
+            if not source_id:
+                continue
+            if source_id in seen_sources:
+                raise ValueError(f"Multiple parsed directories for {source_id}")
+            seen_sources.add(source_id)
+            excluded_pages = excluded_pages_by_source.setdefault(source_id, set())
+            excluded_pages.update(extra_excluded)
             raw_pages = load_full_md_pages(md_path)
             book_added = False
 
             for page_no in sorted(raw_pages):
-                if page_no in excluded_pages:
+                if page_no < 1 or page_no in excluded_pages or page_no > page_counts.get(source_id, page_no):
                     continue
                 cleaned = sanitize_page_text(raw_pages[page_no])
                 if len(cleaned) < 6:
@@ -687,26 +699,20 @@ class PageSearchIndex:
             self._avgdl = sum(self._doc_lengths) / len(self._doc_lengths)
 
     @staticmethod
-    def _resolve_book_meta(book_dir: Path) -> tuple[str, set[int]]:
+    def _resolve_book_meta(book_dir: Path) -> tuple[str | None, set[int]]:
         meta_path = book_dir / "metadata.json"
         source_id = SLUG_TO_SOURCE_ID.get(book_dir.name)
         extra_excluded: set[int] = set()
         if meta_path.is_file():
-            try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                if isinstance(meta, dict):
-                    meta_sid = meta.get("source_id")
-                    if isinstance(meta_sid, str) and meta_sid.strip():
-                        source_id = meta_sid.strip()
-                    excl = meta.get("excluded_from_knowledge_pages")
-                    if isinstance(excl, list):
-                        extra_excluded.update(
-                            p for p in excl if isinstance(p, int) and not isinstance(p, bool)
-                        )
-            except (OSError, json.JSONDecodeError):
-                pass
-        if not source_id:
-            source_id = book_dir.name
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if not isinstance(meta, dict):
+                raise ValueError(f"{book_dir.name}: invalid page metadata")
+            meta_sid = meta.get("source_id")
+            if isinstance(meta_sid, str) and meta_sid.strip():
+                if source_id and source_id != meta_sid.strip():
+                    raise ValueError(f"{book_dir.name}: inconsistent metadata source_id")
+                source_id = meta_sid.strip()
+            extra_excluded = excluded_pages(meta)
         return source_id, extra_excluded
 
     def _term_idf(self, term: str) -> float:
@@ -724,6 +730,7 @@ class PageSearchIndex:
         *,
         place_variants: set[str] | None = None,
         limit: int = MAX_PAGE_EVIDENCES,
+        cited_pages: set[tuple[str, int]] | None = None,
     ) -> list[tuple[PageRecord, float, list[str]]]:
         """Return high-confidence ranked (PageRecord, positive_score, matched_terms) hits."""
         if not self.pages:
@@ -735,7 +742,10 @@ class PageSearchIndex:
         search_terms = strict_terms[:16] + cluster_terms[:8]
 
         raw_candidates: list[tuple[int, float]]
-        if self._conn is not None:
+        if cited_pages is not None:
+            # Only cited pages inherit a card's era or record type.
+            raw_candidates = [(p.doc_id, 0.0) for p in self.pages if (p.source_id, p.physical_page) in cited_pages]
+        elif self._conn is not None:
             raw_candidates = self._search_fts5(search_terms, limit=max(60, limit * 12))
         else:
             raw_candidates = self._search_bm25_fallback(search_terms, limit=max(60, limit * 12))
@@ -832,10 +842,12 @@ class PageSearchIndex:
             if phrase and phrase not in seen:
                 seen.add(phrase)
                 phrases.append(phrase)
-        if not phrases or self._conn is None:
+        if not phrases:
             return []
         match_expr = " OR ".join(phrases)
         with self._db_lock:
+            if self._conn is None:
+                return []
             try:
                 cur = self._conn.execute(
                     "SELECT rowid, bm25(pages_fts) FROM pages_fts "
@@ -928,9 +940,10 @@ class LocalRagEngine:
         self.catalog: dict[str, Any] = {"sources": []}
         self.source_titles: dict[str, str] = dict(DEFAULT_SPEC_TITLES)
         self.excluded_pages_by_source: dict[str, set[int]] = {}
+        self.page_counts: dict[str, int] = {}
         self.entries: list[dict[str, Any]] = []
         self.eras: dict[str, tuple[int, int]] = {}
-        self.collation_items: list[dict[str, Any]] = []
+        self.collation_index: dict[str, Any] = {"items": [], "by_page": {}}
         self.page_index = PageSearchIndex(use_fts=use_fts)
 
         self._meta_sig: tuple[Any, ...] = ()
@@ -988,12 +1001,16 @@ class LocalRagEngine:
         new_meta_sig = self._compute_meta_signature()
         new_parsed_sig = self._compute_parsed_signature()
         reloaded = False
-        prev_excluded = self.excluded_pages_by_source
+        meta_changed = force or new_meta_sig != self._meta_sig
+        prev_excluded = {k: set(v) for k, v in self.excluded_pages_by_source.items()}
+        prev_page_counts = dict(self.page_counts)
+        raw_entries: list[dict[str, Any]] | None = None
 
-        if force or new_meta_sig != self._meta_sig:
+        if meta_changed:
             self.catalog = self._load_catalog(self._catalog_arg)
             self.source_titles = dict(DEFAULT_SPEC_TITLES)
             new_excluded: dict[str, set[int]] = {}
+            new_page_counts: dict[str, int] = {}
             for src in self.catalog.get("sources", []):
                 if not isinstance(src, dict):
                     continue
@@ -1003,29 +1020,48 @@ class LocalRagEngine:
                 sid = sid.strip()
                 if src.get("title"):
                     self.source_titles[sid] = str(src["title"])
-                excl = src.get("excluded_from_knowledge_pages")
-                if isinstance(excl, list):
-                    new_excluded[sid] = {
-                        p for p in excl if isinstance(p, int) and not isinstance(p, bool)
-                    }
+                if type(src.get("page_count")) is int:
+                    new_page_counts[sid] = src["page_count"]
+                new_excluded.setdefault(sid, set()).update(excluded_pages(src))
             self.excluded_pages_by_source = new_excluded
-            self.entries = self._load_entries(self._entries_arg)
+            self.page_counts = new_page_counts
             self.eras = self._load_eras(self._eras_arg)
-            self.collation_items = self._load_collations(self.collation_path)
+            self.collation_index = build_collation_index(self.collation_path)
+            raw_entries = self._load_entries(self._entries_arg)
             self._meta_sig = new_meta_sig
             reloaded = True
 
-        if force or new_parsed_sig != self._parsed_sig or self.excluded_pages_by_source != prev_excluded:
+        need_index_rebuild = (
+            force
+            or new_parsed_sig != self._parsed_sig
+            or self.excluded_pages_by_source != prev_excluded
+            or self.page_counts != prev_page_counts
+        )
+        if need_index_rebuild:
             new_index = PageSearchIndex(use_fts=self._use_fts)
-            new_index.build_from_parsed_root(
-                self.parsed_root,
-                excluded_pages_by_source=self.excluded_pages_by_source,
-            )
+            try:
+                new_index.build_from_parsed_root(
+                    self.parsed_root,
+                    excluded_pages_by_source=self.excluded_pages_by_source,
+                    page_counts=self.page_counts,
+                )
+            except (OSError, ValueError, sqlite3.Error):
+                new_index.close()
+                raise
             old_index = self.page_index
             self.page_index = new_index
             old_index.close()
             self._parsed_sig = new_parsed_sig
             reloaded = True
+
+        if raw_entries is None and need_index_rebuild:
+            raw_entries = self._load_entries(self._entries_arg)
+        if raw_entries is not None:
+            self.entries = [
+                entry
+                for entry in raw_entries
+                if entry.get("citations") and all(self._valid_citation(c) for c in entry["citations"])
+            ]
 
         return reloaded
 
@@ -1038,24 +1074,33 @@ class LocalRagEngine:
         with self._lock:
             self.page_index.close()
 
+    def _site_data_path(self, name: str) -> Path:
+        path = self.site_dir / "data" / name
+        if path.resolve() != path:
+            raise ValueError(f"Linked site data path: {name}")
+        return path
+
     def _load_json_with_fallback(self, explicit: Path | None, local_name: str, public_name: str) -> Any:
         candidates: list[Path] = []
         if explicit is not None:
             candidates.append(explicit)
         else:
-            candidates.append(self.site_dir / "data" / local_name)
-            candidates.append(self.site_dir / "data" / public_name)
+            candidates.extend(self._site_data_path(name) for name in (local_name, public_name))
         for path in candidates:
             if path.is_file():
                 try:
                     return json.loads(path.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    continue
+                except (OSError, json.JSONDecodeError) as exc:
+                    raise ValueError(f"Cannot read {path.name}") from exc
         return None
 
     def _load_catalog(self, catalog_path: Path | None) -> dict[str, Any]:
         payload = self._load_json_with_fallback(catalog_path, "catalog.local.json", "catalog.json")
-        return payload if isinstance(payload, dict) else {"sources": []}
+        if payload is None:
+            return {"sources": []}
+        if not isinstance(payload, dict) or not isinstance(payload.get("sources"), list):
+            raise ValueError("catalog must contain a sources list")
+        return payload
 
     def _load_entries(self, entries_path: Path | None) -> list[dict[str, Any]]:
         payload = self._load_json_with_fallback(entries_path, "entries.local.json", "entries.json")
@@ -1064,7 +1109,7 @@ class LocalRagEngine:
         return []
 
     def _load_eras(self, eras_path: Path | None) -> dict[str, tuple[int, int]]:
-        target = eras_path if eras_path is not None else (self.site_dir / "data" / "eras.json")
+        target = eras_path if eras_path is not None else self._site_data_path("eras.json")
         eras_map: dict[str, tuple[int, int]] = {}
         if target.is_file():
             try:
@@ -1083,6 +1128,7 @@ class LocalRagEngine:
                         and not isinstance(sy, bool)
                         and isinstance(ey, int)
                         and not isinstance(ey, bool)
+                        and sy != 0 and ey != 0 and sy <= ey
                     ):
                         eras_map[eid.strip()] = (sy, ey)
             except (OSError, json.JSONDecodeError):
@@ -1091,25 +1137,14 @@ class LocalRagEngine:
             return dict(DEFAULT_ERA_RANGES)
         return eras_map
 
-    @staticmethod
-    def _load_collations(collation_path: Path | None) -> list[dict[str, Any]]:
-        if collation_path is None or not collation_path.is_file():
-            return []
-        items: list[dict[str, Any]] = []
-        for raw_line in collation_path.read_text(encoding="utf-8").splitlines():
-            stripped = raw_line.strip()
-            if not stripped:
-                continue
-            try:
-                obj = json.loads(stripped)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(obj, dict) or not obj.get("id"):
-                continue
-            if obj.get("item_type") == "index_or_seed_audit":
-                continue
-            items.append(obj)
-        return items
+    def _valid_citation(self, citation: Any) -> bool:
+        if not isinstance(citation, dict):
+            return False
+        sid = citation.get("source_id")
+        page = citation.get("physical_page", citation.get("pdf_page"))
+        return (isinstance(sid, str) and (sid in self.source_titles or sid in self.page_index.indexed_book_ids)
+                and type(page) is int and 1 <= page <= self.page_counts.get(sid, page)
+                and page not in self.excluded_pages_by_source.get(sid, ()))
 
     def health(self) -> dict[str, Any]:
         with self._lock:
@@ -1121,25 +1156,22 @@ class LocalRagEngine:
                 "indexed_books": len(self.page_index.indexed_book_ids),
                 "indexed_pages": len(self.page_index.pages),
                 "loaded_entries": len(self.entries),
-                "collation_items": len(self.collation_items),
+                "collation_items": len(self.collation_index["items"]),
             }
 
     def _entry_matches_era(self, entry: dict[str, Any], era_id: str | None) -> bool:
+        start, end = entry.get("start_year"), entry.get("end_year")
+        if any(year is not None and (type(year) is not int or year == 0) for year in (start, end)):
+            return False
+        if start is not None and end is not None and start > end:
+            return False
         if not era_id or era_id == "all":
             return True
         bounds = self.eras.get(era_id)
-        if bounds is None:
+        if bounds is None or (start is None and end is None):
             return False
-        era_start, era_end = bounds
-        sy = entry.get("start_year")
-        ey = entry.get("end_year")
-        has_sy = isinstance(sy, int) and not isinstance(sy, bool)
-        has_ey = isinstance(ey, int) and not isinstance(ey, bool)
-        if not has_sy and not has_ey:
-            return False
-        e_start = sy if has_sy else ey
-        e_end = ey if has_ey else sy
-        return e_start <= era_end and e_end >= era_start
+        first, last = (start if start is not None else end), (end if end is not None else start)
+        return first <= bounds[1] and last >= bounds[0]
 
     @staticmethod
     def _entry_matches_place(entry: dict[str, Any], place_variants: set[str]) -> bool:
@@ -1277,7 +1309,8 @@ class LocalRagEngine:
             if not isinstance(cit, dict):
                 continue
             sid = str(cit.get("source_id") or "")
-            cleaned_cit = {k: v for k, v in cit.items() if k != "anchor"}
+            cleaned_cit = {k: cit[k] for k in ("source_id", "printed_page", "section", "public_url") if k in cit}
+            cleaned_cit["physical_page"] = cit.get("physical_page", cit.get("pdf_page"))
             cleaned_cit["source_title"] = self.source_titles.get(sid, sid)
             citations_out.append(cleaned_cit)
         return {
@@ -1327,6 +1360,9 @@ class LocalRagEngine:
             if len(compact) > 160:
                 compact = compact[:159] + "…"
             warning = f"{prefix}{compact}" if not compact.startswith(principle) else compact
+        if (item.get("verification_status") == "model_conclusion_unverified"
+                or item.get("resolution_status") == "pending_image_check"):
+            warning += "（待核原书影像）"
         return {
             "id": str(item.get("id") or ""),
             "principle": principle,
@@ -1417,7 +1453,7 @@ class LocalRagEngine:
             e.get("status") != "published" or e.get("verification_status") != "reviewed"
             for e in matched_entries
         )
-        if has_draft_or_unreviewed or (page_evidences and not matched_entries):
+        if has_draft_or_unreviewed or page_evidences:
             notices.append("当前结果含本地整理草稿或待复核原书页切片（尚未核对原书影像公开发布），请核对物理页码出处。")
         record_type_notice = " ".join(notices)
         return blocks, answer_text, record_type_notice
@@ -1463,7 +1499,7 @@ class LocalRagEngine:
         if isinstance(max_citations, int) and not isinstance(max_citations, bool):
             page_limit = max(1, min(max_citations, MAX_PAGE_EVIDENCES))
 
-        plan = analyze_query(q, place_name=place_clean)
+        plan = analyze_query(q)
         place_variants: set[str] = set()
         if place_clean:
             place_variants = set(expand_topic_terms(place_clean, include_thematic_cluster=False))
@@ -1530,7 +1566,11 @@ class LocalRagEngine:
         matched_entries = [self._serialize_entry(e) for e in selected_raw_entries]
 
         # Retrieve high-confidence page evidences from FTS5 / BM25 index.
-        raw_page_hits = self.page_index.search(plan, place_variants=place_variants, limit=page_limit)
+        cited_pages = {(c["source_id"], c["physical_page"]) for e in matched_entries for c in e["citations"]}
+        raw_page_hits = self.page_index.search(
+            plan, place_variants=place_variants, limit=page_limit,
+            cited_pages=cited_pages if era_clean or rtype_clean else None,
+        )
         page_evidences: list[dict[str, Any]] = []
         for page, score, highlights in raw_page_hits:
             excerpt = build_bounded_excerpt(page.clean_text, highlights, max_chars=MAX_EXCERPT_CHARS)
@@ -1545,7 +1585,14 @@ class LocalRagEngine:
             )
 
         # Strict abstention when neither entries nor high-confidence page evidence exist.
-        if not matched_entries and not page_evidences:
+        supporting_text = " ".join(
+            [p["excerpt"] for p in page_evidences]
+            + [" ".join([str(e.get(k) or "") for k in ("title", "summary", "body")] + list(e.get("place_names") or []))
+               for e in selected_raw_entries]
+        ).lower()
+        specific_groups = [g for g in plan.focal_groups if g - GENERIC_NOISE_TERMS]
+        covered = all(any(term.lower() in supporting_text for term in group) for group in specific_groups)
+        if (not matched_entries and not page_evidences) or not covered:
             return {
                 "ok": True,
                 "question": q,
@@ -1560,11 +1607,30 @@ class LocalRagEngine:
             }
 
         # Select relevant cross-volume collation warnings (P1/P2/P3).
-        collation_terms = plan.primary_terms + plan.alias_terms
-        if not collation_terms:
-            collation_terms = plan.expanded_terms
-        relevant_cl = select_relevant_collations(self.collation_items, selected_raw_entries, collation_terms)
-        collation_warnings = [self._format_collation_warning(it) for it in relevant_cl[:MAX_COLLATION_WARNINGS]]
+        collation_terms = [t for t in plan.primary_terms + plan.alias_terms
+                           if t not in MACRO_TERMS and t not in GENERIC_NOISE_TERMS]
+        evidence_pages = cited_pages | {(p["source_id"], p["physical_page"]) for p in page_evidences}
+        source_ids = {sid for sid, _ in evidence_pages}
+        related = select_relevant_collations(self.collation_index["items"], selected_raw_entries, collation_terms)
+        warnings = {it["id"]: self._format_collation_warning(it) for it in related
+                    if source_ids.intersection(it.get("volumes_involved", []))}
+        direct_ids = set()
+        for entry in selected_raw_entries:
+            for note in entry.get("collation_notes", []):
+                if note.get("id") and note.get("principle") in {"P1", "P2", "P3"}:
+                    direct_ids.add(note["id"])
+                    if note["id"] not in warnings:
+                        linked = {k: str(note.get(k) or "") for k in ("id", "principle", "topic", "warning")}
+                        if note.get("resolution_status") == "pending_image_check":
+                            linked["warning"] += "（待核原书影像）"
+                        warnings[note["id"]] = linked
+        for key in evidence_pages:
+            for item in self.collation_index["by_page"].get(key, []):
+                direct_ids.add(item["id"])
+                warnings[item["id"]] = self._format_collation_warning(item)
+        collation_warnings = sorted(warnings.values(), key=lambda w: (
+            w["id"] not in direct_ids, w["principle"], w["id"]
+        ))[:MAX_COLLATION_WARNINGS]
 
         answer_blocks, answer_text, record_type_notice = self._synthesize_answer(
             matched_entries=matched_entries,
@@ -1588,7 +1654,7 @@ class LocalRagEngine:
 
 class LoopbackHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
-    daemon_threads = True
+    daemon_threads = False  # server_close waits for request readers before SQLite is closed
 
 
 class LoopbackHTTPServerV6(LoopbackHTTPServer):
@@ -1601,9 +1667,10 @@ def make_request_handler(
     site_dir: Path,
     quiet: bool = False,
 ) -> type[SimpleHTTPRequestHandler]:
-    site_root_str = str(site_dir.resolve())
+    site_root = site_dir.resolve()
 
     class LocalRagRequestHandler(SimpleHTTPRequestHandler):
+        timeout = 10
         extensions_map = {
             **SimpleHTTPRequestHandler.extensions_map,
             ".html": "text/html; charset=utf-8",
@@ -1620,21 +1687,50 @@ def make_request_handler(
         }
 
         def __init__(self, *args: Any, **kwargs: Any) -> None:
-            super().__init__(*args, directory=site_root_str, **kwargs)
+            super().__init__(*args, directory=str(site_root), **kwargs)
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             if not quiet:
                 super().log_message(format, *args)
 
+        def parse_request(self) -> bool:
+            if not super().parse_request():
+                return False
+            port = self.server.server_port
+            names = {"127.0.0.1", "localhost", "[::1]"}
+            hosts = names | {f"{name}:{port}" for name in names}
+            host_fields = self.headers.get_all("Host", [])
+            host = host_fields[0].lower() if len(host_fields) == 1 else ""
+            origins = self.headers.get_all("Origin", [])
+            if host not in hosts or (origins and origins != [f"http://{host}"]):
+                self.send_error(HTTPStatus.FORBIDDEN, "Loopback origin required")
+                return False
+            return True
+
+        def send_head(self):
+            # SimpleHTTPRequestHandler also follows index files when serving directories.
+            path = Path(self.translate_path(self.path))
+            if path.is_dir():
+                path = next((path / name for name in ("index.html", "index.htm") if (path / name).is_file()), path)
+            try:
+                safe = path.resolve(strict=True) == path and path.is_relative_to(site_root) and path.is_file()
+            except (ValueError, OSError, RuntimeError):
+                safe = False
+            if not safe:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return None
+            return super().send_head()
+
         def end_headers(self) -> None:
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             super().end_headers()
 
         def _send_json(self, status: int, payload: dict[str, Any]) -> None:
-            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            body = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -1667,6 +1763,9 @@ def make_request_handler(
                 self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"Unknown endpoint: {path}"})
                 return
 
+            if self.headers.get("Transfer-Encoding") is not None or len(self.headers.get_all("Content-Length", [])) > 1:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Ambiguous body framing."})
+                return
             raw_len = self.headers.get("Content-Length")
             if raw_len is None:
                 self._send_json(
@@ -1674,38 +1773,36 @@ def make_request_handler(
                     {"ok": False, "error": "Content-Length header is required."},
                 )
                 return
-            try:
-                content_length = int(raw_len)
-            except ValueError:
+            if not re.fullmatch(r"[0-9]+", raw_len):
                 self._send_json(
                     HTTPStatus.BAD_REQUEST,
                     {"ok": False, "error": "Invalid Content-Length header."},
                 )
                 return
-            if content_length < 0:
-                self._send_json(
-                    HTTPStatus.BAD_REQUEST,
-                    {"ok": False, "error": "Negative Content-Length header."},
-                )
-                return
-            if content_length > MAX_ASK_BODY_BYTES:
+            digits = raw_len.lstrip("0") or "0"
+            if len(digits) > len(str(MAX_ASK_BODY_BYTES)) or int(digits) > MAX_ASK_BODY_BYTES:
                 self._send_json(
                     HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
                     {"ok": False, "error": f"Request body exceeds {MAX_ASK_BODY_BYTES} bytes limit."},
                 )
                 return
 
-            raw_body = self.rfile.read(content_length)
-            if len(raw_body) > MAX_ASK_BODY_BYTES:
-                self._send_json(
-                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-                    {"ok": False, "error": f"Request body exceeds {MAX_ASK_BODY_BYTES} bytes limit."},
-                )
+            if self.headers.get_content_type() != "application/json":
+                self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"ok": False, "error": "Expected application/json."})
+                return
+            content_length = int(digits)
+            try:
+                raw_body = self.rfile.read(content_length)
+            except TimeoutError:
+                self._send_json(HTTPStatus.REQUEST_TIMEOUT, {"ok": False, "error": "Body read timed out."})
+                return
+            if len(raw_body) != content_length:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Incomplete request body."})
                 return
 
             try:
                 req = json.loads(raw_body.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            except (ValueError, RecursionError) as exc:
                 self._send_json(
                     HTTPStatus.BAD_REQUEST,
                     {"ok": False, "error": f"Invalid UTF-8 JSON body: {exc}"},
@@ -1785,7 +1882,8 @@ def create_server(
     safe_host = validate_loopback_host(host)
     handler_cls = make_request_handler(engine=engine, site_dir=site_dir, quiet=quiet)
     server_cls = LoopbackHTTPServerV6 if safe_host == "::1" else LoopbackHTTPServer
-    return server_cls((safe_host, port), handler_cls)
+    bind_address = "127.0.0.1" if safe_host == "localhost" else safe_host
+    return server_cls((bind_address, port), handler_cls)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

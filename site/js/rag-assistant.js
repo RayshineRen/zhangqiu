@@ -10,9 +10,9 @@
   ];
 
   const LOCAL_EXPANSIONS = {
-    "县治": ["治所", "东平陵", "高唐", "女郎山", "绣惠", "明水", "迁治"],
-    "治所": ["县治", "东平陵", "高唐", "女郎山", "绣惠", "明水", "迁治"],
-    "迁徙": ["治所", "县治", "东平陵", "女郎山", "绣惠", "明水"],
+    "县治": ["治所", "东平陵", "高唐", "女郎山", "绣惠", "明水", "迁治", "移治"],
+    "治所": ["县治", "东平陵", "高唐", "女郎山", "绣惠", "明水", "迁治", "移治"],
+    "迁徙": ["治所", "县治", "东平陵", "女郎山", "绣惠", "明水", "迁治", "移治"],
     "城子崖": ["龙山文化", "黑陶", "东平陵", "城子崖遗址"],
     "东平陵": ["平陵城", "东平陵故城", "城子崖"],
     "百脉泉": ["墨泉", "梅花泉", "漱玉泉", "东麻湾", "西麻湾", "眼明泉", "明水", "李清照"],
@@ -22,9 +22,23 @@
     "齐长城": ["锦阳关", "青野", "石门", "鸡爪顶", "三王峪", "垛庄", "文祖"]
   };
 
+  const STRICT_SUBJECT_SYNONYMS = {
+    "县治": ["县治", "治所", "迁治", "移治"],
+    "治所": ["治所", "县治", "迁治", "移治"],
+    "迁徙": ["迁徙", "迁治", "移治", "徙治", "迁驻"],
+    "迁治": ["迁治", "移治", "县治", "治所", "迁徙"],
+    "移治": ["移治", "迁治", "县治", "治所", "迁徙"],
+    "故迹": ["故迹", "故里", "故居", "里籍"],
+    "名泉": ["名泉", "泉群"]
+  };
+
+  const GENERIC_FRAMING_TERMS = [
+    "章丘", "历代", "历史", "文献", "兴起", "起源", "由来", "变迁", "古代", "近代", "现代", "当代"
+  ];
+
   const ragState = {
     initialized: false,
-    probed: false,
+    healthRequest: null,
     apiAvailable: false,
     health: null,
     busy: false
@@ -91,41 +105,26 @@
     tip.innerHTML = "当前为纯静态本地预览，仅检索已合并的知识卡与校勘注记。运行 <code>python scripts/serve_local_rag.py</code> 可解锁全库已解析文献页级全文索引检索。";
   }
 
-  async function probeHealth(force) {
-    const app = getApp();
-    // STRICT LOOPBACK ISOLATION: NEVER probe /api/* outside localMode!
-    if (!app?.localMode) {
-      ragState.probed = true;
-      ragState.apiAvailable = false;
-      ragState.health = null;
+  function probeHealth() {
+    if (!getApp()?.localMode) {
       updateModeBanner();
-      return false;
+      return Promise.resolve(false);
     }
-    if (ragState.probed && !force) {
-      updateModeBanner();
-      return ragState.apiAvailable;
+    if (!ragState.healthRequest) {
+      ragState.healthRequest = fetch("/api/health", { cache: "no-store", mode: "same-origin", redirect: "error" })
+        .then(async resp => {
+          if (!resp.ok) return false;
+          const data = await resp.json();
+          if (data?.service !== "zhangqiu-local-rag" || data.ok !== true || data.loopback_only !== true) return false;
+          ragState.health = data;
+          ragState.apiAvailable = true;
+          return true;
+        }).catch(() => false).finally(updateModeBanner);
     }
-    ragState.probed = true;
-    try {
-      const resp = await fetch("/api/health", { cache: "no-store" });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = await resp.json();
-      if (data && data.ok === true && data.loopback_only === true) {
-        ragState.apiAvailable = true;
-        ragState.health = data;
-      } else {
-        ragState.apiAvailable = false;
-        ragState.health = null;
-      }
-    } catch {
-      ragState.apiAvailable = false;
-      ragState.health = null;
-    }
-    updateModeBanner();
-    return ragState.apiAvailable;
+    return ragState.healthRequest;
   }
 
-  function extractClientTerms(question, placeName) {
+  function extractClientTerms(question) {
     let cleaned = String(question || "").trim();
     STOP_PHRASES.forEach(sw => {
       cleaned = cleaned.split(sw).join(" ");
@@ -133,7 +132,6 @@
     cleaned = cleaned.replace(/[？?！!。，、；：（）()《》“”"'·\s]+/g, " ").trim();
 
     const terms = new Set();
-    if (placeName && placeName.trim()) terms.add(placeName.trim());
 
     const rawTokens = cleaned.split(/\s+/).filter(Boolean);
     rawTokens.forEach(tok => {
@@ -181,15 +179,20 @@
     const eraObj = payload.era_id ? eras.find(e => e.era_id === payload.era_id) : null;
     const placeFilter = (payload.place_name || "").trim().toLowerCase();
     const recordFilter = payload.record_type || "";
-    const terms = extractClientTerms(payload.question, payload.place_name);
+    const terms = extractClientTerms(payload.question);
+    let remainder = payload.question;
+    const subjects = Object.keys(LOCAL_EXPANSIONS).filter(term => remainder.includes(term));
+    for (const term of [...STOP_PHRASES, ...subjects, ...GENERIC_FRAMING_TERMS]) {
+      remainder = remainder.split(term).join(" ");
+    }
+    subjects.push(...remainder.split(/[^\p{L}\p{N}]+|[的与和及在是有为过之]/u).filter(s => s.length >= 2));
 
     const scored = [];
     visible.forEach(entry => {
       if (recordFilter && (entry.record_type || "historical_record") !== recordFilter) return;
-      if (eraObj) {
-        const s = Number.isFinite(entry.start_year) ? entry.start_year : null;
-        const e = Number.isFinite(entry.end_year) ? entry.end_year : s;
-        if (s === null || s > eraObj.end_year || e < eraObj.start_year) return;
+      if (payload.era_id) {
+        const range = app.historicalRange(entry.start_year, entry.end_year);
+        if (!eraObj || !range || range[0] > eraObj.end_year || range[1] < eraObj.start_year) return;
       }
 
       const placeBlob = [
@@ -235,7 +238,10 @@
       };
     });
 
-    if (!top.length) {
+    const evidence = top.map(e => [e.title, e.summary, e.body, ...(e.place_names || []),
+      ...(e.canonical_places || []), ...(e.search_aliases || [])].join(" ")).join(" ").toLowerCase();
+    const subjectCovered = term => (STRICT_SUBJECT_SYNONYMS[term] || [term]).some(syn => evidence.includes(syn.toLowerCase()));
+    if (!top.length || subjects.some(term => !subjectCovered(term))) {
       return {
         ok: true,
         question: payload.question,
@@ -313,7 +319,7 @@
     if (!out) return;
 
     if (!data || data.ok === false) {
-      out.innerHTML = `<div class="rag-abstain-box"><strong>检索引擎暂时不可用</strong>${esc(data?.error || "请检查本地服务或稍后再试。")}</div>`;
+      out.innerHTML = `<div class="rag-abstain-box"><strong>本次检索未完成</strong>${esc(data?.error || "请检查本地服务或稍后再试。")}</div>`;
       return;
     }
 
@@ -418,17 +424,20 @@
         return;
       }
 
-      if (!ragState.probed) {
-        await probeHealth(true);
-      }
+      await probeHealth();
 
       if (ragState.apiAvailable) {
         const resp = await fetch("/api/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
-          cache: "no-store"
+          cache: "no-store", mode: "same-origin", redirect: "error"
         });
+        if (!resp.ok && resp.status >= 400 && resp.status < 500 && resp.status !== 404) {
+          const error = await resp.json();
+          renderResults({ ok: false, error: error.error || `HTTP ${resp.status}` });
+          return;
+        }
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
         renderResults(data);
@@ -436,6 +445,7 @@
         renderResults(runClientFallbackAsk(payload));
       }
     } catch {
+      ragState.healthRequest = null;
       ragState.apiAvailable = false;
       updateModeBanner();
       renderResults(runClientFallbackAsk(payload));
@@ -448,7 +458,7 @@
   function open(prefill = {}) {
     init();
     populateEraOptions();
-    probeHealth(false);
+    probeHealth();
 
     const dialog = byId("rag-dialog");
     const qInput = byId("rag-question");
@@ -531,7 +541,7 @@
   function onDataLoaded() {
     init();
     populateEraOptions();
-    probeHealth(false);
+    probeHealth();
   }
 
   window.ZhangqiuRagAssistant = {

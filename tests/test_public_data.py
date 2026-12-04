@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -88,6 +89,63 @@ class BuildPublicAllowlistTests(unittest.TestCase):
         self.assertNotIn('assets/unreferenced.png', built)
         self.assertNotIn('data/catalog.local.json', built)
         self.assertNotIn('data/entries.local.json', built)
+
+    def test_local_layers_and_modules_stay_out_of_build(self):
+        (self.site / "data/entries.json").write_text('{"entries":[]}', encoding="utf8")
+        for rel in ("layers/overlay.LoCaL.geojson", "js/preview.local.js", "css/theme.LOCAL.css"):
+            path = self.site / rel
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("local fixture", encoding="utf8")
+        result = build_mod.build_public_site(self.site, self.root / "dist")
+        self.assertFalse(result["private_files_included"])
+        self.assertFalse(any(".local." in n.lower() for n in result["public_files"]))
+
+    def test_rejects_draft_and_nested_private_data_before_writing(self):
+        data = self.site / "data/entries.json"
+        output = self.root / "dist"
+        for obj in ({"entries": [{"entry_id": "test", "status": "draft"}]},
+                    {"entries": [], "meta": {"nested": [{"source_url": "fixture"}]}},
+                    {"entries": [], "meta": "1" + "A" * 28}):
+            with self.subTest(obj=obj):
+                data.write_text(json.dumps(obj), encoding="utf8")
+                with self.assertRaises(ValueError):
+                    build_mod.build_public_site(self.site, output)
+                self.assertFalse(output.exists())
+        data.write_text('{"entries":[]}', encoding="utf8")
+        for name, text in (("map.js", 'const record = {refresh_token: "fixture"}'),
+                           ("styles.css", "/* " + "1" + "B" * 28 + " */")):
+            path = self.site / name
+            original = path.read_bytes()
+            path.write_text(text, encoding="utf8")
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                build_mod.build_public_site(self.site, output)
+            self.assertFalse(output.exists())
+            path.write_bytes(original)
+
+    def test_rejects_linked_module_directory_before_copy(self):
+        (self.site / "data/entries.json").write_text('{"entries":[]}', encoding="utf8")
+        target = self.root / "fixture"
+        target.mkdir()
+        (target / "sample.js").write_text("/* fixture */", encoding="utf8")
+        link = self.site / "js"
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            link.symlink_to(target, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            build_mod.build_public_site(self.site, self.root / "dist")
+        self.assertFalse((self.root / "dist").exists())
+
+    def test_approved_assets_must_remain_under_public_assets(self):
+        for rel in ("assets/../file.svg", "assets/map.local.svg", "assets/C:note.svg",
+                    "assets/review/full.md", "assets/fixture.entries.jsonl", "assets/corpus_collation_checklist.md"):
+            entry = {"entry_id": "pub", "status": "published", "verification_status": "reviewed",
+                     "citations": [{"source_id": "S1", "physical_page": 1}],
+                     "assets": [{"path": rel, "public_status": "approved"}]}
+            (self.site / "data/entries.json").write_text(json.dumps({"entries": [entry]}), encoding="utf8")
+            with self.subTest(rel=rel), self.assertRaisesRegex(ValueError, "asset path"):
+                build_mod.build_public_site(self.site, self.root / "dist")
 
     def test_rejects_geojson_with_private_key(self):
         (self.site / 'layers').mkdir()

@@ -151,6 +151,14 @@ class MergeEntryShardsTests(unittest.TestCase):
         )
         self.assertTrue(any("forbidden private filename marker" in e for e in errors))
 
+    def test_span_uses_historical_years(self):
+        undated = self._sample_entry(start_year=None, end_year=None, span_years=98)
+        self.assertNotIn("span_years", MERGE_MOD.enrich_entry_metadata(undated))
+        for start, end, span in ((-1, 1, 1), (-2, 1, 2), (-2, -1, 1), (1, 2, 1)):
+            with self.subTest(start=start, end=end):
+                entry = self._sample_entry(start_year=start, end_year=end)
+                self.assertEqual(span, MERGE_MOD.enrich_entry_metadata(entry)["span_years"])
+
     def test_auto_geocodes_places_preserves_manual_and_normalizes_time_span(self):
         auto_entry = self._sample_entry(
             entry_id="sample-mingshui-range-drift",
