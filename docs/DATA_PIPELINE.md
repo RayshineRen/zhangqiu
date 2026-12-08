@@ -79,6 +79,49 @@
 | `ZQ-S058` | `58-dongpingling-zhuzaoqu-2009-jianbao` | `20261204-zhangqiu-58-dongpingling-zhuzaoqu-2009-jianbao` | 济南市章丘区东平陵城遗址铸造区2009年发掘简报（《考古》2019，18 页） |
 | `ZQ-S059` | `59-dongpingling-zhuzaoqu-2012-jianbao` | `20261204-zhangqiu-59-dongpingling-zhuzaoqu-2012-jianbao` | 济南市章丘区东平陵城遗址铸造区2012年发掘简报（《考古》2020，12 页） |
 | `ZQ-S060` | `60-dongpingling-yetiequ-2012-keji-kaogu` | `20261204-zhangqiu-60-dongpingling-yetiequ-2012-keji-kaogu` | 科技为传统田野考古装上火眼金睛——以2012年度山东章丘东平陵故城冶铁区考古为例（赵兰会，6 页） |
+| `ZQ-S061` | `61-zhangqiu-shizhi-1986-2005` | `20261207-zhangqiu-61-shizhi-1986-2005` | 章丘市志（1986—2005，中华书局 2009，769 页） |
+| `ZQ-S062` | `62-zhangqiu-nianjian-2017` | `20261207-zhangqiu-62-nianjian-2017` | 章丘年鉴（2017，559 页） |
+| `ZQ-S063` | `63-zhangqiu-dashiji-2006-2013` | `20261207-zhangqiu-63-dashiji-2006-2013` | 章丘市大事记（2006—2013，851 页） |
+| `ZQ-S064` | `64-zhangqiu-xingzheng-quhua-2025` | `20261207-zhangqiu-64-xingzheng-quhua-2025` | 济南市章丘区官方现行行政区划与历史沿革汇编（2025，9 页） |
+| `ZQ-S065` | `65-zhangqiu-tongji-gongbao` | `20261207-zhangqiu-65-tongji-gongbao` | 济南市章丘区国民经济和社会发展统计公报汇编（历年合集，35 页） |
+| `ZQ-S066` | `66-zhangqiu-zhengfu-gongzuo-baogao` | `20261207-zhangqiu-66-zhengfu-gongzuo-baogao` | 济南市章丘区人民政府工作报告汇编（历年合集，120 页） |
+| `ZQ-S067` | `67-xianggongzhuang-zhi-1998` | `20261207-zhangqiu-67-xianggongzhuang-zhi-1998` | 相公庄志（1998，Markdown 直入规整换行，214 逻辑页） |
+| `ZQ-S068` | `68-jinan-quanshuizhi-zhangqiu` | `20261207-zhangqiu-68-jinan-quanshuizhi-zhangqiu` | 《济南泉水志》章丘诸泉专卷与涉章丘篇目合订本（Markdown 直入，32 逻辑页） |
+| `ZQ-S069` | `69-shandong-shuili-huanghe-zhi-zhangqiu` | `20261207-zhangqiu-69-shandong-shuili-huanghe-zhi` | 《山东省志·水利志》《黄河志》（一二轮）涉章丘史料汇编（Markdown 直入，77 逻辑页） |
+| `ZQ-S070` | `70-huanghe-gaoguanzhai-tanqu-hujiaan` | `20261207-zhangqiu-70-huanghe-gaoguanzhai-tanqu` | 章丘区黄河街道与高官寨街道滩区迁建与胡家岸灌区官方档案汇编（Markdown 直入，12 逻辑页） |
+| `ZQ-S071` | `71-duozhuang-nanshan-chuantong-cunluo` | `20261207-zhangqiu-71-duozhuang-nanshan-cunluo` | 垛庄镇与章丘南山传统村落群名录与保护规划官方汇编（Markdown 直入，8 逻辑页） |
+| `ZQ-S072` | `72-shuangshan-sanjianxi-daxuecheng` | `20261207-zhangqiu-72-shuangshan-sanjianxi` | 双山街道现行村居社区沿革、三涧溪村与章丘大学城公开档案汇编（Markdown 直入，8 逻辑页） |
+| `ZQ-S073` | `73-shixia-cun-guihua-pifu-2025` | `20261207-zhangqiu-73-shixia-guihua-pifu-2025` | 章丘区政府关于石匣村传统村落保护发展规划的批复（章政字〔2025〕50 号，2 页） |
+| `ZQ-S074` | `74-shizikou-cun-guihua-pifu-2025` | `20261207-zhangqiu-74-shizikou-guihua-pifu-2025` | 章丘区政府关于石子口村传统村落保护发展规划的批复（章政字〔2025〕49 号，2 页） |
+| `ZQ-S075` | `75-hujiaan-guanqu-zhuanxiangzhai-2020` | `20261207-zhangqiu-75-hujiaan-zhuanxiangzhai-2020` | 2020 年山东省黄河流域引黄灌区专项债券披露（含章丘胡家岸灌区，34 页） |
+| `ZQ-S076` | `76-sanjianxi-mingcun-guihua-2025` | `20261207-zhangqiu-76-sanjianxi-mingcun-guihua` | 章丘区三涧溪村历史文化名村保护利用规划说明书（26 页） |
+| `ZQ-S077` | `77-sandefan-spatial-genes-2025` | `20261207-zhangqiu-77-sandefan-spatial-genes-2025` | 三德范村传统村落空间基因识别与保护研究（HERITAGE 2025，8 页） |
+| `ZQ-S078` | `78-shizikou-street-renewal-2023` | `20261207-zhangqiu-78-shizikou-street-renewal-2023` | 人本理念下的乡村街巷空间更新策略：石子口村案例（2023，5 页） |
+| `ZQ-S079` | `79-shixia-mountainous-village-2023` | `20261207-zhangqiu-79-shixia-mountainous-village` | 山地传统村落文化遗产保护与振兴：石匣村实证研究（SCIRP 2023，17 页） |
+| `ZQ-S080` | `80-zhujiayu-zhu-fengyin-2026` | `20261207-zhangqiu-80-zhujiayu-zhu-fengyin-2026` | 济南章丘朱家峪朱凤印故居建筑形制与文化阐释（2026，10 页） |
+| `ZQ-S081` | `81-zhujiayu-xinmeiti-yingxiao-2025` | `20261207-zhangqiu-81-zhujiayu-xinmeiti-yingxiao` | 数字化转型背景下朱家峪乡村旅游新媒体营销实践路径研究（8 页） |
+| `ZQ-S082` | `82-luzhong-mountain-villages-2024` | `20261207-zhangqiu-82-luzhong-mountain-villages` | 鲁中山区传统村落文化景观与乡村振兴研究（ESIC 2024，13 页） |
+| `ZQ-S083` | `83-jinan-tanqu-emotional-mgmt-2023` | `20261207-zhangqiu-83-jinan-tanqu-emotional-mgmt` | 济南黄河滩区迁建社区情感治理田野研究（2023，5 页） |
+| `ZQ-S084` | `84-huanghe-floodplain-restoration-2023` | `20261207-zhangqiu-84-huanghe-floodplain-2023` | 碳中和目标下的黄河滩区景观生态修复综述（2023，23 页） |
+| `ZQ-S085` | `85-huanghe-floodplain-iop-2018` | `20261207-zhangqiu-85-huanghe-floodplain-iop-2018` | 黄河下游滩区治理重构与生态管理研究（IOP 2018，10 页） |
+| `ZQ-S086` | `86-jinan-heritage-site-selection-2024` | `20261207-zhangqiu-86-jinan-heritage-selection` | 济南市文化遗产选址特征与自然环境影响研究（含章丘，2024，18 页） |
+| `ZQ-S087` | `87-wikipedia-zhangqiu-townships-ref` | `20261207-zhangqiu-87-wikipedia-townships-ref` | 维基百科章丘镇街与百脉泉公开参考条目合辑（10 篇 Markdown 直入，10 逻辑页） |
+| `ZQ-S088` | `88-xiuhui-zhenzhi` | `20261208-zhangqiu-88-xiuhui-zhenzhi` | 绣惠镇志（2002，551 页） |
+| `ZQ-S089` | `89-xiaojingshan-diaocha-1994` | `20261208-zhangqiu-89-xiaojingshan-diaocha` | 山东章丘县小荆山遗址调查简报（5 页；末页下栏外地论文已隔离） |
+| `ZQ-S090` | `90-xihe-fajue-1997-kaogu-2000` | `20261208-zhangqiu-90-xihe-fajue-1997` | 山东章丘市西河新石器时代遗址 1997 年的发掘（《考古》第 10 期，16 页） |
+| `ZQ-S091` | `91-dongfang-kaogu-01` | `20261208-zhangqiu-91-dongfang-kaogu-01` | 东方考古（第 1 集，2004，469 页；仅抽取西河聚落与小荆山第一次发掘 2 篇） |
+| `ZQ-S092` | `92-dongfang-kaogu-10` | `20261208-zhangqiu-92-dongfang-kaogu-10` | 东方考古（第 10 集，2014，490 页；仅抽取西河遗址 2008 植物遗存分析 1 篇） |
+| `ZQ-S093` | `93-shandong-zhangqiu-meitian-dizhi` | `20261208-zhangqiu-93-zhangqiu-meitian-dizhi` | 山东章邱煤田地质（安特生著，1924《地质汇报》第 6 号中英抽印本，17 页） |
+| `ZQ-S094` | `94-guangxu-zhangqiu-xiangtuzhi-1907` | `20261208-zhangqiu-94-guangxu-xiangtuzhi-1907` | 光绪章邱县乡土志（1907，竖排繁体石印彩扫本，103 页） |
+| `ZQ-S095` | `95-wanli-zhangqiu-xianzhi-1596` | `20261208-zhangqiu-95-wanli-xianzhi-1596` | 万历章丘县志（1596，国图 5 册无损合订：第1册 p.1–92、第2册 p.93–195、第3册 p.196–310、第4册 p.311–417、第5册 p.418–524，524 页） |
+| `ZQ-S096` | `96-kangxi-zhangqiu-xianzhi-1691` | `20261208-zhangqiu-96-kangxi-xianzhi-1691` | 康熙章丘县志（1691，钟运泰刻本完整合订本，511 页） |
+| `ZQ-S097` | `97-qianlong-zhangqiu-xianzhi-1756` | `20261208-zhangqiu-97-qianlong-xianzhi-1756` | 乾隆章邱县志（1756，张万青乾隆二十年序二十一年刊本，450 页） |
+| `ZQ-S098` | `98-daoguang-zhangqiu-xianzhi-1833` | `20261208-zhangqiu-98-daoguang-xianzhi-1833` | 道光章邱县志（1833，吴璋总纂、曹楙坚纂修，16 卷含卷首/卷末，1,022 页） |
+| `ZQ-S099` | `99-pnas-2025-houli-adzuki-bean` | `20261209-zhangqiu-99-houli-adzuki` | 东亚赤豆驯化与山东后李文化九千年前新发现（PNAS 2025，10 页；以泰沂北麓小荆山等后李遗址群为背景仅抽取核心实证） |
+| `ZQ-S100` | `100-natcommun-2025-shandong-geneflow` | `20261209-zhangqiu-100-geneflow` | 近六千年东亚北部沿海人群基因交流桥梁研究（Nature Communications 2025，12 页；小荆山基准古DNA与城子崖序列） |
+| `ZQ-S101` | `101-plos-one-2015-houli-rice-climate` | `20261209-zhangqiu-101-houli-rice` | 气候变化对稻作向华北东北传播的影响：山东考古新视角（PLOS ONE 2015，19 页；西河/小荆山后李稻作与气候模型） |
+| `ZQ-S102` | `102-plos-one-2019-isotope-subsistence` | `20261209-zhangqiu-102-isotope` | 稳定同位素与龋齿数据揭示中国古代气候变化下的生业剧变（PLOS ONE 2019，27 页；仅抽取涉小荆山/西河后李食谱基线） |
+| `ZQ-S103` | `103-ucl-2024-loess-millets-boar` | `20261209-zhangqiu-103-millets-boar` | 黄土、粟黍与野猪景观：中国北方早期栽培作物的环境背景（UCL 2024，72 页；仅抽取涉泰沂北麓西河/小荆山后李段落） |
 
 ## 2. 持续投递新材料的日常流程
 

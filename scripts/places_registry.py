@@ -326,8 +326,8 @@ _PLACE_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
         "文祖街道南大寨村一带，山区传统聚落与梯田村落。",
     ),
     _make_place(
-        "shixia", "石匣", "historic_village", "垛庄镇", 117.4820, 36.5050, "village_center",
-        "垛庄镇东部石匣古村，以古戏台、传统章丘梆子民俗与山谷民居著称。",
+        "shixia", "石匣", "historic_village", "官庄街道", 117.6480, 36.5060, "village_center",
+        "原阎家峪乡、今官庄街道东南深山古村（第5批中国传统村落，省级非遗章丘梆子发源地与“过半年”古戏节俗所在，注意与垛庄镇东北石匣庄区分）。",
     ),
     _make_place(
         "huicun", "回村", "historic_village", "绣惠街道", 117.4800, 36.8400, "village_center",
@@ -651,6 +651,35 @@ _PLACE_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
         "huangtuya", "黄土崖", "archaeological_site", "圣井街道", 117.3520, 36.6380, "exact_site",
         "圣井街道南部黄土崖汉画像石墓群遗址，紧邻山后寨与危山汉墓走廊。",
         evidence=_ARCH_EVIDENCE,
+    ),
+    _make_place(
+        "shizikou", "石子口", "historic_village", "文祖街道", 117.5100, 36.5090, "village_center",
+        "文祖街道南10公里、齐长城锦阳关西侧石头古村（第6批中国传统村落，“时养山居”活态保护样板，俗称东石子口以区别垛庄镇同名村）。",
+    ),
+    _make_place(
+        "dongchexiang", "东车厢", "historic_village", "垛庄镇", 117.4080, 36.5390, "village_center",
+        "垛庄镇西北4.5公里“五彩山村”传统石屋保护片区核心村，据碑载明代马姓自马李福庄迁建。",
+    ),
+    _make_place(
+        "shibapan", "十八盘", "historic_village", "垛庄镇", 117.3920, 36.5260, "village_center",
+        "垛庄镇西北7公里“五彩山村”石头山村，因通赵家岭十八折盘山古道得名。",
+    ),
+    _make_place(
+        "xijia", "袭家", "historic_village", "普集街道", 117.6620, 36.7180, "village_center",
+        "普集街道东北2公里古村（原名阎廓庄，第5批中国传统村落，袭姓明初以降聚居古村）。",
+    ),
+    _make_place(
+        "xingfuhe-shequ", "幸福河社区", "township", "黄河街道", 117.3620, 37.0740, "approximate_area",
+        "黄河街道驻地东侧黄河滩区居民外迁集中安置社区（安置原滩区21村、3300户、12068人，2020年8月起入住）。",
+    ),
+    _make_place(
+        "zhangqiu-daxuecheng", "章丘大学城", "landmark", "双山街道", 117.4880, 36.6920, "approximate_area",
+        "双山街道经十东路沿线章丘大学园区，集聚多所高校院区并与齐鲁科创大走廊联动。",
+    ),
+    _make_place(
+        "longwantou", "龙湾头", "landmark", "相公庄街道", 117.5750, 36.7680, "approximate_area",
+        "相公庄北天台峪龙溪与东巴漏河交汇成漯河处，清代王世睿“龙溪草堂”水系地标。",
+        evidence=_WATER_EVIDENCE,
     ),
 )
 
