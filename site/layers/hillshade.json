@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "bounds": {
+    "minLon": 117.13,
+    "maxLon": 117.77,
+    "minLat": 36.34,
+    "maxLat": 37.22
+  },
+  "projection": "linear-lonlat-cos(REF_LAT)",
+  "ref_lat_deg": 36.72,
+  "width": 1600,
+  "height": 2745,
+  "source": "AWS Terrain Tiles (terrarium, z12)",
+  "attribution": "Mapzen Terrain Tiles (AWS Open Data); global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey (NASA/NGA).",
+  "params": {
+    "azimuth": 315.0,
+    "altitude": 45.0,
+    "z_factor": 1.5
+  }
+}

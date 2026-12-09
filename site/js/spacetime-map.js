@@ -51,11 +51,13 @@
     },
     layerVisibility: {
       townships: true,
+      hillshade: true,
       water: true,
       greatwall: true,
       seats: true,
       places: true
     },
+    hillshadeMeta: null,
     bounds: { ...DEFAULT_BOUNDS },
     proj: { minLon: 117.13, maxLat: 37.22, scalePxPerDegLat: 700, offsetX: 54, offsetY: 46 },
     viewport: { scale: 1, tx: 0, ty: 0 },
@@ -1105,9 +1107,33 @@
     if (draftLegend) draftLegend.hidden = !anyDraft;
   }
 
+  function renderHillshadeLayer() {
+    const hg = byId("layer-hillshade");
+    if (!hg) return;
+    hg.innerHTML = "";
+    const meta = mapState.hillshadeMeta;
+    const b = meta?.bounds;
+    if (!b || ![b.minLon, b.maxLon, b.minLat, b.maxLat].every(Number.isFinite)) return;
+    const [x0, y0] = project(b.minLon, b.maxLat);
+    const [x1, y1] = project(b.maxLon, b.minLat);
+    const width = x1 - x0;
+    const height = y1 - y0;
+    if (width <= 0 || height <= 0) return;
+    hg.appendChild(svgEl("image", {
+      href: "layers/hillshade.webp",
+      x: x0.toFixed(2),
+      y: y0.toFixed(2),
+      width: width.toFixed(2),
+      height: height.toFixed(2),
+      preserveAspectRatio: "none",
+      "pointer-events": "none"
+    }));
+  }
+
   function applyLayerVisibility() {
     const mapIds = {
       townships: "layer-townships",
+      hillshade: "layer-hillshade",
       water: "layer-water",
       greatwall: "layer-greatwall",
       seats: "layer-seats",
@@ -1560,6 +1586,7 @@
     mapState.layersLoaded = true;
     computeProjection();
     renderBaseLayers();
+    renderHillshadeLayer();
 
     const statusLine = byId("map-status-line");
     if (statusLine) {
@@ -1572,6 +1599,32 @@
       const pending = mapState.pendingRouteParams;
       mapState.pendingRouteParams = null;
       applyRouteParams(pending);
+    }
+  }
+
+  async function loadHillshadeLayer() {
+    try {
+      const resp = await fetch("layers/hillshade.json", { cache: "no-store", redirect: "error", mode: "same-origin" });
+      if (!resp.ok) return;
+      const meta = await resp.json();
+      const b = meta?.bounds;
+      if (!b || ![b.minLon, b.maxLon, b.minLat, b.maxLat].every(Number.isFinite) ||
+          !(b.minLon < b.maxLon && b.minLat < b.maxLat) ||
+          typeof meta.attribution !== "string" || !meta.attribution.trim()) {
+        return;
+      }
+      mapState.hillshadeMeta = meta;
+      const btn = document.querySelector('#map-layer-bar [data-layer="hillshade"]');
+      if (btn) btn.hidden = false;
+      const attrEl = byId("map-attribution");
+      if (attrEl) {
+        attrEl.textContent = `地形晕渲数据署名：${meta.attribution}`;
+        attrEl.hidden = false;
+      }
+      renderHillshadeLayer();
+      applyLayerVisibility();
+    } catch {
+      // Optional hillshade basemap: fail silently if unavailable
     }
   }
 
@@ -1885,6 +1938,7 @@
     bindSvgInteractions();
     bindUiControls();
     loadGeoLayers();
+    loadHillshadeLayer();
   }
 
   function onDataLoaded() {

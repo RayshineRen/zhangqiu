@@ -16,7 +16,13 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from check_repo_boundary import FORBIDDEN_TEXT_PATTERNS  # noqa: E402
 from validate_collation_checklist import CANONICAL_BOOK_SLUGS, DRIVE_ID_RE  # noqa: E402
-from validate_public import validate, validate_eras, validate_eras_with_seats  # noqa: E402
+from validate_public import (  # noqa: E402
+    validate,
+    validate_eras,
+    validate_eras_with_seats,
+    validate_hillshade_meta,
+    validate_webp_bytes,
+)
 
 PRIVATE_KEYS = {
     "drive_file_id",
@@ -132,6 +138,20 @@ def collect_public_files(site: Path) -> dict[str, bytes]:
 
     if eras_obj is not None and seats_obj is not None:
         errors.extend(validate_eras_with_seats(eras_obj, seats_obj))
+
+    hillshade_json_path = _site_member(root, PurePosixPath("layers/hillshade.json"))
+    hillshade_webp_path = _site_member(root, PurePosixPath("layers/hillshade.webp"))
+    if hillshade_json_path.is_file() or hillshade_webp_path.is_file():
+        if not hillshade_json_path.is_file():
+            errors.append("layers/hillshade.webp: missing companion layers/hillshade.json")
+        if not hillshade_webp_path.is_file():
+            errors.append("layers/hillshade.json: missing companion layers/hillshade.webp")
+        if hillshade_json_path.is_file():
+            hs_meta = read_json("layers/hillshade.json")
+            errors.extend(validate_hillshade_meta(hs_meta))
+        if hillshade_webp_path.is_file():
+            hs_bytes = read("layers/hillshade.webp")
+            errors.extend(validate_webp_bytes(hs_bytes, "layers/hillshade.webp"))
 
     if errors:
         raise ValueError("; ".join(errors))

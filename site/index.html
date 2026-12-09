@@ -126,6 +126,7 @@
             <div class="map-toolbar">
               <div id="map-layer-bar" class="layer-pills" role="group" aria-label="地图图层开关">
                 <button type="button" data-layer="townships" class="active" aria-pressed="true">18镇街分区</button>
+                <button type="button" data-layer="hillshade" class="active" aria-pressed="true" hidden>地形晕渲</button>
                 <button type="button" data-layer="water" class="active" aria-pressed="true">泉群与水系</button>
                 <button type="button" data-layer="greatwall" class="active" aria-pressed="true">古齐长城</button>
                 <button type="button" data-layer="seats" class="active" aria-pressed="true">历代治所迁徙</button>
@@ -151,6 +152,7 @@
                 <g id="map-viewport">
                   <g id="layer-graticule" aria-hidden="true"></g>
                   <g id="layer-townships"></g>
+                  <g id="layer-hillshade" pointer-events="none" aria-hidden="true"></g>
                   <g id="layer-water"></g>
                   <g id="layer-greatwall"></g>
                   <g id="layer-seats"></g>
@@ -185,6 +187,7 @@
             </div>
 
             <p id="map-status-line" class="map-bottomline">WGS84 本地矢量投影（36.72°N 等距校准）· 仅基于已加载的公开底图与授权/本地文献坐标绘制。</p>
+            <p id="map-attribution" class="map-attribution" hidden></p>
           </section>
 
           <aside class="map-sidebar spacetime-sidebar" aria-label="地点索引与详情检查器">

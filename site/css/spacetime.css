@@ -503,6 +503,19 @@
   font-weight: 600;
 }
 
+#layer-hillshade {
+  mix-blend-mode: multiply;
+  opacity: 0.58;
+  pointer-events: none;
+}
+
+.map-attribution {
+  font-size: 9.5px;
+  color: #7c8471;
+  padding: 0 19px 12px;
+  line-height: 1.55;
+}
+
 .water-lake {
   fill: #98b4bd;
   fill-opacity: 0.42;

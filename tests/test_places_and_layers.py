@@ -473,6 +473,14 @@ class BrowserBoundaryTests(unittest.TestCase):
     map.setYear(1950);
     check(!document.querySelector('.seat-marker[data-feature-key="seat:zq-place-mingshui"]').classList.contains("is-active"), "premature seat");
     map.setEra("all");
+    for (let i = 0; i < 120 && !document.querySelector("#layer-hillshade image"); i++) await pause(10);
+    const hsBtn = document.querySelector('#map-layer-bar [data-layer="hillshade"]');
+    check(Boolean(document.querySelector("#layer-hillshade image")) && hsBtn && !hsBtn.hidden, "hillshade basemap missing");
+    check(!el("map-attribution").hidden && el("map-attribution").textContent.includes("SRTM"), "hillshade attribution missing");
+    hsBtn.click();
+    check(el("layer-hillshade").style.display === "none", "hillshade toggle off failed");
+    hsBtn.click();
+    check(el("layer-hillshade").style.display !== "none", "hillshade toggle on failed");
     const passX = name => Number(document.querySelector(`#layer-greatwall .wall-pass[data-tip-title="${name}"]`)?.dataset.x);
     check(passX("四界首") < passX("鸡爪顶") && passX("鸡爪顶") < passX("天门关") &&
           passX("天门关") < passX("北门关") && passX("北门关") < passX("锦阳关") &&

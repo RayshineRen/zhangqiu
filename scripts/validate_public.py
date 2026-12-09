@@ -200,6 +200,43 @@ def validate_eras_with_seats(eras_payload, seats_geojson):
     return errors
 
 
+def validate_hillshade_meta(meta):
+    errors = []
+    if not isinstance(meta, dict):
+        return ['layers/hillshade.json: must be a JSON object']
+    for key in ('drive_file_id', 'drive_url', 'local_path', 'original_filename', 'access_token', 'refresh_token', 'cache_dir'):
+        if key in meta:
+            errors.append(f'layers/hillshade.json: private field in hillshade metadata: {key}')
+    bounds = meta.get('bounds')
+    if not isinstance(bounds, dict):
+        errors.append('layers/hillshade.json: bounds object is required')
+    else:
+        vals = [bounds.get(k) for k in ('minLon', 'maxLon', 'minLat', 'maxLat')]
+        if any(type(v) not in (int, float) for v in vals):
+            errors.append('layers/hillshade.json: bounds must contain numeric minLon, maxLon, minLat, maxLat')
+        else:
+            min_lon, max_lon, min_lat, max_lat = vals
+            west, east, south, north = PUBLIC_WGS84_BOUNDS
+            if not (min_lon < max_lon and min_lat < max_lat):
+                errors.append('layers/hillshade.json: invalid bounds ordering')
+            elif not (west <= min_lon and max_lon <= east and south <= min_lat and max_lat <= north):
+                errors.append('layers/hillshade.json: bounds outside Zhangqiu WGS84 limits')
+    attr = meta.get('attribution')
+    if not isinstance(attr, str) or not attr.strip():
+        errors.append('layers/hillshade.json: non-empty attribution is required')
+    for dim in ('width', 'height'):
+        val = meta.get(dim)
+        if type(val) is not int or val < 1:
+            errors.append(f'layers/hillshade.json: {dim} must be a positive integer')
+    return errors
+
+
+def validate_webp_bytes(data, label='layers/hillshade.webp'):
+    if not isinstance(data, (bytes, bytearray)) or len(data) < 12 or data[:4] != b'RIFF' or data[8:12] != b'WEBP':
+        return [f'{label}: invalid WebP magic header']
+    return []
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--site', default=str(Path(__file__).resolve().parents[1] / 'site'))
