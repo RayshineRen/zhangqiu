@@ -646,7 +646,7 @@
       const [x1, y1] = project(lon, minLat);
       const [x2, y2] = project(lon, maxLat);
       g.appendChild(svgEl("line", { x1: x1.toFixed(1), y1: y1.toFixed(1), x2: x2.toFixed(1), y2: y2.toFixed(1), class: "graticule-line" }));
-      const lbl = svgEl("text", { x: (x1 + 3).toFixed(1), y: "18", class: "graticule-label" });
+      const lbl = svgEl("text", { x: (x1 + 3).toFixed(1), y: "28", class: "graticule-label" });
       lbl.textContent = `${lon.toFixed(1)}°E`;
       g.appendChild(lbl);
     }
@@ -655,7 +655,7 @@
       const [x1, y1] = project(minLon, lat);
       const [x2, y2] = project(maxLon, lat);
       g.appendChild(svgEl("line", { x1: x1.toFixed(1), y1: y1.toFixed(1), x2: x2.toFixed(1), y2: y2.toFixed(1), class: "graticule-line" }));
-      const lbl = svgEl("text", { x: 10, y: (y1 - 3).toFixed(1), class: "graticule-label" });
+      const lbl = svgEl("text", { x: 20, y: (y1 - 3).toFixed(1), class: "graticule-label" });
       lbl.textContent = `${lat.toFixed(1)}°N`;
       g.appendChild(lbl);
     }

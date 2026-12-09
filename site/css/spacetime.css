@@ -608,8 +608,9 @@
 }
 
 .graticule-label {
-  fill: #989e8c;
-  font-size: 9px;
+  fill: #888f7b;
+  stroke: none;
+  font-size: 10px;
   font-family: Georgia, serif;
 }
 
@@ -893,6 +894,7 @@
 
 .heritage-count-text {
   fill: #fffdf8;
+  stroke: none;
   font-size: 7.5px;
   font-weight: 600;
   text-anchor: middle;
@@ -1113,6 +1115,7 @@
 
 .pin-count-text {
   fill: #fffaf0;
+  stroke: none;
   font-size: 8.5px;
   font-weight: 600;
   text-anchor: middle;
@@ -1145,6 +1148,7 @@
 
 .pin-cluster-text {
   fill: #fffdf8;
+  stroke: none;
   font-size: 7.5px;
   font-weight: 600;
   text-anchor: middle;
