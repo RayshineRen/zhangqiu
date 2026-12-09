@@ -29,7 +29,7 @@ DEFAULT_WEBP_DIR = ROOT / "site" / "local" / "historic_maps"
 DEFAULT_MANIFEST = ROOT / "site" / "data" / "historic_maps.local.json"
 DEFAULT_REPORT = ROOT / "data" / "private" / "geo" / "historic_maps" / "georef_report.md"
 
-DEFAULT_LICENSE_NOTE = "明清刻本，底本公版；扫描件来源机构权利未明，仅限本地预览"
+DEFAULT_LICENSE_NOTE = "明清刻本，底本公版；用户已确认公开授权（2026-12-09），当前仅本地预览，公开时补署名"
 MAX_LONG_EDGE_PX = 2400
 MAX_WEBP_BYTES = int(1.5 * 1024 * 1024)  # 1.5 MiB
 MIN_GCPS = 6
@@ -312,6 +312,39 @@ def build_historic_maps(
         scale_y = out_h / orig_h
         fit = fit_affine_lsq(gcps, pixel_scale_x=scale_x, pixel_scale_y=scale_y)
 
+        # Optional independent checkpoints (evaluated against fitted affine, never used in fit)
+        checkpoint_eval: dict[str, Any] | None = None
+        raw_checkpoints = spec.get("checkpoints") or []
+        if raw_checkpoints:
+            cp_rows = []
+            sq_sum = 0.0
+            for idx, cp in enumerate(raw_checkpoints, 1):
+                cpx, cpy = float(cp["pixel"][0]), float(cp["pixel"][1])
+                clon, clat = float(cp["lon"]), float(cp["lat"])
+                plon, plat = apply_affine(fit["affine"], cpx * scale_x, cpy * scale_y)
+                dkm = haversine_km(clon, clat, plon, plat)
+                sq_sum += dkm * dkm
+                cp_rows.append(
+                    {
+                        "index": idx,
+                        "place_id": str(cp.get("place_id") or ""),
+                        "note": str(cp.get("note") or ""),
+                        "pixel_orig": [cpx, cpy],
+                        "lon": clon,
+                        "lat": clat,
+                        "pred_lon": plon,
+                        "pred_lat": plat,
+                        "residual_km": round(dkm, 3),
+                    }
+                )
+            checkpoint_eval = {
+                "count": len(cp_rows),
+                "rmse_km": round(math.sqrt(sq_sum / len(cp_rows)), 3),
+                "max_residual_km": round(max(r["residual_km"] for r in cp_rows), 3),
+                "notes": str(spec.get("checkpoint_notes") or ""),
+                "rows": cp_rows,
+            }
+
         entry = {
             "map_id": map_id,
             "title": spec["title"],
@@ -336,6 +369,7 @@ def build_historic_maps(
                 "orig_size": [orig_w, orig_h],
                 "webp_bytes": size_bytes,
                 "fit": fit,
+                "checkpoints": checkpoint_eval,
             }
         )
 
@@ -379,6 +413,24 @@ def build_historic_maps(
                     lines.append(
                         f"| {r['index']} | `{r['place_id']}` | {r['note']} | ({r['pixel_orig'][0]:.0f}, {r['pixel_orig'][1]:.0f}) | ({r['lon']:.5f}, {r['lat']:.5f}) | ({r['pred_lon']:.5f}, {r['pred_lat']:.5f}) | {r['residual_km']:.3f} | {flag} |"
                     )
+                cp_eval = ri.get("checkpoints")
+                if cp_eval:
+                    lines.append("")
+                    lines.append(
+                        f"### 独立地标检核（不参与拟合，{cp_eval['count']} 点）"
+                    )
+                    lines.append(
+                        f"- **独立检核 RMSE = {cp_eval['rmse_km']:.3f} km** | 最大误差 = {cp_eval['max_residual_km']:.3f} km"
+                    )
+                    if cp_eval.get("notes"):
+                        lines.append(f"- 说明：{cp_eval['notes']}")
+                    lines.append("")
+                    lines.append("| # | place_id | 检核地标 | 实测像素 (x, y) | 参考 WGS84 (lon, lat) | 仿射推算 (lon, lat) | 误差 (km) |")
+                    lines.append("|---:|---|---|---|---|---|---:|")
+                    for r in cp_eval["rows"]:
+                        lines.append(
+                            f"| {r['index']} | `{r['place_id']}` | {r['note']} | ({r['pixel_orig'][0]:.0f}, {r['pixel_orig'][1]:.0f}) | ({r['lon']:.5f}, {r['lat']:.5f}) | ({r['pred_lon']:.5f}, {r['pred_lat']:.5f}) | {r['residual_km']:.3f} |"
+                        )
                 lines.append("")
             _atomic_write_text(report_out, "\n".join(lines))
 

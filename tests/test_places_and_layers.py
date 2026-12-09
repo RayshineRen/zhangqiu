@@ -100,6 +100,10 @@ class PlacesAndLayersTests(unittest.TestCase):
             self.assertTrue(min_lon <= lon <= max_lon, f"{name} lon out of bounds: {lon}")
             self.assertTrue(min_lat <= lat <= max_lat, f"{name} lat out of bounds: {lat}")
 
+    def test_places_registry_passes_district_polygon_audit(self):
+        violations = places_registry.audit_places_against_district(places_registry.PLACES_REGISTRY)
+        self.assertEqual([], violations, f"Unexpected out-of-district places: {violations}")
+
     def test_resolve_entry_places_and_gazetteer_override_roundtrip(self):
         resolved = places_registry.resolve_entry_places(
             ["老县城", "绣惠镇", "章丘", "洛庄汉王陵", "西巴漏河"],

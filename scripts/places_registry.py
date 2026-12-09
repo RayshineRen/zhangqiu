@@ -18,6 +18,23 @@ from entity_aliases import CANONICAL_PLACE_ALIASES, normalize_place_name  # noqa
 ZHANGQIU_WGS84_BOUNDS = (117.15, 117.75, 36.35, 37.20)
 ALLOWED_PRECISIONS = {"exact_site", "village_center", "township_center", "approximate_area"}
 MACRO_UNPINNED_PLACES = frozenset({"章丘", "章丘县", "章丘市", "章丘区"})
+DEFAULT_TOWNSHIPS_GEOJSON = SCRIPT_DIR.parent / "site" / "layers" / "zhangqiu_townships.geojson"
+DISTRICT_TOLERANCE_KM = 2.0
+_REF_LAT_RAD = math.radians(36.72)
+_METERS_PER_DEG_LON = 111320.0 * math.cos(_REF_LAT_RAD)
+_METERS_PER_DEG_LAT = 110574.0
+
+OUTSIDE_DISTRICT_ALLOWED: dict[str, str] = {
+    "zq-place-jinyangguan": "齐长城关隘，位于章丘南界线",
+    "zq-place-huangshiguan": "齐长城关隘，位于章丘东南界线",
+    "zq-place-jizhuading": "齐长城主脊峰点，位于章丘南界线",
+    "zq-place-tianmenguan": "齐长城关隘，位于章丘南界线",
+    "zq-place-qingshiguan": "齐长城东延关隘参照点，位于章丘东界外莱芜—博山古道",
+    "zq-place-sijieshou": "四界交汇峰，齐长城入章丘西端起点",
+    "zq-place-chaoyang": "西汉至北朝朝阳故城历史参照点，在今邹平魏桥甜水庄西（osm:node/9791310037）",
+    "zq-place-gaotang": "待核：刘宋侨置高唐县黄巾固故址，位于原水寨北沿黄一带（暂无OSM独立节点）",
+    "zq-place-hujiaan": "胡家岸引黄闸（osm:node/9584290987），位于高官寨西端沿黄突出部，在简化镇街边界之外、实测区界之内",
+}
 
 _DEFAULT_EVIDENCE = "《章丘市地名志》（ZQ-S002）方位记述与公开行政区划/文保空间参考（WGS84）"
 _ARCH_EVIDENCE = "《章丘文物汇考》（ZQ-S003）与《章丘市地名志》（ZQ-S002）遗址方位记述（WGS84）"
@@ -511,9 +528,9 @@ _PLACE_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
         evidence=_WATER_EVIDENCE,
     ),
     _make_place(
-        "juyehe", "巨野河", "river", "龙山街道", 117.2720, 36.7750, "approximate_area",
-        "章丘西部与历城交界南北向主干河道，发源于南部山区北入小清河。",
-        evidence=_WATER_EVIDENCE,
+        "juyehe", "巨野河", "river", "龙山街道", 117.34025, 36.74681, "approximate_area",
+        "章丘西部与历城交界南北向主干河道，经龙山街道杜张水库北入小清河。",
+        evidence="OpenStreetMap (osm:way/671189827) 巨野河龙山—杜张水库段及《章丘市地名志》（ZQ-S002）（WGS84）",
     ),
     _make_place(
         "xiuyuanhe", "绣源河", "river", "双山街道", 117.4850, 36.6950, "approximate_area",
@@ -541,9 +558,9 @@ _PLACE_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
         evidence=_WATER_EVIDENCE,
     ),
     _make_place(
-        "yazhuanghu", "芽庄湖", "lake", "刁镇街道", 117.6180, 36.8980, "approximate_area",
+        "yazhuanghu", "芽庄湖", "lake", "刁镇街道", 117.58000, 36.87800, "approximate_area",
         "古称浒山泊（獭水汇潴），位于明水东北约20公里、刁镇东部与邹平交界之漯河尾闾洼地。",
-        evidence=_WATER_EVIDENCE,
+        evidence="OpenStreetMap (osm:way/1026856576) 芽庄湖水体及《章丘市地名志》（ZQ-S002）（WGS84）",
     ),
     _make_place(
         "mingshuihu", "明水湖", "lake", "明水街道", 117.5290, 36.7235, "exact_site",
@@ -670,7 +687,7 @@ _PLACE_SPECS: tuple[tuple[str, dict[str, Any]], ...] = (
     ),
     _make_place(
         "xingfuhe-shequ", "幸福河社区", "township", "黄河街道", 117.3620, 37.0740, "approximate_area",
-        "黄河街道驻地东侧黄河滩区居民外迁集中安置社区（安置原滩区21村、3300户、12068人，2020年8月起入住）。",
+        "黄河街道驻地东侧黄河滩区居民外迁集中安置社区（安置原滩区21村、3300户、12068人，2020年8月起入住；精确OSM点位 osm:node/9453647360 由本地地名表 B 覆写）。",
     ),
     _make_place(
         "zhangqiu-daxuecheng", "章丘大学城", "landmark", "双山街道", 117.4880, 36.6920, "approximate_area",
@@ -1234,6 +1251,124 @@ def sync_geo_layers(layers_dir: Path) -> list[Path]:
         out_path.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         written.append(out_path)
     return written
+
+
+def _point_in_ring(lon: float, lat: float, ring: list[list[float]]) -> bool:
+    """Ray-casting point-in-ring test for a closed or open [lon, lat] ring."""
+    inside = False
+    n = len(ring)
+    if n < 3:
+        return False
+    for i in range(n):
+        x1, y1 = float(ring[i][0]), float(ring[i][1])
+        x2, y2 = float(ring[(i + 1) % n][0]), float(ring[(i + 1) % n][1])
+        if (y1 > lat) != (y2 > lat):
+            x_intersect = (x2 - x1) * (lat - y1) / (y2 - y1) + x1
+            if lon < x_intersect:
+                inside = not inside
+    return inside
+
+
+def _point_in_polygon(lon: float, lat: float, polygon_rings: list[list[list[float]]]) -> bool:
+    if not polygon_rings or not _point_in_ring(lon, lat, polygon_rings[0]):
+        return False
+    for hole in polygon_rings[1:]:
+        if _point_in_ring(lon, lat, hole):
+            return False
+    return True
+
+
+def _point_to_segment_m(
+    lon: float, lat: float, ax: float, ay: float, bx: float, by: float
+) -> float:
+    dx = (bx - ax) * _METERS_PER_DEG_LON
+    dy = (by - ay) * _METERS_PER_DEG_LAT
+    rx = (lon - ax) * _METERS_PER_DEG_LON
+    ry = (lat - ay) * _METERS_PER_DEG_LAT
+    denom = dx * dx + dy * dy
+    t = 0.0 if denom == 0.0 else max(0.0, min(1.0, (rx * dx + ry * dy) / denom))
+    return math.hypot(rx - t * dx, ry - t * dy)
+
+
+def load_district_polygons(
+    townships_geojson: Path | dict[str, Any] = DEFAULT_TOWNSHIPS_GEOJSON,
+) -> list[list[list[list[float]]]]:
+    """Load Polygon/MultiPolygon coordinate rings from a FeatureCollection GeoJSON."""
+    if isinstance(townships_geojson, dict):
+        doc = townships_geojson
+    else:
+        doc = json.loads(Path(townships_geojson).read_text(encoding="utf-8"))
+    polygons: list[list[list[list[float]]]] = []
+    for feat in doc.get("features") or []:
+        geom = feat.get("geometry") if isinstance(feat, dict) else None
+        if not isinstance(geom, dict):
+            continue
+        gtype = geom.get("type")
+        coords = geom.get("coordinates")
+        if gtype == "Polygon" and isinstance(coords, list) and coords:
+            polygons.append(coords)
+        elif gtype == "MultiPolygon" and isinstance(coords, list):
+            for poly in coords:
+                if isinstance(poly, list) and poly:
+                    polygons.append(poly)
+    if not polygons:
+        raise ValueError("No Polygon or MultiPolygon features found in district GeoJSON")
+    return polygons
+
+
+def distance_to_district_km(
+    lon: float, lat: float, polygons: list[list[list[list[float]]]]
+) -> float:
+    """Return 0.0 if [lon, lat] lies inside any district polygon, else min edge distance in km."""
+    for poly in polygons:
+        if _point_in_polygon(lon, lat, poly):
+            return 0.0
+    best_m = float("inf")
+    for poly in polygons:
+        for ring in poly:
+            n = len(ring)
+            for i in range(n):
+                x1, y1 = float(ring[i][0]), float(ring[i][1])
+                x2, y2 = float(ring[(i + 1) % n][0]), float(ring[(i + 1) % n][1])
+                d = _point_to_segment_m(lon, lat, x1, y1, x2, y2)
+                if d < best_m:
+                    best_m = d
+    return best_m / 1000.0
+
+
+def audit_places_against_district(
+    records: dict[str, dict[str, Any]] | list[dict[str, Any]] | tuple[dict[str, Any], ...],
+    townships_geojson: Path | dict[str, Any] = DEFAULT_TOWNSHIPS_GEOJSON,
+    *,
+    tolerance_km: float = DISTRICT_TOLERANCE_KM,
+    allowed_outside: dict[str, str] | set[str] | frozenset[str] = OUTSIDE_DISTRICT_ALLOWED,
+) -> list[dict[str, Any]]:
+    """Return place records exceeding tolerance_km outside district polygons and not whitelisted."""
+    polygons = load_district_polygons(townships_geojson)
+    items = records.values() if isinstance(records, dict) else records
+    violations: list[dict[str, Any]] = []
+    for rec in items:
+        if not isinstance(rec, dict):
+            continue
+        coords = rec.get("coordinates")
+        if not isinstance(coords, (list, tuple)) or len(coords) != 2:
+            continue
+        pid = str(rec.get("place_id") or "")
+        if pid in allowed_outside:
+            continue
+        lon, lat = float(coords[0]), float(coords[1])
+        dist_km = distance_to_district_km(lon, lat, polygons)
+        if dist_km > tolerance_km:
+            violations.append(
+                {
+                    "place_id": pid,
+                    "name": str(rec.get("name") or ""),
+                    "coordinates": [lon, lat],
+                    "distance_km": round(dist_km, 3),
+                }
+            )
+    violations.sort(key=lambda r: (-r["distance_km"], r["place_id"]))
+    return violations
 
 
 def export_gazetteer_jsonl(output_path: Path) -> int:

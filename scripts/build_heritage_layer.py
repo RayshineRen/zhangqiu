@@ -20,7 +20,11 @@ if str(SCRIPT_DIR) not in sys.path:
 from entity_aliases import normalize_place_name  # noqa: E402
 from places_registry import (  # noqa: E402
     ALLOWED_PRECISIONS,
+    DEFAULT_TOWNSHIPS_GEOJSON,
+    DISTRICT_TOLERANCE_KM,
     ZHANGQIU_WGS84_BOUNDS,
+    distance_to_district_km,
+    load_district_polygons,
     load_gazetteer_jsonl,
     resolve_place,
 )
@@ -397,6 +401,8 @@ def build_heritage_layer(
     overrides_jsonl: Path | None = DEFAULT_OVERRIDES,
     gazetteer_jsonl: Path | None = DEFAULT_GAZETTEER,
     entries_json: Path | None = DEFAULT_ENTRIES,
+    townships_geojson: Path | dict[str, Any] | None = DEFAULT_TOWNSHIPS_GEOJSON,
+    district_tolerance_km: float = DISTRICT_TOLERANCE_KM,
 ) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
     """Build GeoJSON FeatureCollection, validation error list, and diagnostic summary."""
     errors: list[str] = []
@@ -413,6 +419,11 @@ def build_heritage_layer(
 
     gaz_overrides = load_gazetteer_jsonl(gazetteer_jsonl) if (gazetteer_jsonl and gazetteer_jsonl.is_file()) else {}
     entries_by_place = build_entry_index(entries_json)
+    district_polygons = (
+        load_district_polygons(townships_geojson)
+        if townships_geojson is not None
+        else None
+    )
 
     west, east, south, north = ZHANGQIU_WGS84_BOUNDS
     features: list[dict[str, Any]] = []
@@ -426,6 +437,9 @@ def build_heritage_layer(
     coord_groups: dict[tuple[float, float], list[dict[str, str]]] = defaultdict(list)
     override_distances: list[dict[str, Any]] = []
     linked_summary: list[dict[str, Any]] = []
+    district_inside = 0
+    district_within_tol = 0
+    district_violations: list[dict[str, Any]] = []
     overrides_applied = 0
     with_coords = 0
     without_coords = 0
@@ -495,6 +509,26 @@ def build_heritage_layer(
                     errors.append(
                         f"{hid} ({name}): coordinates [{lon_f}, {lat_f}] out of ZHANGQIU_WGS84_BOUNDS"
                     )
+                if district_polygons is not None:
+                    dist_km = distance_to_district_km(lon_f, lat_f, district_polygons)
+                    if dist_km == 0.0:
+                        district_inside += 1
+                    elif dist_km <= district_tolerance_km:
+                        district_within_tol += 1
+                    else:
+                        district_violations.append(
+                            {
+                                "heritage_id": hid,
+                                "name": name,
+                                "level": level,
+                                "coordinates": [round(lon_f, 6), round(lat_f, 6)],
+                                "distance_km": round(dist_km, 3),
+                            }
+                        )
+                        errors.append(
+                            f"{hid} ({name}): coordinates [{lon_f}, {lat_f}] outside district polygon "
+                            f"by {dist_km:.3f} km (> {district_tolerance_km:.1f} km tolerance)"
+                        )
                 if precision not in ALLOWED_PRECISIONS:
                     errors.append(f"{hid} ({name}): invalid coord_precision {precision!r}")
                 if not evidence:
@@ -589,6 +623,13 @@ def build_heritage_layer(
         "overlap_groups": overlap_groups,
         "override_distances": override_distances,
         "linked_summary": sorted(linked_summary, key=lambda x: (-x["linked_entry_count"], x["heritage_id"])),
+        "district_audit": {
+            "enabled": district_polygons is not None,
+            "tolerance_km": district_tolerance_km,
+            "inside_count": district_inside,
+            "within_tolerance_count": district_within_tol,
+            "violations": district_violations,
+        },
     }
     return fc, errors, diagnostics
 
@@ -701,6 +742,25 @@ def render_link_report_markdown(fc: dict[str, Any], diag: dict[str, Any]) -> str
     ])
     for row in diag["unresolved_places"]:
         lines.append(f"| `{row['heritage_id']}` | {row['level']} | {row['name']} | {row['address']} |")
+
+    da = diag.get("district_audit") or {}
+    lines.extend([
+        "",
+        "## 7. 区界校验",
+        "",
+        f"- 校验基准：`site/layers/zhangqiu_townships.geojson`（18 镇街并集，边界容差 `{da.get('tolerance_km', DISTRICT_TOLERANCE_KM):.1f} km`）",
+        f"- 镇街多边形内：**{da.get('inside_count', 0)}** 处；边界容差内（≤{da.get('tolerance_km', DISTRICT_TOLERANCE_KM):.1f} km）：**{da.get('within_tolerance_count', 0)}** 处；越界违规：**{len(da.get('violations') or [])}** 处",
+    ])
+    if da.get("violations"):
+        lines.extend([
+            "",
+            "| 编号 | 级别 | 名称 | 坐标 | 距区界 (km) |",
+            "| --- | --- | --- | --- | ---: |",
+        ])
+        for v in da["violations"]:
+            lines.append(
+                f"| `{v['heritage_id']}` | {v['level']} | {v['name']} | `{v['coordinates'][0]}, {v['coordinates'][1]}` | {v['distance_km']:.3f} |"
+            )
     lines.append("")
     return "\n".join(lines)
 
@@ -718,6 +778,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--entries", type=Path, default=DEFAULT_ENTRIES, help="Local Tier-1 entries JSON")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Output GeoJSON path")
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT, help="Output Markdown link report")
+    parser.add_argument(
+        "--townships",
+        type=Path,
+        default=DEFAULT_TOWNSHIPS_GEOJSON,
+        help="Public townships GeoJSON used for district-polygon containment checks",
+    )
     parser.add_argument("--check", action="store_true", help="Validate only and print stats without writing files")
     args = parser.parse_args(argv)
 
@@ -726,6 +792,7 @@ def main(argv: list[str] | None = None) -> int:
         overrides_jsonl=args.overrides,
         gazetteer_jsonl=args.gazetteer,
         entries_json=args.entries,
+        townships_geojson=args.townships,
     )
     if errors:
         for err in errors:

@@ -171,6 +171,26 @@ class HeritageLayerTests(unittest.TestCase):
             rc = BHL.main(["--input", str(bad_path), "--overrides", str(Path(td) / "none.jsonl"), "--check"])
             self.assertNotEqual(0, rc)
 
+    def test_district_polygon_guard_rejects_neighbor_county_and_allows_edge_tolerance(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="zq-hb-dist-") as td:
+            # Point in neighboring Jiyang inside WGS84 bbox but >2 km outside townships polygon (12.85 km)
+            outside = json.loads(FIXTURE.read_text(encoding="utf-8"))
+            outside["records"][0]["lon_wgs84"] = 117.16
+            outside["records"][0]["lat_wgs84"] = 37.16
+            outside_path = Path(td) / "outside_district.json"
+            outside_path.write_text(json.dumps(outside, ensure_ascii=False), encoding="utf-8")
+            rc = BHL.main(["--input", str(outside_path), "--overrides", str(Path(td) / "none.jsonl"), "--check"])
+            self.assertNotEqual(0, rc)
+
+            # Point ~1 km outside simplified townships boundary must pass within 2 km tolerance
+            near_edge = json.loads(FIXTURE.read_text(encoding="utf-8"))
+            near_edge["records"][0]["lon_wgs84"] = 117.220
+            near_edge["records"][0]["lat_wgs84"] = 36.885
+            near_path = Path(td) / "near_edge.json"
+            near_path.write_text(json.dumps(near_edge, ensure_ascii=False), encoding="utf-8")
+            rc_near = BHL.main(["--input", str(near_path), "--overrides", str(Path(td) / "none.jsonl"), "--check"])
+            self.assertEqual(0, rc_near)
+
 
 if __name__ == "__main__":
     unittest.main()
