@@ -364,6 +364,31 @@ class BrowserBoundaryTests(unittest.TestCase):
             excluded = {**entry, "entry_id": "excluded", "citations": [{"source_id": "S1", "physical_page": 9}]}
             (site / "data/catalog.local.json").write_text(json.dumps(catalog), encoding="utf8")
             (site / "data/entries.local.json").write_text(json.dumps({"entries": [entry, reviewed, excluded]}), encoding="utf8")
+            heritage_fixture = {
+                "type": "FeatureCollection",
+                "schema_version": 1,
+                "features": [{
+                    "type": "Feature",
+                    "geometry": {"type": "Point", "coordinates": [117.45, 36.75]},
+                    "properties": {
+                        "heritage_id": "zq-wb-901",
+                        "name": "示例文保古迹",
+                        "level": "省级",
+                        "type": "古遗址",
+                        "era_label": "汉",
+                        "era_start": -202,
+                        "era_end": 220,
+                        "address": "章丘区测试地址",
+                        "status": "现存",
+                        "coord_precision": "exact_site",
+                        "coord_evidence": "synthetic:browser-test",
+                        "place_id": "sample-pin",
+                        "linked_entry_ids": ["reviewed"],
+                        "linked_entry_count": 1,
+                    },
+                }],
+            }
+            (site / "data/heritage_sites.local.json").write_text(json.dumps(heritage_fixture, ensure_ascii=False), encoding="utf8")
             eras = json.loads((site / "data/eras.json").read_text(encoding="utf8"))
             eras["eras"][0]["start_year"] = "<em data-marker>wrong type</em>"
             (site / "data/eras.json").write_text(json.dumps(eras), encoding="utf8")
@@ -429,7 +454,7 @@ class BrowserBoundaryTests(unittest.TestCase):
                         result = re.search(r'data-bridge-check="([^"]+)"', proc.stdout)
                         self.assertEqual("ok", result.group(1) if result else "browser check did not finish")
                         sensitive = {p for p in requests if ".local." in p or p.startswith("/api/")}
-                        expected = {"/data/catalog.local.json", "/data/entries.local.json", "/api/health"} if private else set()
+                        expected = {"/data/catalog.local.json", "/data/entries.local.json", "/data/heritage_sites.local.json", "/api/health"} if private else set()
                         if live:
                             expected.add("/api/ask")
                         self.assertEqual(expected, sensitive)
@@ -510,7 +535,23 @@ class BrowserBoundaryTests(unittest.TestCase):
     el("place-inspector-back").click();
     el("map-zoom-in").click();
     el("map-zoom-reset").click();
+    if (!app.localMode) {
+      const hBtnPub = document.querySelector('#map-layer-bar [data-layer="heritage"]');
+      check(hBtnPub && hBtnPub.hidden, "heritage button exposed in public mode");
+    }
     if (app.localMode) {
+      for (let i = 0; i < 120 && document.querySelector('#map-layer-bar [data-layer="heritage"]')?.hidden; i++) await pause(10);
+      const hBtn = document.querySelector('#map-layer-bar [data-layer="heritage"]');
+      check(hBtn && !hBtn.hidden, "heritage button missing in local mode");
+      hBtn.click();
+      const hMark = document.querySelector('#layer-heritage .heritage-marker[data-feature-key="heritage:zq-wb-901"]');
+      check(Boolean(hMark), "heritage marker did not render");
+      pointer(hMark, "pointerdown", 8, 160, 220);
+      pointer(hMark, "pointerup", 8, 160, 220);
+      hMark.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 160, clientY: 220 }));
+      check(!el("place-inspector").hidden && el("place-inspector-body").textContent.includes("定位精度"), "heritage inspector missing precision");
+      el("place-inspector-back").click();
+      hBtn.click();
       const sampleLbl = document.querySelector('.pin-marker[data-feature-key="sample-pin"] .pin-name-label');
       check(Boolean(sampleLbl), "sample pin label missing");
       pointer(sampleLbl, "pointerdown", 7, 150, 220);

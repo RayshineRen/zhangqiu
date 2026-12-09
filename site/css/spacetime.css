@@ -516,6 +516,139 @@
   line-height: 1.55;
 }
 
+/* Local-only Heritage Sites layer & legend */
+.heritage-legend-bar {
+  padding: 7px 14px;
+  background: #f4efe4;
+  border-bottom: 1px solid #dadfcf;
+  font-size: 10px;
+  color: #5d6754;
+}
+
+.heritage-legend-bar summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: #4f5c49;
+  list-style-position: inside;
+}
+
+.heritage-legend-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.heritage-legend-items span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.hg-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  border: 1px solid #fbf9f4;
+}
+
+.hg-national { background: #b3261e; }
+.hg-provincial { background: #e8710a; }
+.hg-municipal { background: #c99a06; }
+.hg-district { background: #5f7d95; }
+.hg-vanished {
+  background: transparent;
+  border: 1.3px dashed #7f867b;
+}
+
+.hg-legend-sep {
+  color: #7a8370;
+}
+
+.heritage-marker {
+  cursor: pointer;
+  transition: opacity 0.16s;
+}
+
+.heritage-marker.is-township-approx {
+  opacity: 0.72;
+}
+
+.heritage-marker.is-future-heritage {
+  opacity: 0.32;
+}
+
+.heritage-diamond {
+  stroke: #fbf9f4;
+  stroke-width: 1.3;
+}
+
+.heritage-marker.is-vanished .heritage-diamond {
+  fill: #fbf9f4;
+  stroke: #7f867b;
+  stroke-width: 1.4;
+  stroke-dasharray: 2.2 1.6;
+}
+
+.heritage-marker.is-selected .heritage-diamond {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.heritage-ring-village {
+  fill: none;
+  stroke-width: 1.1;
+  stroke-dasharray: 2.6 1.8;
+  opacity: 0.85;
+}
+
+.heritage-ring-township {
+  fill: none;
+  stroke-width: 1.1;
+  stroke-dasharray: 1.2 2.2;
+  opacity: 0.85;
+}
+
+.heritage-count-badge rect {
+  fill: #262e29;
+  stroke: #fbf9f4;
+  stroke-width: 0.9;
+}
+
+.heritage-count-text {
+  fill: #fffdf8;
+  font-size: 7.5px;
+  font-weight: 600;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+
+.heritage-level-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #fffdf8;
+}
+
+.heritage-group-card {
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--paper-light);
+  padding: 11px 12px;
+  margin-bottom: 10px;
+}
+
+.heritage-group-card h4 {
+  font-family: var(--serif);
+  font-size: 15px;
+  margin: 5px 0 6px;
+}
+
 .water-lake {
   fill: #98b4bd;
   fill-opacity: 0.42;

@@ -38,6 +38,14 @@
     landmark: "地方地标"
   };
 
+  const HERITAGE_LEVEL_STYLES = {
+    "国家级": { color: "#b3261e", size: 7.4, rank: 0 },
+    "省级": { color: "#e8710a", size: 6.4, rank: 1 },
+    "市级": { color: "#c99a06", size: 5.5, rank: 2 },
+    "区级": { color: "#5f7d95", size: 4.6, rank: 3 },
+    "已消失": { color: "#7f867b", size: 4.4, rank: 4, vanished: true }
+  };
+
   const DEFAULT_BOUNDS = { minLon: 117.13, maxLon: 117.77, minLat: 36.34, maxLat: 37.22 };
 
   const mapState = {
@@ -55,9 +63,12 @@
       water: true,
       greatwall: true,
       seats: true,
+      heritage: false,
       places: true
     },
     hillshadeMeta: null,
+    heritage: null,
+    heritageGroups: new Map(),
     bounds: { ...DEFAULT_BOUNDS },
     proj: { minLon: 117.13, maxLat: 37.22, scalePxPerDegLat: 700, offsetX: 54, offsetY: 46 },
     viewport: { scale: 1, tx: 0, ty: 0 },
@@ -420,6 +431,7 @@
     const bucket = getClusterBucket(scale);
     if (mapState.layersLoaded && mapState.lastClusterBucket !== null && mapState.lastClusterBucket !== bucket) {
       renderPlacesLayer();
+      renderHeritageLayer();
     }
     vp.setAttribute("transform", `translate(${tx.toFixed(2)} ${ty.toFixed(2)}) scale(${scale.toFixed(4)})`);
 
@@ -1130,6 +1142,133 @@
     }));
   }
 
+  function renderHeritageLayer() {
+    const hg = byId("layer-heritage");
+    if (!hg) return;
+    hg.innerHTML = "";
+    mapState.heritageGroups.clear();
+    const fc = mapState.heritage;
+    if (!fc || !Array.isArray(fc.features)) return;
+
+    const era = currentEraObj();
+    const refYear = mapState.eraMode === "all"
+      ? null
+      : (mapState.eraMode === "year" ? mapState.activeYear : (era?.end_year ?? 2026));
+
+    const groupsMap = new Map();
+    fc.features.forEach(f => {
+      const props = f?.properties;
+      const coords = f?.geometry?.type === "Point" ? f.geometry.coordinates : null;
+      if (!props?.heritage_id || !Array.isArray(coords) || coords.length !== 2) return;
+      const [lon, lat] = coords;
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
+      const key = `${lon.toFixed(5)},${lat.toFixed(5)}`;
+      if (!groupsMap.has(key)) groupsMap.set(key, { lon, lat, items: [] });
+      groupsMap.get(key).items.push({ props, coords: [lon, lat] });
+    });
+
+    const groups = [...groupsMap.values()].map(g => {
+      g.items.sort((a, b) => {
+        const ra = (HERITAGE_LEVEL_STYLES[a.props.level] || HERITAGE_LEVEL_STYLES["区级"]).rank;
+        const rb = (HERITAGE_LEVEL_STYLES[b.props.level] || HERITAGE_LEVEL_STYLES["区级"]).rank;
+        if (ra !== rb) return ra - rb;
+        return String(a.props.heritage_id).localeCompare(String(b.props.heritage_id));
+      });
+      return g;
+    });
+
+    // Draw lower rank first so higher-level monuments (国家级/省级) render on top
+    groups.sort((a, b) => {
+      const ra = (HERITAGE_LEVEL_STYLES[a.items[0].props.level] || HERITAGE_LEVEL_STYLES["区级"]).rank;
+      const rb = (HERITAGE_LEVEL_STYLES[b.items[0].props.level] || HERITAGE_LEVEL_STYLES["区级"]).rank;
+      return rb - ra;
+    });
+
+    const precRank = { exact_site: 0, village_center: 1, township_center: 2, approximate_area: 3 };
+    groups.forEach(group => {
+      const primary = group.items[0];
+      const hid = primary.props.heritage_id;
+      const featureKey = `heritage:${hid}`;
+      group.items.forEach(it => {
+        mapState.heritageGroups.set(it.props.heritage_id, group);
+      });
+      const style = HERITAGE_LEVEL_STYLES[primary.props.level] || HERITAGE_LEVEL_STYLES["区级"];
+      const bestPrec = [...group.items]
+        .map(it => it.props.coord_precision)
+        .filter(Boolean)
+        .sort((a, b) => (precRank[a] ?? 9) - (precRank[b] ?? 9))[0] || "approximate_area";
+
+      const isTownshipApprox = bestPrec === "township_center";
+      const isVillage = bestPrec === "village_center";
+      const isSelected = group.items.some(it => mapState.selectedKey === `heritage:${it.props.heritage_id}`);
+
+      const starts = group.items.map(it => it.props.era_start).filter(Number.isFinite);
+      const isFuture = refYear !== null && starts.length > 0 && Math.min(...starts) > refYear;
+
+      const [x, y] = project(group.lon, group.lat);
+      const tipTitle = group.items.length > 1
+        ? `${primary.props.name} 等 ${group.items.length} 处文保单位`
+        : `${primary.props.name}（${primary.props.level}）`;
+      const tipParts = [primary.props.era_label || "时代待考"];
+      if (isTownshipApprox) tipParts.push("镇街中心近似位置");
+      else if (bestPrec && PRECISION_LABELS[bestPrec]) tipParts.push(PRECISION_LABELS[bestPrec]);
+
+      const cls = [
+        "heritage-marker",
+        "map-point-group",
+        style.vanished ? "is-vanished" : "",
+        isTownshipApprox ? "is-township-approx" : "",
+        isFuture ? "is-future-heritage" : "",
+        isSelected ? "is-selected" : ""
+      ].filter(Boolean).join(" ");
+
+      const grp = svgEl("g", {
+        class: cls,
+        "data-x": x.toFixed(1),
+        "data-y": y.toFixed(1),
+        "data-feature-key": featureKey,
+        "data-tip-title": tipTitle,
+        "data-tip-sub": tipParts.join(" · ")
+      });
+
+      const s = style.size;
+      if (isVillage) {
+        grp.appendChild(svgEl("circle", {
+          cx: 0, cy: 0, r: (s + 3.4).toFixed(1),
+          class: "heritage-ring-village",
+          stroke: style.color
+        }));
+      } else if (isTownshipApprox) {
+        grp.appendChild(svgEl("circle", {
+          cx: 0, cy: 0, r: (s + 3.6).toFixed(1),
+          class: "heritage-ring-township",
+          stroke: style.color
+        }));
+      }
+
+      grp.appendChild(svgEl("polygon", {
+        points: `0,${(-s).toFixed(1)} ${s.toFixed(1)},0 0,${s.toFixed(1)} ${(-s).toFixed(1)},0`,
+        class: "heritage-diamond",
+        fill: style.vanished ? "none" : style.color
+      }));
+
+      if (group.items.length > 1) {
+        const cntStr = String(group.items.length);
+        const bw = cntStr.length >= 2 ? 16 : 13;
+        const bx = s - 2;
+        const by = -s - 7;
+        const bg = svgEl("g", { class: "heritage-count-badge" });
+        bg.appendChild(svgEl("rect", { x: bx.toFixed(1), y: by.toFixed(1), width: bw, height: 11, rx: 5.5 }));
+        const txt = svgEl("text", { x: (bx + bw / 2).toFixed(1), y: (by + 5.8).toFixed(1), class: "heritage-count-text" });
+        txt.textContent = cntStr;
+        bg.appendChild(txt);
+        grp.appendChild(bg);
+      }
+
+      hg.appendChild(grp);
+    });
+  }
+
   function applyLayerVisibility() {
     const mapIds = {
       townships: "layer-townships",
@@ -1137,12 +1276,17 @@
       water: "layer-water",
       greatwall: "layer-greatwall",
       seats: "layer-seats",
+      heritage: "layer-heritage",
       places: "layer-places"
     };
     Object.entries(mapIds).forEach(([key, domId]) => {
       const el = byId(domId);
       if (el) el.style.display = mapState.layerVisibility[key] ? "" : "none";
     });
+    const heritageLegend = byId("heritage-legend-bar");
+    if (heritageLegend) {
+      heritageLegend.hidden = !(mapState.layerVisibility.heritage && Boolean(mapState.heritage));
+    }
     document.querySelectorAll("#map-layer-bar [data-layer]").forEach(btn => {
       const active = Boolean(mapState.layerVisibility[btn.dataset.layer]);
       btn.classList.toggle("active", active);
@@ -1304,6 +1448,85 @@
       return;
     }
 
+    if (mapState.selectedKey.startsWith("heritage:")) {
+      const hid = mapState.selectedKey.slice("heritage:".length);
+      const group = mapState.heritageGroups.get(hid);
+      if (!group || !group.items.length) {
+        mapState.selectedKey = null;
+        mapState.selectedFeature = null;
+        indexPanel.hidden = false;
+        inspector.hidden = true;
+        return;
+      }
+      const app = getApp();
+      const visibleById = new Map((app ? app.visibleStoryEntries() : []).map(e => [e.entry_id, e]));
+      const primary = group.items.find(it => it.props.heritage_id === hid) || group.items[0];
+      mapState.selectedFeature = {
+        info: {
+          place_id: primary.props.place_id || primary.props.heritage_id,
+          name: primary.props.name,
+          category: "heritage_site",
+          categoryLabel: "文物保护单位",
+          coordinates: [group.lon, group.lat],
+          crs: "WGS84",
+          precision: primary.props.coord_precision || "approximate_area",
+          precisionLabel: PRECISION_LABELS[primary.props.coord_precision] || primary.props.coord_precision || "待核",
+          evidence: primary.props.coord_evidence || "",
+          isDraft: true
+        },
+        matchedStories: [],
+        approvedPhotos: []
+      };
+
+      const renderHeritageItem = item => {
+        const p = item.props;
+        const st = HERITAGE_LEVEL_STYLES[p.level] || HERITAGE_LEVEL_STYLES["区级"];
+        const precLabel = PRECISION_LABELS[p.coord_precision] || p.coord_precision || "无坐标";
+        const linkedEntries = (p.linked_entry_ids || []).map(id => visibleById.get(id)).filter(Boolean);
+        const linkedHtml = linkedEntries.length
+          ? `<h4 class="inspector-section-title">关联知识卡（${p.linked_entry_count || linkedEntries.length} 条）</h4>` +
+            linkedEntries.map(entry => {
+              const recBadge = app?.recordTypeBadge ? app.recordTypeBadge(entry.record_type) : "";
+              return `<article class="inspector-story-card"><div class="badge-row">${recBadge}</div><p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h4>${esc(entry.title)}</h4><p>${esc(entry.summary || "")}</p><button type="button" data-open-story="${esc(entry.entry_id)}">阅读全文与出处 ↗</button></article>`;
+            }).join("")
+          : `<p class="place-empty" style="padding:12px 6px;">暂无直接关联的本地知识卡。</p>`;
+
+        return `
+          <section class="heritage-group-card">
+            <div class="badge-row">
+              <span class="heritage-level-pill" style="background:${st.color};">${esc(p.level)}</span>
+              ${p.type ? `<span class="record-badge record-oral">${esc(p.type)}</span>` : ""}
+              <span class="draft-badge">${esc(p.heritage_id)}</span>
+            </div>
+            <h4>${esc(p.name)}</h4>
+            <dl class="inspector-meta">
+              <div><dt>时代</dt><dd>${esc(p.era_label || "待考")}</dd></div>
+              <div><dt>存续状态</dt><dd>${esc(p.status || "现存")}</dd></div>
+              <div><dt>地址</dt><dd>${esc(p.address || "待补")}</dd></div>
+              <div><dt>定位精度</dt><dd>${esc(precLabel)}${p.coord_precision === "township_center" ? "（镇街中心近似位置）" : ""}</dd></div>
+              <div><dt>坐标依据</dt><dd>${esc(p.coord_evidence || "待核")}</dd></div>
+              <div><dt>WGS84 坐标</dt><dd>${group.lon.toFixed(5)}°E, ${group.lat.toFixed(5)}°N</dd></div>
+            </dl>
+            ${linkedHtml}
+          </section>
+        `;
+      };
+
+      const headerTitle = group.items.length > 1
+        ? `同坐标文保单位（共 ${group.items.length} 处）`
+        : primary.props.name;
+      body.innerHTML = `
+        <div class="inspector-header">
+          <div class="badge-row"><span class="draft-badge">本地文保图层</span></div>
+          <h3>${esc(headerTitle)}</h3>
+        </div>
+        ${group.items.map(renderHeritageItem).join("")}
+      `;
+      indexPanel.hidden = true;
+      inspector.hidden = false;
+      return;
+    }
+
     const agg = mapState.aggregatedPlaces.get(mapState.selectedKey);
     const base = mapState.featureLookup.get(mapState.selectedKey);
     if (!agg && !base) {
@@ -1427,6 +1650,7 @@
     const stats = rebuildAggregatedPlaces();
     renderTimelineControls(stats);
     renderSeatsLayer();
+    renderHeritageLayer();
     renderPlacesLayer();
     // Highlight selected township if applicable
     document.querySelectorAll("#layer-townships .township-poly").forEach(el => {
@@ -1449,7 +1673,8 @@
     mapState.selectedKey = key;
     const agg = mapState.aggregatedPlaces.get(key);
     const base = mapState.featureLookup.get(key);
-    const coords = agg?.coordinates || base?.coordinates;
+    const hGroup = key.startsWith("heritage:") ? mapState.heritageGroups.get(key.slice("heritage:".length)) : null;
+    const coords = agg?.coordinates || base?.coordinates || (hGroup ? [hGroup.lon, hGroup.lat] : null);
     if (coords && opts.zoom !== false) {
       focusLonLat(coords[0], coords[1], base?.category === "township" ? 1.85 : 2.5);
     }
@@ -1625,6 +1850,24 @@
       applyLayerVisibility();
     } catch {
       // Optional hillshade basemap: fail silently if unavailable
+    }
+  }
+
+  async function loadHeritageLayer() {
+    if (!getApp()?.localMode) return;
+    try {
+      const resp = await fetch("data/heritage_sites.local.json", { cache: "no-store", redirect: "error", mode: "same-origin" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data?.type !== "FeatureCollection" || !Array.isArray(data.features)) return;
+      mapState.heritage = data;
+      const btn = document.querySelector('#map-layer-bar [data-layer="heritage"]');
+      if (btn) btn.hidden = false;
+      renderHeritageLayer();
+      applyLayerVisibility();
+      applyViewportTransform();
+    } catch {
+      // Optional local-only heritage layer: fail silently if unavailable
     }
   }
 
@@ -1939,6 +2182,7 @@
     bindUiControls();
     loadGeoLayers();
     loadHillshadeLayer();
+    loadHeritageLayer();
   }
 
   function onDataLoaded() {

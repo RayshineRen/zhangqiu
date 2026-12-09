@@ -130,6 +130,7 @@
                 <button type="button" data-layer="water" class="active" aria-pressed="true">泉群与水系</button>
                 <button type="button" data-layer="greatwall" class="active" aria-pressed="true">古齐长城</button>
                 <button type="button" data-layer="seats" class="active" aria-pressed="true">历代治所迁徙</button>
+                <button type="button" data-layer="heritage" aria-pressed="false" hidden>文保单位</button>
                 <button type="button" data-layer="places" class="active" aria-pressed="true">文献故事点位</button>
               </div>
               <div id="map-legend" class="map-legend" aria-label="图例说明">
@@ -138,6 +139,18 @@
                 <span id="legend-draft-item" hidden><i class="lg-dot lg-draft"></i>草稿坐标 · 待复核</span>
               </div>
             </div>
+
+            <details id="heritage-legend-bar" class="heritage-legend-bar" open hidden>
+              <summary>文保图例（级别配色与定位精度）</summary>
+              <div class="heritage-legend-items">
+                <span><i class="hg-swatch hg-national"></i>国家级</span>
+                <span><i class="hg-swatch hg-provincial"></i>省级</span>
+                <span><i class="hg-swatch hg-municipal"></i>市级</span>
+                <span><i class="hg-swatch hg-district"></i>区级</span>
+                <span><i class="hg-swatch hg-vanished"></i>已消失</span>
+                <span class="hg-legend-sep">实心=精确遗址 · 虚线环=村落中心 · 点线淡化=镇街近似</span>
+              </div>
+            </details>
 
             <div class="svg-viewport-wrap">
               <svg id="spacetime-svg" class="spacetime-svg" viewBox="0 0 900 760" tabindex="0" role="application" aria-label="章丘 WGS84 矢量历史地图：滚轮缩放、拖拽平移、方向键移动、加减号缩放、按 0 复位">
@@ -156,6 +169,7 @@
                   <g id="layer-water"></g>
                   <g id="layer-greatwall"></g>
                   <g id="layer-seats"></g>
+                  <g id="layer-heritage"></g>
                   <g id="layer-places"></g>
                 </g>
               </svg>

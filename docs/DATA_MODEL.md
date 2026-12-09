@@ -90,6 +90,20 @@
 - `site/data/entries.local.json`：明确启用的本地模式所用的 Tier 1 私有候选条目汇总，可包含有出处的待复核草稿；不计入已核验内容，也不进入公开构建。
 - `data/private/`（含 `shards/`、`collation/`、`curated/`、`photos/`、`topic_packs/`）、本地 `inbox/`：被 Git 忽略的私有材料区。
 
+## 地名表分层（A 注册表 / B 覆写 / C 底表 / 文保图层）
+
+项目存在三套地名表与一套独立文保名录，协作与脚本调用必须严格区分 ID 命名空间：
+
+1. **A — 代码层注册表（`scripts/places_registry.py` / `PLACES_REGISTRY`）**：
+   - 使用语义 slug 命名空间 `zq-place-<slug>`（如 `zq-place-chengziya`），为代码层与公开基础图层（`site/layers/*.geojson`）的单一事实源。
+2. **B — 本地扩展覆写表（`data/private/places_gazetteer.jsonl`）**：
+   - 复用 A 的 `zq-place-<slug>` 命名空间，包含 A 的条目及私有扩充/坐标覆写（合并 Tier-1 时经 `merge_entry_shards.py --gazetteer data/private/places_gazetteer.jsonl` 载入）。
+   - **重要陷阱**：直接运行不带参数的 `python scripts/places_registry.py` 会默认用 A 覆盖 B，导致 B 中的扩充记录丢失；如仅需导出 A 供检查，必须显式传 `--export <临时路径>`。
+3. **C — P0-02 全量参考底表（`data/private/geo/zhangqiu_places_gazetteer_wgs84_full.jsonl`）**：
+   - 使用纯数字 ID `zq-place-001`…`zq-place-191`，**与 A/B 命名空间互不互通**；仅作离线坐标参考与对账（经 `data/private/geo/gazetteer_crosswalk.csv` 按名称/别名映射），**严禁把数字 ID 写入知识卡、Tier-2 条目或地图图层**。
+4. **文保单位图层（`site/data/heritage_sites.local.json`，仅本地预览）**：
+   - 以只读的 `data/private/heritage/zhangqiu_wenbao_209.json` 为输入，叠加 `data/private/heritage/heritage_coord_overrides.jsonl` 坐标覆写，经 `scripts/build_heritage_layer.py` 生成；单位主键为 `zq-wb-001`… / `zq-wb-x1..x4`，关联地名统一使用 A/B 命名空间的 `place_id`，不进入 `build_public.py` 公开构建产物。
+
 完整 OCR 不是用于直接发布的网站内容，也不是“事实数据库”。未来问答需要检索页级证据、回答后给出处，未覆盖的问题明确说明缺少材料。
 
 地点记录置于 `places` 数组：`place_id`、`name`、`aliases`、`coordinates`（[经度, 纬度]，未知为null）、`crs`（公开坐标强制 `WGS84`）、`precision`、`evidence`、`verification_status`。执行 `python scripts/validate_public.py` 校验来源引用、页码范围和公开状态。
