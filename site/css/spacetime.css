@@ -509,6 +509,84 @@
   pointer-events: none;
 }
 
+#layer-historic {
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+.spacetime-svg.has-historic-overlay .township-poly {
+  fill-opacity: 0.14;
+  stroke: #7a6a53;
+}
+
+.spacetime-svg.has-historic-overlay .township-poly:hover {
+  fill-opacity: 0.34;
+}
+
+.spacetime-svg.has-historic-overlay .township-poly.is-selected {
+  fill-opacity: 0.36;
+}
+
+.historic-map-bar {
+  padding: 8px 14px;
+  background: #f3ede0;
+  border-bottom: 1px solid #d9d2bf;
+  font-size: 11px;
+  color: #4f5946;
+}
+
+.historic-map-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.historic-map-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #535d49;
+}
+
+.historic-map-field select {
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper-light);
+  border: 1px solid #c6bfa9;
+  border-radius: 3px;
+  padding: 3px 8px;
+  max-width: 300px;
+}
+
+.historic-opacity-field input[type="range"] {
+  width: 96px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.historic-jump-btn {
+  border: 1px solid #c6bfa9;
+  border-radius: 3px;
+  background: #fbf8ef;
+  color: #6b4226;
+  padding: 3px 9px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.historic-jump-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.historic-map-meta {
+  margin-top: 5px;
+  font-size: 10px;
+  color: #6f7764;
+  line-height: 1.5;
+}
+
 .map-attribution {
   font-size: 9.5px;
   color: #7c8471;

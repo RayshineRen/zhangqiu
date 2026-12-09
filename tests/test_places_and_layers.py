@@ -389,6 +389,29 @@ class BrowserBoundaryTests(unittest.TestCase):
                 }],
             }
             (site / "data/heritage_sites.local.json").write_text(json.dumps(heritage_fixture, ensure_ascii=False), encoding="utf8")
+            (site / "local/historic_maps").mkdir(parents=True, exist_ok=True)
+            # Minimal valid 1x1 WebP data for offline browser overlay test
+            (site / "local/historic_maps/sample-1833.webp").write_bytes(
+                b"RIFF\x1a\x00\x00\x00WEBPVP8 \x0e\x00\x00\x00\x10\x00\x00\x9d\x01*\x01\x00\x01\x00\x00\x00\x00\x00"
+            )
+            historic_fixture = {
+                "schema_version": 1,
+                "maps": [{
+                    "map_id": "sample-1833",
+                    "title": "合成道光舆图（1833）",
+                    "source_id": "ZQ-S098",
+                    "pdf_page": 18,
+                    "era_year": 1833,
+                    "image": "local/historic_maps/sample-1833.webp",
+                    "width": 1000,
+                    "height": 800,
+                    "affine": [0.0003, 0.0, 0.0, -0.0003, 117.30, 36.90],
+                    "rmse_km": 4.2,
+                    "gcp_count": 8,
+                    "license_note": "明清刻本，底本公版；扫描件来源机构权利未明，仅限本地预览",
+                }],
+            }
+            (site / "data/historic_maps.local.json").write_text(json.dumps(historic_fixture, ensure_ascii=False), encoding="utf8")
             eras = json.loads((site / "data/eras.json").read_text(encoding="utf8"))
             eras["eras"][0]["start_year"] = "<em data-marker>wrong type</em>"
             (site / "data/eras.json").write_text(json.dumps(eras), encoding="utf8")
@@ -453,8 +476,15 @@ class BrowserBoundaryTests(unittest.TestCase):
                         self.assertEqual(0, proc.returncode, proc.stderr[-800:])
                         result = re.search(r'data-bridge-check="([^"]+)"', proc.stdout)
                         self.assertEqual("ok", result.group(1) if result else "browser check did not finish")
-                        sensitive = {p for p in requests if ".local." in p or p.startswith("/api/")}
-                        expected = {"/data/catalog.local.json", "/data/entries.local.json", "/data/heritage_sites.local.json", "/api/health"} if private else set()
+                        sensitive = {p for p in requests if ".local." in p or p.startswith("/api/") or p.startswith("/local/")}
+                        expected = {
+                            "/data/catalog.local.json",
+                            "/data/entries.local.json",
+                            "/data/heritage_sites.local.json",
+                            "/data/historic_maps.local.json",
+                            "/local/historic_maps/sample-1833.webp",
+                            "/api/health",
+                        } if private else set()
                         if live:
                             expected.add("/api/ask")
                         self.assertEqual(expected, sensitive)
@@ -538,11 +568,24 @@ class BrowserBoundaryTests(unittest.TestCase):
     if (!app.localMode) {
       const hBtnPub = document.querySelector('#map-layer-bar [data-layer="heritage"]');
       check(hBtnPub && hBtnPub.hidden, "heritage button exposed in public mode");
+      const histBtnPub = document.querySelector('#map-layer-bar [data-layer="historic"]');
+      check(histBtnPub && histBtnPub.hidden, "historic map button exposed in public mode");
     }
     if (app.localMode) {
       for (let i = 0; i < 120 && document.querySelector('#map-layer-bar [data-layer="heritage"]')?.hidden; i++) await pause(10);
       const hBtn = document.querySelector('#map-layer-bar [data-layer="heritage"]');
       check(hBtn && !hBtn.hidden, "heritage button missing in local mode");
+      for (let i = 0; i < 120 && document.querySelector('#map-layer-bar [data-layer="historic"]')?.hidden; i++) await pause(10);
+      const histBtn = document.querySelector('#map-layer-bar [data-layer="historic"]');
+      check(histBtn && !histBtn.hidden, "historic map button missing in local mode");
+      histBtn.click();
+      const histImg = document.querySelector('#layer-historic image');
+      check(Boolean(histImg) && (histImg.getAttribute("transform") || "").startsWith("matrix("), "historic overlay image missing affine matrix");
+      check(!el("historic-map-bar").hidden && el("historic-map-meta").textContent.includes("示意性对位"), "historic bar disclaimer missing");
+      el("historic-map-jump-era").click();
+      check(el("map-year-readout").textContent.includes("1833"), "historic era jump failed");
+      el("map-reset-era").click();
+      histBtn.click();
       hBtn.click();
       const hMark = document.querySelector('#layer-heritage .heritage-marker[data-feature-key="heritage:zq-wb-901"]');
       check(Boolean(hMark), "heritage marker did not render");

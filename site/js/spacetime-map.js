@@ -60,6 +60,7 @@
     layerVisibility: {
       townships: true,
       hillshade: true,
+      historic: false,
       water: true,
       greatwall: true,
       seats: true,
@@ -67,6 +68,9 @@
       places: true
     },
     hillshadeMeta: null,
+    historicMaps: [],
+    activeHistoricMapId: null,
+    historicOpacity: 0.6,
     heritage: null,
     heritageGroups: new Map(),
     bounds: { ...DEFAULT_BOUNDS },
@@ -1142,6 +1146,66 @@
     }));
   }
 
+  function activeHistoricMap() {
+    if (!mapState.historicMaps.length) return null;
+    return mapState.historicMaps.find(m => m.map_id === mapState.activeHistoricMapId) || mapState.historicMaps[0];
+  }
+
+  function renderHistoricMapLayer() {
+    const g = byId("layer-historic");
+    if (!g) return;
+    g.innerHTML = "";
+    const active = activeHistoricMap();
+    if (!active || !Array.isArray(active.affine) || active.affine.length !== 6) return;
+    const [a, b, c, d, e, f] = active.affine;
+    if (![a, b, c, d, e, f].every(Number.isFinite)) return;
+
+    // Compose affine (pixel -> lon, lat) with linear project(lon, lat) -> (svgX, svgY)
+    const p = mapState.proj;
+    const sx = COS_LAT * p.scalePxPerDegLat;
+    const tx = p.offsetX - p.minLon * sx;
+    const sy = -p.scalePxPerDegLat;
+    const ty = p.offsetY + p.maxLat * p.scalePxPerDegLat;
+
+    const mA = sx * a;
+    const mB = sy * b;
+    const mC = sx * c;
+    const mD = sy * d;
+    const mE = sx * e + tx;
+    const mF = sy * f + ty;
+
+    const imgAttrs = {
+      href: active.image,
+      x: "0",
+      y: "0",
+      transform: `matrix(${mA.toFixed(6)} ${mB.toFixed(6)} ${mC.toFixed(6)} ${mD.toFixed(6)} ${mE.toFixed(3)} ${mF.toFixed(3)})`,
+      opacity: String(mapState.historicOpacity.toFixed(2)),
+      preserveAspectRatio: "none",
+      "pointer-events": "none"
+    };
+    if (Number.isFinite(active.width) && active.width > 0) imgAttrs.width = String(active.width);
+    if (Number.isFinite(active.height) && active.height > 0) imgAttrs.height = String(active.height);
+    g.appendChild(svgEl("image", imgAttrs));
+
+    const metaEl = byId("historic-map-meta");
+    if (metaEl) {
+      const parts = [
+        "示意性对位，非测绘精度",
+        `${active.source_id} p.${active.pdf_page}`,
+        `${active.gcp_count} 控制点 · RMSE ${Number(active.rmse_km).toFixed(2)} km`,
+        active.license_note
+      ].filter(Boolean);
+      metaEl.textContent = parts.join(" · ");
+    }
+    const jumpBtn = byId("historic-map-jump-era");
+    if (jumpBtn && Number.isSafeInteger(active.era_year) && active.era_year !== 0) {
+      jumpBtn.textContent = `跳至 ${formatHistYear(active.era_year)}`;
+      jumpBtn.hidden = false;
+    } else if (jumpBtn) {
+      jumpBtn.hidden = true;
+    }
+  }
+
   function renderHeritageLayer() {
     const hg = byId("layer-heritage");
     if (!hg) return;
@@ -1273,6 +1337,7 @@
     const mapIds = {
       townships: "layer-townships",
       hillshade: "layer-hillshade",
+      historic: "layer-historic",
       water: "layer-water",
       greatwall: "layer-greatwall",
       seats: "layer-seats",
@@ -1287,6 +1352,12 @@
     if (heritageLegend) {
       heritageLegend.hidden = !(mapState.layerVisibility.heritage && Boolean(mapState.heritage));
     }
+    const historicBar = byId("historic-map-bar");
+    const historicActive = Boolean(mapState.layerVisibility.historic && mapState.historicMaps.length > 0);
+    if (historicBar) {
+      historicBar.hidden = !historicActive;
+    }
+    byId("spacetime-svg")?.classList.toggle("has-historic-overlay", historicActive);
     document.querySelectorAll("#map-layer-bar [data-layer]").forEach(btn => {
       const active = Boolean(mapState.layerVisibility[btn.dataset.layer]);
       btn.classList.toggle("active", active);
@@ -1812,6 +1883,7 @@
     computeProjection();
     renderBaseLayers();
     renderHillshadeLayer();
+    renderHistoricMapLayer();
 
     const statusLine = byId("map-status-line");
     if (statusLine) {
@@ -1868,6 +1940,45 @@
       applyViewportTransform();
     } catch {
       // Optional local-only heritage layer: fail silently if unavailable
+    }
+  }
+
+  async function loadHistoricMapsLayer() {
+    if (!getApp()?.localMode) return;
+    try {
+      const resp = await fetch("data/historic_maps.local.json", { cache: "no-store", redirect: "error", mode: "same-origin" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const maps = Array.isArray(data?.maps)
+        ? data.maps.filter(m =>
+            m &&
+            typeof m.map_id === "string" &&
+            typeof m.image === "string" &&
+            m.image.startsWith("local/historic_maps/") &&
+            Array.isArray(m.affine) &&
+            m.affine.length === 6 &&
+            m.affine.every(Number.isFinite)
+          )
+        : [];
+      if (!maps.length) return;
+      mapState.historicMaps = maps;
+      if (!mapState.activeHistoricMapId || !maps.some(m => m.map_id === mapState.activeHistoricMapId)) {
+        const defaultMap = maps.find(m => m.map_id.includes("daoguang")) || maps[0];
+        mapState.activeHistoricMapId = defaultMap.map_id;
+      }
+      const sel = byId("historic-map-select");
+      if (sel) {
+        sel.innerHTML = maps
+          .map(m => `<option value="${esc(m.map_id)}">${esc(m.title)}</option>`)
+          .join("");
+        sel.value = mapState.activeHistoricMapId;
+      }
+      const btn = document.querySelector('#map-layer-bar [data-layer="historic"]');
+      if (btn) btn.hidden = false;
+      renderHistoricMapLayer();
+      applyLayerVisibility();
+    } catch {
+      // Optional local-only historic map overlay: fail silently if unavailable
     }
   }
 
@@ -2090,6 +2201,27 @@
       }
     });
 
+    byId("historic-map-select")?.addEventListener("change", event => {
+      mapState.activeHistoricMapId = event.target.value;
+      renderHistoricMapLayer();
+    });
+
+    byId("historic-map-opacity")?.addEventListener("input", event => {
+      const pct = Math.max(10, Math.min(100, Number(event.target.value) || 60));
+      mapState.historicOpacity = pct / 100;
+      const valEl = byId("historic-map-opacity-val");
+      if (valEl) valEl.textContent = `${pct}%`;
+      const img = byId("layer-historic")?.querySelector("image");
+      if (img) img.setAttribute("opacity", mapState.historicOpacity.toFixed(2));
+    });
+
+    byId("historic-map-jump-era")?.addEventListener("click", () => {
+      const active = activeHistoricMap();
+      if (active && Number.isSafeInteger(active.era_year) && active.era_year !== 0) {
+        setYear(active.era_year);
+      }
+    });
+
     byId("place-search")?.addEventListener("input", () => {
       const stats = rebuildAggregatedPlaces();
       renderSidebarIndex(stats);
@@ -2183,6 +2315,7 @@
     loadGeoLayers();
     loadHillshadeLayer();
     loadHeritageLayer();
+    loadHistoricMapsLayer();
   }
 
   function onDataLoaded() {

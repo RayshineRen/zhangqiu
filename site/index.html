@@ -127,6 +127,7 @@
               <div id="map-layer-bar" class="layer-pills" role="group" aria-label="地图图层开关">
                 <button type="button" data-layer="townships" class="active" aria-pressed="true">18镇街分区</button>
                 <button type="button" data-layer="hillshade" class="active" aria-pressed="true" hidden>地形晕渲</button>
+                <button type="button" data-layer="historic" aria-pressed="false" hidden>古舆图</button>
                 <button type="button" data-layer="water" class="active" aria-pressed="true">泉群与水系</button>
                 <button type="button" data-layer="greatwall" class="active" aria-pressed="true">古齐长城</button>
                 <button type="button" data-layer="seats" class="active" aria-pressed="true">历代治所迁徙</button>
@@ -152,6 +153,22 @@
               </div>
             </details>
 
+            <div id="historic-map-bar" class="historic-map-bar" hidden>
+              <div class="historic-map-controls">
+                <label class="historic-map-field" for="historic-map-select">
+                  <span>舆图底本</span>
+                  <select id="historic-map-select" aria-label="选择古舆图"></select>
+                </label>
+                <label class="historic-map-field historic-opacity-field" for="historic-map-opacity">
+                  <span>透明度</span>
+                  <input id="historic-map-opacity" type="range" min="10" max="100" step="5" value="60" aria-label="古舆图透明度">
+                  <span id="historic-map-opacity-val">60%</span>
+                </label>
+                <button type="button" id="historic-map-jump-era" class="historic-jump-btn">跳至成图年代</button>
+              </div>
+              <p id="historic-map-meta" class="historic-map-meta">示意性对位，非测绘精度</p>
+            </div>
+
             <div class="svg-viewport-wrap">
               <svg id="spacetime-svg" class="spacetime-svg" viewBox="0 0 900 760" tabindex="0" role="application" aria-label="章丘 WGS84 矢量历史地图：滚轮缩放、拖拽平移、方向键移动、加减号缩放、按 0 复位">
                 <defs>
@@ -164,6 +181,7 @@
                 </defs>
                 <g id="map-viewport">
                   <g id="layer-graticule" aria-hidden="true"></g>
+                  <g id="layer-historic" pointer-events="none" aria-hidden="true"></g>
                   <g id="layer-townships"></g>
                   <g id="layer-hillshade" pointer-events="none" aria-hidden="true"></g>
                   <g id="layer-water"></g>
