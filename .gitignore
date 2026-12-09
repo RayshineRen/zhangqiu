@@ -57,6 +57,8 @@ coverage/
 
 site/data/*.local.json
 site/local/
+# 照片导出：待 Tier-2 公开条目引用时再移除此行并提交
+site/assets/photos/
 knowledge/private/
 docs/private/
 local-dev/
