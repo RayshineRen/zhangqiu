@@ -219,6 +219,13 @@ class CollationChecklistValidatorTests(unittest.TestCase):
             "ZQ-S101": "101-plos-one-2015-houli-rice-climate",
             "ZQ-S102": "102-plos-one-2019-isotope-subsistence",
             "ZQ-S103": "103-ucl-2024-loess-millets-boar",
+            "ZQ-S104": "104-haidai-wheat-maan-2019",
+            "ZQ-S105": "105-shandong-skulls-maan-2019",
+            "ZQ-S106": "106-kangxi-jinan-fuzhi-1692-v1",
+            "ZQ-S107": "107-dongyaozhuang-yuan-mural-2012",
+            "ZQ-S108": "108-luozhuang-hanmu-nopss-2021",
+            "ZQ-S109": "109-likaixian-quanji-shang",
+            "ZQ-S110": "110-likaixian-quanji-xia",
         }
         for sid, slug in expected.items():
             self.assertEqual(slug, VALIDATOR.CANONICAL_BOOK_SLUGS.get(sid))

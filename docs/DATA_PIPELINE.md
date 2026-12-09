@@ -122,6 +122,13 @@
 | `ZQ-S101` | `101-plos-one-2015-houli-rice-climate` | `20261209-zhangqiu-101-houli-rice` | 气候变化对稻作向华北东北传播的影响：山东考古新视角（PLOS ONE 2015，19 页；西河/小荆山后李稻作与气候模型） |
 | `ZQ-S102` | `102-plos-one-2019-isotope-subsistence` | `20261209-zhangqiu-102-isotope` | 稳定同位素与龋齿数据揭示中国古代气候变化下的生业剧变（PLOS ONE 2019，27 页；仅抽取涉小荆山/西河后李食谱基线） |
 | `ZQ-S103` | `103-ucl-2024-loess-millets-boar` | `20261209-zhangqiu-103-millets-boar` | 黄土、粟黍与野猪景观：中国北方早期栽培作物的环境背景（UCL 2024，72 页；仅抽取涉泰沂北麓西河/小荆山后李段落） |
+| `ZQ-S104` | `104-haidai-wheat-maan-2019` | `20261209-zhangqiu-104-maan-wheat` | 先秦时期海岱地区的麦作农业（《第四纪研究》2019，Markdown 直入 3 逻辑页；含章丘马安/城子崖/焦家） |
+| `ZQ-S105` | `105-shandong-skulls-maan-2019` | `20261209-zhangqiu-105-maan-skulls` | 山东古代人群头骨上蛛网膜颗粒压迹观察（《人类学学报》2019，9 页；含章丘马安及城子崖 M3/M8 人骨） |
+| `ZQ-S106` | `106-kangxi-jinan-fuzhi-1692-v1` | `20261209-zhangqiu-106-jinan-fuzhi` | 康熙济南府志（1692）星野图说抽页（国图 4 页；原文件名误作卷一舆图，实为卷三《星野》及《分野女虚危躔次之图》） |
+| `ZQ-S107` | `107-dongyaozhuang-yuan-mural-2012` | `20261209-zhangqiu-107-dongyaozhuang` | 章丘圣井东姚庄元代壁画墓群（2012）官方发掘纪实汇编（Markdown 直入 8 逻辑页） |
+| `ZQ-S108` | `108-luozhuang-hanmu-nopss-2021` | `20261209-zhangqiu-108-luozhuang-nopss` | 《洛庄汉墓陪葬坑发掘报告》国家社科结项综述（2021，Markdown 直入 1 逻辑页） |
+| `ZQ-S109` | `109-likaixian-quanji-shang` | `20261209-zhangqiu-109-likaixian-s` | 李开先全集（修订本·上册，上海古籍 2014 全三册之一，923 页；含前言、总目与《闲居集》前八卷） |
+| `ZQ-S110` | `110-likaixian-quanji-xia` | `20261209-zhangqiu-110-likaixian-x` | 李开先全集（修订本·下册，上海古籍 2014 全三册之三，752 页；含《画品》《元贤传奇》及年谱/族谱五大附录；缺中册待补） |
 
 ## 2. 持续投递新材料的日常流程
 
