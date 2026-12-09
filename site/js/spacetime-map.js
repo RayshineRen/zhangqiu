@@ -2,10 +2,10 @@
 
 (function () {
   const SVG_NS = "http://www.w3.org/2000/svg";
-  const VIEW_W = 900;
-  const VIEW_H = 760;
-  const PAD_X = 54;
-  const PAD_Y = 46;
+  const VIEW_W = 820;
+  const VIEW_H = 1000;
+  const PAD_X = 48;
+  const PAD_Y = 44;
   const REF_LAT_DEG = 36.72;
   const COS_LAT = Math.cos((REF_LAT_DEG * Math.PI) / 180);
   const KM_PER_DEG_LAT = 111.32;
@@ -39,10 +39,10 @@
   };
 
   const HERITAGE_LEVEL_STYLES = {
-    "国家级": { color: "#b3261e", size: 7.4, rank: 0 },
-    "省级": { color: "#e8710a", size: 6.4, rank: 1 },
-    "市级": { color: "#c99a06", size: 5.5, rank: 2 },
-    "区级": { color: "#5f7d95", size: 4.6, rank: 3 },
+    "国家级": { color: "#a8321f", size: 9.25, rank: 0, national: true },
+    "省级": { color: "#c8642a", size: 6.4, rank: 1 },
+    "市级": { color: "#b8902c", size: 5.5, rank: 2 },
+    "区级": { color: "#6c7f8c", size: 4.6, rank: 3 },
     "已消失": { color: "#7f867b", size: 4.4, rank: 4, vanished: true }
   };
 
@@ -72,9 +72,10 @@
     activeHistoricMapId: null,
     historicOpacity: 0.6,
     heritage: null,
+    heritageShow: { district: false, vanished: false },
     heritageGroups: new Map(),
     bounds: { ...DEFAULT_BOUNDS },
-    proj: { minLon: 117.13, maxLat: 37.22, scalePxPerDegLat: 700, offsetX: 54, offsetY: 46 },
+    proj: { minLon: 117.13, maxLat: 37.22, scalePxPerDegLat: 700, offsetX: 48, offsetY: 44 },
     viewport: { scale: 1, tx: 0, ty: 0 },
     eraMode: "all", // "all" | "era" | "year"
     activeEraId: "all",
@@ -1206,6 +1207,39 @@
     }
   }
 
+  function updateHeritageFilterUi(shownWithCoords, totalFeatures, matchedWithoutCoords) {
+    const fc = mapState.heritage;
+    const features = Array.isArray(fc?.features) ? fc.features : [];
+    let districtCount = 0;
+    let vanishedCount = 0;
+    features.forEach(f => {
+      const lvl = f?.properties?.level;
+      if (lvl === "区级") districtCount += 1;
+      else if (lvl === "已消失") vanishedCount += 1;
+    });
+    const distBtn = document.querySelector('#heritage-filter-bar [data-heritage-filter="district"]');
+    if (distBtn) {
+      const active = Boolean(mapState.heritageShow.district);
+      distBtn.classList.toggle("active", active);
+      distBtn.setAttribute("aria-pressed", String(active));
+      const lbl = distBtn.querySelector(".hf-label");
+      if (lbl) lbl.textContent = `区级（${districtCount}）`;
+    }
+    const vanBtn = document.querySelector('#heritage-filter-bar [data-heritage-filter="vanished"]');
+    if (vanBtn) {
+      const active = Boolean(mapState.heritageShow.vanished);
+      vanBtn.classList.toggle("active", active);
+      vanBtn.setAttribute("aria-pressed", String(active));
+      const lbl = vanBtn.querySelector(".hf-label");
+      if (lbl) lbl.textContent = `已消失（${vanishedCount}）`;
+    }
+    const countEl = byId("heritage-visible-count");
+    if (countEl) {
+      const suffix = matchedWithoutCoords > 0 ? `（另有 ${matchedWithoutCoords} 处无实测坐标）` : "";
+      countEl.textContent = `显示 ${shownWithCoords} / ${totalFeatures} 处${suffix}`;
+    }
+  }
+
   function renderHeritageLayer() {
     const hg = byId("layer-heritage");
     if (!hg) return;
@@ -1220,16 +1254,30 @@
       : (mapState.eraMode === "year" ? mapState.activeYear : (era?.end_year ?? 2026));
 
     const groupsMap = new Map();
+    let shownWithCoords = 0;
+    let matchedWithoutCoords = 0;
     fc.features.forEach(f => {
       const props = f?.properties;
+      if (!props?.heritage_id) return;
+      if (props.level === "区级" && !mapState.heritageShow.district) return;
+      if (props.level === "已消失" && !mapState.heritageShow.vanished) return;
       const coords = f?.geometry?.type === "Point" ? f.geometry.coordinates : null;
-      if (!props?.heritage_id || !Array.isArray(coords) || coords.length !== 2) return;
+      if (!Array.isArray(coords) || coords.length !== 2) {
+        matchedWithoutCoords += 1;
+        return;
+      }
       const [lon, lat] = coords;
-      if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
+        matchedWithoutCoords += 1;
+        return;
+      }
+      shownWithCoords += 1;
       const key = `${lon.toFixed(5)},${lat.toFixed(5)}`;
       if (!groupsMap.has(key)) groupsMap.set(key, { lon, lat, items: [] });
       groupsMap.get(key).items.push({ props, coords: [lon, lat] });
     });
+
+    updateHeritageFilterUi(shownWithCoords, fc.features.length, matchedWithoutCoords);
 
     const groups = [...groupsMap.values()].map(g => {
       g.items.sort((a, b) => {
@@ -1316,6 +1364,15 @@
         fill: style.vanished ? "none" : style.color
       }));
 
+      if (style.national) {
+        const sr = (s + 2.2).toFixed(1);
+        grp.appendChild(svgEl("path", {
+          d: `M 0 ${-sr} L ${sr} 0 L 0 ${sr} L ${-sr} 0 Z`,
+          class: "heritage-seal-ring",
+          stroke: style.color
+        }));
+      }
+
       if (group.items.length > 1) {
         const cntStr = String(group.items.length);
         const bw = cntStr.length >= 2 ? 16 : 13;
@@ -1348,16 +1405,19 @@
       const el = byId(domId);
       if (el) el.style.display = mapState.layerVisibility[key] ? "" : "none";
     });
+    const heritageActive = Boolean(mapState.layerVisibility.heritage && Boolean(mapState.heritage));
     const heritageLegend = byId("heritage-legend-bar");
     if (heritageLegend) {
-      heritageLegend.hidden = !(mapState.layerVisibility.heritage && Boolean(mapState.heritage));
+      heritageLegend.hidden = !heritageActive;
     }
     const historicBar = byId("historic-map-bar");
     const historicActive = Boolean(mapState.layerVisibility.historic && mapState.historicMaps.length > 0);
     if (historicBar) {
       historicBar.hidden = !historicActive;
     }
-    byId("spacetime-svg")?.classList.toggle("has-historic-overlay", historicActive);
+    const svgElNode = byId("spacetime-svg");
+    svgElNode?.classList.toggle("has-historic-overlay", historicActive);
+    svgElNode?.classList.toggle("heritage-focus", heritageActive);
     document.querySelectorAll("#map-layer-bar [data-layer]").forEach(btn => {
       const active = Boolean(mapState.layerVisibility[btn.dataset.layer]);
       btn.classList.toggle("active", active);
@@ -2198,6 +2258,17 @@
         mapState.layerVisibility[key] = !mapState.layerVisibility[key];
         applyLayerVisibility();
         cullOverlappingLabels();
+      }
+    });
+
+    byId("heritage-filter-bar")?.addEventListener("click", event => {
+      const btn = event.target.closest("[data-heritage-filter]");
+      if (!btn) return;
+      const key = btn.dataset.heritageFilter;
+      if (key === "district" || key === "vanished") {
+        mapState.heritageShow[key] = !mapState.heritageShow[key];
+        renderHeritageLayer();
+        applyViewportTransform();
       }
     });
 

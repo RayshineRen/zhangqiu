@@ -125,14 +125,23 @@
 
             <div class="map-toolbar">
               <div id="map-layer-bar" class="layer-pills" role="group" aria-label="地图图层开关">
-                <button type="button" data-layer="townships" class="active" aria-pressed="true">18镇街分区</button>
-                <button type="button" data-layer="hillshade" class="active" aria-pressed="true" hidden>地形晕渲</button>
-                <button type="button" data-layer="historic" aria-pressed="false" hidden>古舆图</button>
-                <button type="button" data-layer="water" class="active" aria-pressed="true">泉群与水系</button>
-                <button type="button" data-layer="greatwall" class="active" aria-pressed="true">古齐长城</button>
-                <button type="button" data-layer="seats" class="active" aria-pressed="true">历代治所迁徙</button>
-                <button type="button" data-layer="heritage" aria-pressed="false" hidden>文保单位</button>
-                <button type="button" data-layer="places" class="active" aria-pressed="true">文献故事点位</button>
+                <div class="layer-group" role="group" aria-label="底图">
+                  <span class="layer-group-label">底图</span>
+                  <button type="button" data-layer="townships" class="active" aria-pressed="true"><i class="lg-swatch sw-townships" aria-hidden="true"></i>18镇街分区</button>
+                  <button type="button" data-layer="hillshade" class="active" aria-pressed="true" hidden><i class="lg-swatch sw-hillshade" aria-hidden="true"></i>地形晕渲</button>
+                  <button type="button" data-layer="historic" aria-pressed="false" hidden><i class="lg-swatch sw-historic" aria-hidden="true"></i>古舆图</button>
+                </div>
+                <div class="layer-group" role="group" aria-label="专题">
+                  <span class="layer-group-label">专题</span>
+                  <button type="button" data-layer="water" class="active" aria-pressed="true"><i class="lg-swatch sw-water" aria-hidden="true"></i>泉群与水系</button>
+                  <button type="button" data-layer="greatwall" class="active" aria-pressed="true"><i class="lg-swatch sw-greatwall" aria-hidden="true"></i>古齐长城</button>
+                  <button type="button" data-layer="seats" class="active" aria-pressed="true"><i class="lg-swatch sw-seats" aria-hidden="true"></i>历代治所迁徙</button>
+                </div>
+                <div class="layer-group" role="group" aria-label="点位">
+                  <span class="layer-group-label">点位</span>
+                  <button type="button" data-layer="heritage" aria-pressed="false" hidden><i class="lg-swatch sw-heritage" aria-hidden="true"></i>文保单位</button>
+                  <button type="button" data-layer="places" class="active" aria-pressed="true"><i class="lg-swatch sw-places" aria-hidden="true"></i>文献故事点位</button>
+                </div>
               </div>
               <div id="map-legend" class="map-legend" aria-label="图例说明">
                 <span><i class="lg-dot lg-seat"></i>当期古治所</span>
@@ -142,14 +151,23 @@
             </div>
 
             <details id="heritage-legend-bar" class="heritage-legend-bar" open hidden>
-              <summary>文保图例（级别配色与定位精度）</summary>
-              <div class="heritage-legend-items">
-                <span><i class="hg-swatch hg-national"></i>国家级</span>
-                <span><i class="hg-swatch hg-provincial"></i>省级</span>
-                <span><i class="hg-swatch hg-municipal"></i>市级</span>
-                <span><i class="hg-swatch hg-district"></i>区级</span>
-                <span><i class="hg-swatch hg-vanished"></i>已消失</span>
-                <span class="hg-legend-sep">实心=精确遗址 · 虚线环=村落中心 · 点线淡化=镇街近似</span>
+              <summary>
+                <span>文保图例（级别配色与定位精度）</span>
+                <span id="heritage-visible-count" class="hg-visible-count"></span>
+              </summary>
+              <div class="heritage-legend-row">
+                <div class="heritage-legend-items">
+                  <span><i class="hg-swatch hg-national"></i>国家级</span>
+                  <span><i class="hg-swatch hg-provincial"></i>省级</span>
+                  <span><i class="hg-swatch hg-municipal"></i>市级</span>
+                  <span><i class="hg-swatch hg-district"></i>区级</span>
+                  <span><i class="hg-swatch hg-vanished"></i>已消失</span>
+                  <span class="hg-legend-sep">实心=精确遗址 · 虚线环=村落中心 · 点线淡化=镇街近似</span>
+                </div>
+                <div id="heritage-filter-bar" class="heritage-filter-bar" role="group" aria-label="文保级别筛选">
+                  <button type="button" class="heritage-filter-chip" data-heritage-filter="district" aria-pressed="false"><i class="lg-swatch sw-wb-district" aria-hidden="true"></i><span class="hf-label">区级（0）</span></button>
+                  <button type="button" class="heritage-filter-chip" data-heritage-filter="vanished" aria-pressed="false"><i class="lg-swatch sw-wb-vanished" aria-hidden="true"></i><span class="hf-label">已消失（0）</span></button>
+                </div>
               </div>
             </details>
 
@@ -170,7 +188,7 @@
             </div>
 
             <div class="svg-viewport-wrap">
-              <svg id="spacetime-svg" class="spacetime-svg" viewBox="0 0 900 760" tabindex="0" role="application" aria-label="章丘 WGS84 矢量历史地图：滚轮缩放、拖拽平移、方向键移动、加减号缩放、按 0 复位">
+              <svg id="spacetime-svg" class="spacetime-svg" viewBox="0 0 820 1000" tabindex="0" role="application" aria-label="章丘 WGS84 矢量历史地图：滚轮缩放、拖拽平移、方向键移动、加减号缩放、按 0 复位">
                 <defs>
                   <marker id="seat-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                     <path d="M 1 2 L 8 5 L 1 8 z" fill="#a54c31"></path>
@@ -187,8 +205,8 @@
                   <g id="layer-water"></g>
                   <g id="layer-greatwall"></g>
                   <g id="layer-seats"></g>
-                  <g id="layer-heritage"></g>
                   <g id="layer-places"></g>
+                  <g id="layer-heritage"></g>
                 </g>
               </svg>
 
