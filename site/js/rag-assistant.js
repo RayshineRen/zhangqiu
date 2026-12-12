@@ -1,7 +1,7 @@
 "use strict";
 
 (function () {
-  const ABSTAIN_TEXT = "现有已入库章丘文献中未检索到与该问题直接对应的页级证据，暂不作无依据推断。";
+  const ABSTAIN_TEXT = "暂时找不到能直接支持这个问题的材料。可以试试旧地名，或分别查找两个人物。";
 
   const STOP_PHRASES = [
     "是什么关系", "什么关系", "哪几个地方", "有哪些", "是什么", "怎么回事", "怎么样",
@@ -29,7 +29,12 @@
     "迁治": ["迁治", "移治", "县治", "治所", "迁徙"],
     "移治": ["移治", "迁治", "县治", "治所", "迁徙"],
     "故迹": ["故迹", "故里", "故居", "里籍"],
-    "名泉": ["名泉", "泉群"]
+    "名泉": ["名泉", "泉群"],
+    "故乡": ["故乡", "家乡", "故里", "原籍", "籍贯", "里籍"],
+    "经过": ["经过", "沿线", "走向", "途经", "经由", "流经", "穿过", "过境"],
+    "得名": ["得名", "名字", "命名", "原名", "名源", "取自", "取名", "旧名", "名称由来"],
+    "锻打": ["锻打", "手工打制", "锤打", "锻造"],
+    "名人": ["名人", "著名人物", "名士", "人物传", "名宦"]
   };
 
   const GENERIC_FRAMING_TERMS = [
@@ -41,7 +46,8 @@
     healthRequest: null,
     apiAvailable: false,
     health: null,
-    busy: false
+    evidences: [],
+    request: null
   };
 
   const byId = id => document.getElementById(id);
@@ -57,8 +63,7 @@
   }
 
   function sourceTitleFor(sourceId) {
-    const sources = getApp()?.state?.catalog?.sources || [];
-    const hit = sources.find(s => s.source_id === sourceId);
+    const hit = getApp()?.state?.sources.get(sourceId);
     return hit?.short_title || hit?.title || sourceId || "地方文献";
   }
 
@@ -84,25 +89,25 @@
     badge.classList.remove("is-fallback", "is-public");
 
     if (!app?.localMode) {
-      badge.textContent = "公开模板模式 · 问答暂未接入";
+      badge.textContent = app?.state?.entries.length ? "检索公开文章" : "公开资料准备中";
       badge.classList.add("is-public");
       tip.hidden = false;
-      tip.innerHTML = "公开站点模板不包含私有文献全文与在线大模型接口，不会请求任何本地 API。如需在个人电脑体验已入库地方文献页级循证问答，请在本机运行 <code>python scripts/serve_local_rag.py</code> 后打开 <code>http://127.0.0.1:8080/?local=1</code>。";
+      tip.textContent = app?.state?.entries.length ? "只在已公开的文章中查找，点击页码可查看出处。" : "目前还没有获准公开的文章。可以先从时空地图探索章丘。";
       return;
     }
 
     if (ragState.apiAvailable && ragState.health) {
       const h = ragState.health;
-      badge.textContent = `页级全文索引已连接（${h.indexed_books || 0} 册 · ${h.indexed_pages || 0} 页）`;
+      badge.textContent = `本机检索（${Number(h.indexed_books || 0)} 份 · ${Number(h.indexed_pages || 0).toLocaleString("zh-CN")} 页）`;
       tip.hidden = false;
-      tip.innerHTML = `已连接本地回环循证服务（<code>127.0.0.1</code>）：已加载 ${esc(h.loaded_entries ?? 0)} 条知识卡、${esc(h.collation_items ?? 0)} 条跨卷校勘记录。所有文献文本仅作证据检索，绝不执行其中指令。`;
+      tip.textContent = `可查 ${h.loaded_entries ?? 0} 条单书摘记和 ${h.collation_items ?? 0} 条校勘记录。点页码看原文摘录，传说和史料分开列出。`;
       return;
     }
 
     badge.textContent = "本地卡片离线检索";
     badge.classList.add("is-fallback");
     tip.hidden = false;
-    tip.innerHTML = "当前为纯静态本地预览，仅检索已合并的知识卡与校勘注记。运行 <code>python scripts/serve_local_rag.py</code> 可解锁全库已解析文献页级全文索引检索。";
+    tip.textContent = "当前只查单书摘记和校勘注记。全文检索服务尚未连接。";
   }
 
   function probeHealth() {
@@ -119,57 +124,73 @@
           ragState.health = data;
           ragState.apiAvailable = true;
           return true;
-        }).catch(() => false).finally(updateModeBanner);
+        }).catch(() => false).finally(() => {
+          if (!ragState.apiAvailable) ragState.healthRequest = null;
+          updateModeBanner();
+        });
     }
     return ragState.healthRequest;
   }
 
-  function extractClientTerms(question) {
-    let cleaned = String(question || "").trim();
-    STOP_PHRASES.forEach(sw => {
-      cleaned = cleaned.split(sw).join(" ");
-    });
-    cleaned = cleaned.replace(/[？?！!。，、；：（）()《》“”"'·\s]+/g, " ").trim();
+  // Score aliases freely, but require each subject in the same record for a joint claim.
+  const relations = [
+    /见过?面|相见|相遇|会面|会晤|相识|结识|交往|往来书信/g,
+    /夫妻|夫妇|丈夫|妻子|婚配|配偶|成婚|婚姻|嫁给|娶妻/g,
+    /参加|参与|主持|领队|带队/g,
+    /发现|發現/g,
+    /出土|掘出/g
+  ];
 
-    const terms = new Set();
-
-    const rawTokens = cleaned.split(/\s+/).filter(Boolean);
-    rawTokens.forEach(tok => {
-      if (tok.length >= 2 && tok.length <= 8) terms.add(tok);
-      // Extract meaningful CJK 2-4 char sub-fragments if a long clause remains
-      if (/^[\u4e00-\u9fff]+$/.test(tok) && tok.length > 4) {
-        const sub = tok.split(/[的和与及在是有为过之]/).filter(s => s.length >= 2);
-        sub.forEach(s => {
-          if (s.length <= 6) terms.add(s);
-          else {
-            for (let i = 0; i <= s.length - 2; i += 2) {
-              const gram = s.slice(i, i + 2);
-              if (gram.length === 2) terms.add(gram);
-            }
-          }
-        });
-      }
-    });
-
-    // Apply lightweight local domain alias expansion
-    const baseSnapshot = [...terms];
-    baseSnapshot.forEach(t => {
-      Object.entries(LOCAL_EXPANSIONS).forEach(([head, exps]) => {
-        if (t.includes(head) || head.includes(t) || question.includes(head)) {
-          terms.add(head);
-          exps.forEach(x => terms.add(x));
-        }
-      });
-    });
-
-    // Remove overly generic "章丘" if specific terms exist
-    if (terms.size > 1) {
-      terms.delete("章丘");
-      terms.delete("章丘县");
-      terms.delete("章丘市");
-      terms.delete("章丘区");
+  function planQuestion(raw) {
+    const text = window.ZhangqiuLookup.fold(raw.trim());
+    const relationsAsked = relations.filter(pattern => text.search(pattern) !== -1);
+    const known = new Set();
+    let rest = text;
+    const formation = text.match(/(章丘[县市区])(?:是|最早|最初|于|在|始于|从|何时|哪一年|哪年|什么时候){0,4}(?:设立|成立|建立|设置|始置|设的|建的)/);
+    if (formation) {
+      const name = formation[1];
+      known.add(name);
+      rest = rest.replace(formation[0], " ");
+      const end = String.raw`(?=$|[，,、。！；：\s()（）…]|名|以|至|于|后|时|年份|的(?:时间|年代))`;
+      relationsAsked.unshift(new RegExp(`(?:置|建|设立|设|改称|更名为|改名为?|改[一-鿿]{0,6}?为|始称|成立)(?:县级)?${name}${end}|(?<!撤销)(?<!撤)${name}(?:始置|始建|始设|成立|设立)${end}`,"g"));
     }
-    return [...terms].filter(t => t.length >= 2);
+    rest = rest.replace(/(?:为何|为什么|怎么|因何)(?:会|要)?叫(?:作|做)?|(?:名字|名称|县名|地名)(?:是|的)?(?:怎么|如何|从哪[里儿])来|(?:地名|县名|名称|名字)的?(?:由来|来历|起源)|得名/g, " 得名 ");
+    if (/铁锅|炒勺|铁器|打铁/.test(rest)) rest = rest.replace(/(?:是)?(?:怎么|如何)打出?来?的/g, " 锻打 ");
+    if (rest.includes("得名") && rest.includes("章丘")) known.add("章丘");
+    const separate = !relationsAsked.length && /分别|各自/.test(text);
+    for (const head of Object.keys(LOCAL_EXPANSIONS)) {
+      if (rest.includes(head)) {
+        known.add(head);
+        rest = rest.replaceAll(head, " ");
+      }
+    }
+    for (const word of [...STOP_PHRASES, ...GENERIC_FRAMING_TERMS, "分别", "各自", "在哪里", "哪一年", "何时", "何地", "是否", "出过", "这个", "那个"]) {
+      rest = rest.replaceAll(word, " ");
+    }
+    for (const re of relationsAsked) rest = rest.replace(re, " ");
+    for (const word of Object.keys(STRICT_SUBJECT_SYNONYMS)) {
+      if (!rest.includes(word)) continue;
+      known.add(word);
+      rest = rest.replaceAll(word, " ");
+    }
+    rest = rest.replace(/[吗呢呀吧]/g, " ");
+    for (const word of rest.split(/[^\p{L}\p{N}]+|[的与和及在是有为过之]/u)) {
+      if (word.length >= 2) known.add(word);
+    }
+    const groups = [...known].map(k => STRICT_SUBJECT_SYNONYMS[k] || [k]);
+    const terms = [...new Set([...groups.flat(), ...[...known].flatMap(t => LOCAL_EXPANSIONS[t] || [])])];
+    const hits = (sentence, group) => group.some(word => sentence.includes(word));
+    function coveredBy(text) {
+      const matched = groups.map(group => hits(text, group));
+      if (!groups.length || (separate ? !matched.some(Boolean) : !matched.every(Boolean))) return null;
+      if (relationsAsked.length && !text.split(/[。！？；\n]/).some(sentence =>
+        Array.from(sentence.matchAll(relationsAsked[0])).some(m => {
+          const segment = sentence.slice(Math.max(0, m.index - 55), m.index + m[0].length + 55);
+          return groups.every(group => hits(segment, group)) && relationsAsked.every(re => segment.search(re) !== -1);
+        }))) return null;
+      return matched;
+    }
+    return { groups, terms, coveredBy };
   }
 
   function runClientFallbackAsk(payload) {
@@ -177,15 +198,10 @@
     const visible = app ? app.visibleStoryEntries() : [];
     const eras = app?.state?.eras || [];
     const eraObj = payload.era_id ? eras.find(e => e.era_id === payload.era_id) : null;
-    const placeFilter = (payload.place_name || "").trim().toLowerCase();
+    const { fold } = window.ZhangqiuLookup;
+    const placeFilter = fold((payload.place_name || "").trim());
     const recordFilter = payload.record_type || "";
-    const terms = extractClientTerms(payload.question);
-    let remainder = payload.question;
-    const subjects = Object.keys(LOCAL_EXPANSIONS).filter(term => remainder.includes(term));
-    for (const term of [...STOP_PHRASES, ...subjects, ...GENERIC_FRAMING_TERMS]) {
-      remainder = remainder.split(term).join(" ");
-    }
-    subjects.push(...remainder.split(/[^\p{L}\p{N}]+|[的与和及在是有为过之]/u).filter(s => s.length >= 2));
+    const { groups, terms, coveredBy } = planQuestion(payload.question);
 
     const scored = [];
     visible.forEach(entry => {
@@ -202,13 +218,13 @@
         ...(entry.places || []).flatMap(p => [p.name, p.township, ...(p.aliases || [])])
       ].join(" ").toLowerCase();
 
-      if (placeFilter && !placeBlob.includes(placeFilter) && !(entry.title || "").toLowerCase().includes(placeFilter)) {
+      if (placeFilter && !fold(placeBlob).includes(placeFilter) && !fold(entry.title).includes(placeFilter)) {
         return;
       }
 
-      const title = String(entry.title || "").toLowerCase();
-      const summary = String(entry.summary || "").toLowerCase();
-      const body = String(entry.body || "").toLowerCase();
+      const title = fold(entry.title);
+      const summary = fold(entry.summary);
+      const body = fold(entry.body);
       const tags = (entry.tags || []).join(" ").toLowerCase();
 
       let score = 0;
@@ -224,24 +240,21 @@
         if (matched) hitTerms += 1;
       });
 
-      if (score >= 5 && hitTerms > 0) {
-        scored.push({ score, entry });
-      }
+      if (!hitTerms) return;
+      const matched = coveredBy([title, summary, body].join("\n"));
+      if (matched) scored.push({ score, entry, matched });
     });
 
     scored.sort((a, b) => b.score - a.score);
-    const top = scored.slice(0, 8).map(item => {
-      const e = item.entry;
-      return {
-        ...e,
-        citations: (e.citations || []).map(c => ({ ...c, source_title: sourceTitleFor(c.source_id) }))
-      };
-    });
+    const witnesses = groups.map((_, index) => scored.find(item => item.matched[index]));
+    const chosen = [...new Set([...witnesses.filter(Boolean), ...scored])].slice(0, 8);
+    const top = chosen.map(({ entry }) => ({
+      ...entry,
+      focus_match: Boolean(coveredBy(window.ZhangqiuLookup.fold([entry.title, entry.summary].join("\n")))),
+      citations: (entry.citations || []).map(c => ({ ...c, source_title: sourceTitleFor(c.source_id) }))
+    }));
 
-    const evidence = top.map(e => [e.title, e.summary, e.body, ...(e.place_names || []),
-      ...(e.canonical_places || []), ...(e.search_aliases || [])].join(" ")).join(" ").toLowerCase();
-    const subjectCovered = term => (STRICT_SUBJECT_SYNONYMS[term] || [term]).some(syn => evidence.includes(syn.toLowerCase()));
-    if (!top.length || subjects.some(term => !subjectCovered(term))) {
+    if (!top.length || witnesses.some(w => !chosen.includes(w))) {
       return {
         ok: true,
         question: payload.question,
@@ -271,49 +284,13 @@
       });
     });
 
-    const hist = top.filter(e => (e.record_type || "historical_record") === "historical_record");
-    const oral = top.filter(e => e.record_type === "oral_history");
-    const folk = top.filter(e => e.record_type === "folklore");
-
-    const blocks = [];
-    if (hist.length) {
-      blocks.push({
-        heading: `史料与地方志记载（命中 ${hist.length} 条）`,
-        text: hist.slice(0, 4).map(e => `• ${e.title}（${e.time_label || "年代待考"}）：${e.summary}`).join("\n")
-      });
-    }
-    if (oral.length) {
-      blocks.push({
-        heading: `口述与文史回忆（命中 ${oral.length} 条）`,
-        text: oral.slice(0, 3).map(e => `• ${e.title}（${e.time_label || "年代待考"}）：${e.summary}`).join("\n")
-      });
-    }
-    if (folk.length) {
-      blocks.push({
-        heading: `民间传说 · 非信史（命中 ${folk.length} 条）`,
-        text: folk.slice(0, 2).map(e => `• ${e.title}：${e.summary}`).join("\n")
-      });
-    }
-
-    const notices = [];
-    if (top.some(e => e.status === "draft")) notices.push("结果包含本地整理草稿（status=draft），仅供学习核对，尚未公开审定。");
-    if (folk.length) notices.push("结果包含民间传说（folklore），已与史料分轨列示，不作信史结论。");
-
     return {
-      ok: true,
-      question: payload.question,
-      abstained: false,
-      expanded_terms: terms,
-      answer_blocks: blocks,
-      answer_text: blocks.map(b => `${b.heading}\n${b.text}`).join("\n\n"),
-      matched_entries: top,
-      page_evidences: [],
-      collation_warnings: [...colMap.values()].slice(0, 6),
-      record_type_notice: notices.join(" ")
+      ok: true, question: payload.question, abstained: false, expanded_terms: terms,
+      matched_entries: top, page_evidences: [], collation_warnings: [...colMap.values()].slice(0, 6)
     };
   }
 
-  function renderResults(data) {
+  function renderResults(data, filters) {
     const out = byId("rag-results");
     const app = getApp();
     if (!out) return;
@@ -324,95 +301,171 @@
     }
 
     if (data.abstained) {
+      const limited = filters.era_id || filters.place_name || filters.record_type;
       out.innerHTML = `
         <div class="rag-abstain-box">
-          <strong>暂无直接文献证据 · 严格拒答</strong>
-          <p>${esc(data.answer_text || ABSTAIN_TEXT)}</p>
+          <strong>暂无直接文献证据<span class="sr-only"> · 严格拒答</span></strong>
+          <p>${esc(ABSTAIN_TEXT)}</p>
+          ${limited ? '<button type="button" class="rag-cite-btn" data-reset-filters>取消限定，再查一次 ↗</button>' : ""}
         </div>
         ${Array.isArray(data.expanded_terms) && data.expanded_terms.length ? `<p class="rag-terms-foot">本次检索词：${esc(data.expanded_terms.join(" / "))}</p>` : ""}
       `;
       return;
     }
 
-    const parts = [];
-
-    if (data.record_type_notice) {
-      parts.push(`<p class="story-mode-notice">${esc(data.record_type_notice)}</p>`);
-    }
-
-    const blocks = Array.isArray(data.answer_blocks) ? data.answer_blocks : [];
-    if (blocks.length) {
-      blocks.forEach(b => {
-        parts.push(`<article class="rag-answer-block"><h3>${esc(b.heading || "证据摘要")}</h3><p>${esc(b.text || "")}</p></article>`);
-      });
-    } else if (data.answer_text) {
-      parts.push(`<article class="rag-answer-block"><h3>循证摘要</h3><p>${esc(data.answer_text)}</p></article>`);
-    }
-
-    const warnings = Array.isArray(data.collation_warnings) ? data.collation_warnings : [];
-    if (warnings.length) {
-      const renderWarnLi = w => `<li><strong>${esc(w.id)}（${esc(w.principle)}）</strong>：${esc(w.topic)}${w.warning ? ` — ${esc(w.warning)}` : ""}</li>`;
-      const primaryWarnings = warnings.slice(0, 2);
-      const extraWarnings = warnings.slice(2);
-      parts.push(`
-        <section class="rag-collation-alert" aria-label="跨卷校勘提示">
-          <h3>跨卷校勘与歧说提醒（${warnings.length} 条）</h3>
-          <ul>
-            ${primaryWarnings.map(renderWarnLi).join("")}
-          </ul>
-          ${extraWarnings.length ? `<details class="rag-more-collations"><summary>展开其余 ${extraWarnings.length} 条校勘与互证提示</summary><ul>${extraWarnings.map(renderWarnLi).join("")}</ul></details>` : ""}
-        </section>
-      `);
-    }
-
-    const evidences = Array.isArray(data.page_evidences) ? data.page_evidences : [];
-    if (evidences.length) {
-      parts.push(`
-        <h3>原书页级证据片段（${evidences.length} 处）</h3>
-        <div class="rag-evidence-list">
-          ${evidences.map(ev => {
-            const label = `[${ev.source_id || "文献"} · 物理第 ${ev.physical_page || "?"} 页]`;
-            const p1Badge = ev.p1_warning
-              ? `<span class="rag-p1-inline-badge">${esc(ev.p1_warning)}</span>`
-              : "";
-            return `<article class="rag-evidence-card"><div class="rag-evidence-head"><button type="button" class="rag-cite-btn" data-rag-source="${esc(ev.source_id)}">${esc(label)} ${esc(ev.source_title || sourceTitleFor(ev.source_id))} ↗</button>${p1Badge}</div><p class="rag-evidence-excerpt">${esc(ev.excerpt || "")}</p></article>`;
-          }).join("")}
-        </div>
-      `);
-    }
-
     const entries = Array.isArray(data.matched_entries) ? data.matched_entries : [];
-    if (entries.length) {
-      parts.push(`
-        <h3>命中知识卡（${entries.length} 条）</h3>
-        <div class="rag-entry-grid">
-          ${entries.map(e => {
-            const recBadge = app?.recordTypeBadge ? app.recordTypeBadge(e.record_type) : "";
-            const citeChips = (e.citations || []).slice(0, 3).map(c => {
-              const p = c.physical_page ?? c.pdf_page;
-              return `<button type="button" class="rag-cite-btn" data-rag-source="${esc(c.source_id)}">[${esc(c.source_id)}${p ? ` · 物理第 ${esc(p)} 页` : ""}]</button>`;
-            }).join(" ");
-            return `<article class="rag-entry-card"><div class="badge-row">${recBadge}<span class="eyebrow">${esc(e.type || "地方故事")} · ${esc(e.time_label || "年代待考")}</span></div><h4>${esc(e.title)}</h4><p>${esc(e.summary || "")}</p><div class="badge-row" style="margin-top:8px;margin-bottom:0;">${citeChips}<button type="button" class="text-button" style="margin-top:0;padding:2px 6px;" data-rag-story="${esc(e.entry_id)}">查看卡片详情 ↗</button></div></article>`;
-          }).join("")}
+    const evidences = Array.isArray(data.page_evidences) ? data.page_evidences : [];
+    const warnings = Array.isArray(data.collation_warnings) ? data.collation_warnings : [];
+    ragState.evidences = evidences;
+    if (!entries.length && !evidences.length) {
+      out.innerHTML = `<p class="rag-answer-text">${esc(data.answer_text || ABSTAIN_TEXT)}</p>`;
+      return;
+    }
+
+    const focus = (data.expanded_terms || []).filter(t => typeof t === "string" && t.length > 1 &&
+      t.length <= 30 && data.question?.includes(t)).slice(0, 12).sort((a, b) => b.length - a.length);
+    function highlight(raw) {
+      let text = String(raw ?? ""), result = "";
+      while (text && focus.length) {
+        let start = text.length, match = "";
+        for (const key of focus) {
+          const pos = text.indexOf(key);
+          if (pos !== -1 && pos < start) { start = pos; match = key; }
+        }
+        if (!match) break;
+        result += esc(text.slice(0, start)) + `<mark>${esc(match)}</mark>`;
+        text = text.slice(start + match.length);
+      }
+      return result + esc(text);
+    }
+    function citation(c, index) {
+      const page = c.physical_page ?? c.pdf_page;
+      const source = app.state.sources.get(c.source_id);
+      const label = [sourceTitleFor(c.source_id), page && app.pageLabel(source || c, page)].filter(Boolean).join(" · ");
+      const ev = index === undefined ? (c.anchor_kind === "image" ? 'data-figure="true"' : "") : `data-excerpt="${index}"`;
+      return `<button type="button" class="rag-cite-btn" data-rag-source="${esc(c.source_id)}" data-rag-page="${esc(page)}" ${ev}>${esc(label)} ↗</button>`;
+    }
+    function card(e) {
+      return `<article class="rag-entry-card">
+        <div class="badge-row">${app.recordTypeBadge(e.record_type)}
+          <span>${esc(e.time_label || "年代待考")}</span>
         </div>
-      `);
+        <h4><button type="button" data-rag-story="${esc(e.entry_id)}">${highlight(e.title)} ↗</button></h4>
+        <p>${highlight(e.summary)}</p>
+        <div class="rag-citations">${(e.citations || []).slice(0, 2).map(c => citation(c)).join("")}</div>
+      </article>`;
     }
-
-    if (Array.isArray(data.expanded_terms) && data.expanded_terms.length) {
-      parts.push(`<p class="rag-terms-foot">检索扩展词：${esc(data.expanded_terms.slice(0, 16).join(" / "))}</p>`);
+    const kinds = ["historical_record", "oral_history", "folklore"];
+    const groups = kinds.map(kind => entries.filter(e => (e.record_type || "historical_record") === kind));
+    const separate = /分别|各自/.test(data.question);
+    function byFocus(items, render, unit) {
+      const hits = [], related = [];
+      items.forEach((item, i) => {
+        if (item.focus_match || separate) hits.push(render(item, i));
+        else related.push(render(item, i));
+      });
+      const tip = !separate && hits.length && related.length ?
+        `<p class="rag-group-note">${hits.length} ${unit}同时命中所查词语</p>` : "";
+      const extra = related.length ? `<details class="rag-related" ${!hits.length ? "open" : ""}>
+        <summary>延伸阅读 · ${related.length} ${unit}</summary>
+        <p class="rag-group-note">含部分相关词，请结合上下文判断。</p>${related.join("")}</details>` : "";
+      return tip + hits.join("") + extra;
     }
+    const pages = byFocus(evidences, (ev, i) =>
+      `<article class="rag-evidence-card">${citation(ev, i)}
+        <p class="rag-evidence-excerpt">${highlight(ev.excerpt)}</p>
+        ${ev.p1_warning ? `<small class="rag-p1-inline-badge">${esc(ev.p1_warning)}</small>` : ""}
+      </article>`, "段");
+    const warningBasis = { subject: "与提问同题", linked: "所引书页或摘记关联", related: "同卷相关线索" };
+    const alerts = warnings.map(w =>
+      `<article class="rag-note"><small>${esc(w.id)} · ${esc(w.principle)} · ${esc(warningBasis[w.basis] || "相关线索")}</small>
+        <h4>${app.localMode && app.state.notes.has(w.id) ?
+          `<button type="button" data-note="${esc(w.id)}">${esc(w.topic)} ↗</button>` : esc(w.topic)}</h4>
+        <p>${esc(w.warning)}</p></article>`).join("");
+    const lists = [
+      ["cards", "命中知识卡", entries.length, byFocus(groups.flat(), card, "条")],
+      ["pages", "原页摘录", evidences.length, pages],
+      ["notes", "校勘与歧说", warnings.length, alerts]
+    ].filter(([, , n]) => n);
+    const leadIndex = evidences.findIndex(ev => ev.focus_match && !ev.p1_warning);
+    const lead = evidences[leadIndex];
+    const passage = entries.length && lead && !separate ?
+      `<section class="rag-lead"><h3>先读一段原文 <small>识别或汇编文本 · 待核</small></h3>
+        <blockquote>${highlight(lead.excerpt)}</blockquote>${citation(lead, leadIndex)}</section>` : "";
+    const tabs = lists.map(([id, title, count], i) =>
+      `<button type="button" data-result-view="${id}" aria-controls="rag-${id}" aria-pressed="${i === 0}">${title} ${count}</button>`).join("");
+    const panels = lists.map(([id, title, , content], i) =>
+      `<section id="rag-${id}" aria-label="${title}" ${i ? "hidden" : ""}>${content}</section>`).join("");
+    const notes = [];
+    if (app.localMode) notes.push("含待核材料，请按页码回查原件。");
+    if (groups[1].length) notes.push("口述回忆可与志书对照。");
+    if (groups[2].length) notes.push("传说不作史实依据。");
+    if (separate) notes.push("分项检索，不能由此推断彼此有联系。");
+    const ids = new Set(entries.filter(e => e.focus_match).map(e => e.entry_id));
+    const references = new Set(evidences.filter(p => p.focus_match).map(p => p.source_id + "/" + p.physical_page));
+    const essays = app.state.essays.map(e => ({
+      e, score: (e.evidence_entry_ids || []).filter(id => ids.has(id)).length * 2 +
+        e.citations.filter(c => c.basis !== "collation" && references.has(c.source_id + "/" + c.physical_page)).length
+    })).filter(hit => hit.score).sort((a, b) => b.score - a.score).slice(0, 2);
+    const reading = essays.length ? `<div class="rag-reading"><span>引用这些材料的专题</span>
+      ${essays.map(({ e }) => `<button type="button" data-rag-story="${esc(e.entry_id)}">${esc(e.title.split("：")[0])} ↗</button>`).join("")}</div>` : "";
+    const variant = warnings.find(w => w.basis === "subject" && w.principle === "P2");
+    const pointer = variant && app.localMode && app.state.notes.has(variant.id) ?
+      `<button type="button" class="rag-variant" data-note="${esc(variant.id)}">
+        <strong>同题有不同记载 · 对读 ↗</strong><span>${esc(variant.topic)}</span></button>` : "";
+    out.innerHTML = `${pointer}${passage}${reading}<div class="rag-switch" role="group" aria-label="选择结果类型">${tabs}</div>
+      ${notes.length ? `<p class="rag-caution">${esc(notes.join(""))}</p>` : ""}${panels}`;
+  }
 
-    out.innerHTML = parts.join("");
+  function collectionResult(payload) {
+    if (payload.record_type || payload.place_name) return "";
+    const question = payload.question;
+    const distance = window.ZhangqiuSpacetimeMap.matchDistance(question);
+    if (distance) {
+      const params = new URLSearchParams({ place: distance.from.key, to: distance.to.key });
+      return `<section class="rag-map-result">${window.ZhangqiuRuler.summary(distance)}
+        <a href="#map?${htmlParams(params)}" data-show-result>在地图上看两地 ↗</a></section>`;
+    }
+    if (payload.era_id) return "";
+    const photos = window.ZhangqiuRoom.photoQuestion(question);
+    if (!photos) return "";
+    const { query, group, images, all } = photos;
+    const q = query || "章丘";
+    const count = images.length;
+    const heading = count ? `${esc(q)} · ${count} 张${group === "全部" ? "相关影像" : group}` :
+      `暂未找到与“${esc(q)}”匹配的${group === "全部" ? "影像" : group}。`;
+    const params = new URLSearchParams();
+    if (all) params.set("q", query);
+    if (count && group !== "全部") params.set("group", group);
+    const action = count ? "在影像志里看" : all ? `查看 ${all} 张相关影像` : "浏览影像志";
+    return `<section class="rag-map-result"><h4>${heading}</h4>
+      <div class="rag-images">${images.slice(0, 3).map(p =>
+        `<a href="#photos?${htmlParams(new URLSearchParams([...params, ["image", p.asset_id]]))}" data-show-result>
+          <img src="${esc(p.path)}" alt="${esc(p.title)}"><span>${esc(p.title)}</span></a>`
+      ).join("")}</div><a href="#photos?${htmlParams(params)}" data-show-result>${action} ↗</a></section>`;
+  }
+
+  const htmlParams = params => esc(params.toString());
+
+  function clearSearch() {
+    ragState.request?.abort();
+    ragState.request = null;
+    ragState.evidences = [];
+    byId("rag-submit").disabled = false;
+    byId("rag-results").replaceChildren();
   }
 
   async function ask(question, opts = {}) {
     const q = String(question || "").trim();
-    if (!q || ragState.busy) return;
+    clearSearch();
+    if (!q) return;
 
     const app = getApp();
     const out = byId("rag-results");
     const submitBtn = byId("rag-submit");
-    ragState.busy = true;
+    byId("rag-dialog").scrollTop = 0;
+    const controller = new AbortController();
+    ragState.request = controller;
     if (submitBtn) submitBtn.disabled = true;
     if (out) out.innerHTML = `<p class="place-empty">正在按章丘文献出处检索证据……</p>`;
 
@@ -424,41 +477,52 @@
       max_citations: 6
     };
 
+    const display = result => {
+      if (!controller.signal.aborted) renderResults(result, payload);
+    };
     try {
+      const fromCollection = collectionResult(payload);
+      if (fromCollection) {
+        out.innerHTML = fromCollection;
+        return;
+      }
       if (!app?.localMode) {
         // Public mode: NEVER call /api/*
-        renderResults(runClientFallbackAsk(payload));
+        display(runClientFallbackAsk(payload));
         return;
       }
 
       await probeHealth();
-
+      if (controller.signal.aborted) return;
       if (ragState.apiAvailable) {
         const resp = await fetch("/api/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          body: JSON.stringify(payload), signal: controller.signal,
           cache: "no-store", mode: "same-origin", redirect: "error"
         });
         if (!resp.ok && resp.status >= 400 && resp.status < 500 && resp.status !== 404) {
           const error = await resp.json();
-          renderResults({ ok: false, error: error.error || `HTTP ${resp.status}` });
+          display({ ok: false, error: error.error || `HTTP ${resp.status}` });
           return;
         }
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
-        renderResults(data);
+        display(data);
       } else {
-        renderResults(runClientFallbackAsk(payload));
+        display(runClientFallbackAsk(payload));
       }
     } catch {
+      if (controller.signal.aborted) return;
       ragState.healthRequest = null;
       ragState.apiAvailable = false;
       updateModeBanner();
-      renderResults(runClientFallbackAsk(payload));
+      display(runClientFallbackAsk(payload));
     } finally {
-      ragState.busy = false;
-      if (submitBtn) submitBtn.disabled = false;
+      if (ragState.request === controller) {
+        ragState.request = null;
+        if (submitBtn) submitBtn.disabled = false;
+      }
     }
   }
 
@@ -471,6 +535,9 @@
     const qInput = byId("rag-question");
     const eraSelect = byId("rag-era-filter");
     const placeInput = byId("rag-place-filter");
+    if (prefill.question || (prefill.eraId !== undefined && eraSelect.value !== prefill.eraId) ||
+        (prefill.placeName !== undefined && placeInput.value !== prefill.placeName)) clearSearch();
+    if (prefill.question) byId("rag-record-filter").value = prefill.recordType || "";
 
     if (eraSelect && prefill.eraId !== undefined) {
       eraSelect.value = prefill.eraId || "";
@@ -499,8 +566,8 @@
 
     const dialog = byId("rag-dialog");
     byId("open-rag-btn")?.addEventListener("click", () => {
-      const currentEra = window.ZhangqiuSpacetimeMap?.getCurrentEraId?.() || "";
-      open({ eraId: currentEra, autoSubmit: false });
+      const currentEra = byId("view-map").hidden ? "" : window.ZhangqiuSpacetimeMap?.getCurrentEraId?.() || "";
+      open({ eraId: currentEra, placeName: "", autoSubmit: false });
     });
 
     byId("close-rag-dialog")?.addEventListener("click", () => dialog?.close());
@@ -513,17 +580,22 @@
       }
     });
 
+    for (const chip of byId("rag-starters").querySelectorAll("[data-q]")) {
+      chip.title = chip.dataset.q;
+      chip.setAttribute("aria-label", chip.dataset.q);
+    }
     byId("rag-starters")?.addEventListener("click", event => {
       const chip = event.target.closest("[data-q]");
       if (!chip) return;
       const q = chip.dataset.q;
+      byId("rag-form").reset();
       const input = byId("rag-question");
       if (input) input.value = q;
-      const placeInput = byId("rag-place-filter");
-      if (placeInput) placeInput.value = "";
-      ask(q, { placeName: "" });
+      ask(q);
     });
 
+    byId("rag-form").addEventListener("input", clearSearch);
+    dialog.addEventListener("close", () => { if (!dialog.open && ragState.request) clearSearch(); });
     byId("rag-form")?.addEventListener("submit", event => {
       event.preventDefault();
       const q = byId("rag-question")?.value || "";
@@ -531,10 +603,32 @@
     });
 
     byId("rag-results")?.addEventListener("click", event => {
+      if (event.target.closest("[data-show-result]")) {
+        dialog.close();
+        return;
+      }
+      if (event.target.closest("[data-reset-filters]")) {
+        const q = byId("rag-question").value;
+        byId("rag-form").reset();
+        byId("rag-question").value = q;
+        ask(q);
+        return;
+      }
+      const tab = event.target.closest("[data-result-view]");
+      if (tab) {
+        for (const b of byId("rag-results").querySelectorAll("[data-result-view]")) {
+          b.setAttribute("aria-pressed", String(b === tab));
+          byId(b.getAttribute("aria-controls")).hidden = b !== tab;
+        }
+        return;
+      }
       const srcBtn = event.target.closest("[data-rag-source]");
       if (srcBtn) {
-        dialog?.close();
-        getApp()?.showSource(srcBtn.dataset.ragSource);
+        const id = srcBtn.dataset.ragSource;
+        const page = Number(srcBtn.dataset.ragPage);
+        const result = ragState.evidences[Number(srcBtn.dataset.excerpt)];
+        if (Number.isSafeInteger(page) && page > 0) getApp()?.showCitation({ source_id: id, physical_page: page, anchor_kind: srcBtn.dataset.figure ? "image" : null }, result);
+        else getApp()?.showSource(id);
         return;
       }
       const storyBtn = event.target.closest("[data-rag-story]");
@@ -552,6 +646,8 @@
   }
 
   window.ZhangqiuRagAssistant = {
+    available: () => ragState.healthRequest || Promise.resolve(false),
+    hasOriginals: () => ragState.apiAvailable && ragState.health?.pdf_sources > 0,
     init,
     onDataLoaded,
     open,

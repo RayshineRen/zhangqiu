@@ -23,15 +23,20 @@
 - 仓库内仅存放网站前后端代码、脱敏后的结构化地理/历史条目索引及授权或合理引用级别的衍生内容。
 
 
-## 本地原型与资料工具
+## 打开 AI 章丘
 
-本轮先实现资料书房、搜索、来源详情及地图/故事入口。公共仓库的数据目录初始为空；用户指定Drive中的真实书目、OCR产物、处理统计和内容草稿保留私有。
+Windows 可双击 [AI-Zhangqiu.cmd](AI-Zhangqiu.cmd)。跨平台在仓库根目录运行以下命令。首次启动需要建立本机书页索引，阅读期间保留服务窗口，用 `Ctrl+C` 结束。
 
 ```bash
-python3 -m http.server 8080 --bind 127.0.0.1 --directory site
+python scripts/serve_local_rag.py --open
 ```
 
-打开 `http://127.0.0.1:8080/` 查看公开空模板。运行 `python scripts/sync_mineru_to_local.py` 将 `ky-4090` MinerU 解析元数据与 `CORPUS_INDEX.md`（或手动导出的开发包）生成本地 gitignored 的 `catalog.local.json` 与 `entries.local.json` 放到 `site/data/`，再打开 `http://127.0.0.1:8080/?local=1` 查看私有来源目录与整理草稿。没有条目时，`entries.local.json` 可使用 `{"schema_version":1,"entries":[]}`。该模式仅在本机回环地址启用；草稿保留待复核标记，上线前另行选择经过授权的公开内容。
+- [时空地图](http://127.0.0.1:8080/?local=1#map)可切换年代、看古今地图、按专题漫游，也可在地点详情估算两地直线距离。
+- [读章丘](http://127.0.0.1:8080/?local=1#stories)可从专题文章返回单书摘记。点击引文查看书目、页码和可用的原页摘录或书影。
+- 本机模式的“问章丘”从已有材料中找证据，分开显示史料、口述与传说。`Ctrl+K` 或 `⌘K` 可跨地图、书房、文章、文保和影像查找。
+- [本机核对线索](http://127.0.0.1:8080/?local=1#checks)列出引文、地名、版本与授权问题。查看或对照不会修改原稿与核验状态。
+
+全新克隆默认显示[公开空模板](http://127.0.0.1:8080/#map)。私有目录仅供回环地址加 `?local=1` 试读。参见[站点使用与本机刷新](site/README.md)及[独立版本构建](docs/LOCAL_READER.md)。
 
 - [协作约定](AGENTS.md)
 - [当前接入与状态约定](docs/WORKFLOW.md)

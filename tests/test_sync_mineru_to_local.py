@@ -68,6 +68,16 @@ class SyncMineruToLocalTests(unittest.TestCase):
         self.assertEqual(catalog["total_physical_pages"], 911)
         self.assertEqual([], validate(catalog, entries))
 
+    def test_logical_pages_are_not_counted_as_pdf_and_incomplete_parse_is_not_done(self):
+        catalog = SYNC_MOD.build_local_catalog({
+            "02-zhangqiu-xianzhi-1992": {"page_count": 12, "parsed_pages": 10},
+            "04-zhangqiu-wenwu-huikao": {"page_count": 7, "engine": "markdown-direct-v1"},
+        })
+        self.assertEqual((12, 7), (catalog["total_physical_pages"], catalog["total_logical_pages"]))
+        sources = {s["source_id"]: s for s in catalog["sources"]}
+        self.assertEqual("queued", sources["ZQ-S001"]["status"])
+        self.assertEqual("logical", sources["ZQ-S003"]["page_kind"])
+
     def test_broken_links_keeps_status_queued(self):
         catalog = SYNC_MOD.build_local_catalog({
             "02-zhangqiu-xianzhi-1992": {

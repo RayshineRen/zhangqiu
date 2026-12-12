@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import io
 import json
 import math
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -31,7 +33,7 @@ DEFAULT_REPORT = ROOT / "data" / "private" / "geo" / "historic_maps" / "georef_r
 
 DEFAULT_LICENSE_NOTE = "明清刻本，底本公版；用户已确认公开授权（2026-12-09），当前仅本地预览，公开时补署名"
 MAX_LONG_EDGE_PX = 2400
-MAX_WEBP_BYTES = int(1.5 * 1024 * 1024)  # 1.5 MiB
+MAX_WEBP_BYTES = 512 * 1024
 MIN_GCPS = 6
 
 
@@ -160,8 +162,9 @@ def fit_affine_lsq(
     }
 
 
-def validate_manifest(payload: Any) -> list[str]:
-    """Validate historic_maps.local.json manifest schema."""
+def validate_manifest(payload: Any, *, public: bool = False) -> list[str]:
+    """Validate shared georeferencing fields and the fixed image namespace."""
+    image_root = "layers" if public else "local"
     errors: list[str] = []
     if not isinstance(payload, dict):
         return ["Manifest root must be a JSON object"]
@@ -191,7 +194,7 @@ def validate_manifest(payload: Any) -> list[str]:
             if key not in item:
                 errors.append(f"{prefix}: missing required key '{key}'")
         mid = item.get("map_id")
-        if not isinstance(mid, str) or not mid.strip():
+        if not isinstance(mid, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", mid):
             errors.append(f"{prefix}: map_id must be a non-empty string")
         elif mid in seen_ids:
             errors.append(f"{prefix}: duplicate map_id '{mid}'")
@@ -199,8 +202,8 @@ def validate_manifest(payload: Any) -> list[str]:
             seen_ids.add(mid)
 
         img = item.get("image")
-        if not isinstance(img, str) or not img.startswith("local/historic_maps/") or not img.endswith(".webp"):
-            errors.append(f"{prefix}: image must be 'local/historic_maps/<id>.webp' (got {img!r})")
+        if img != f"{image_root}/historic_maps/{mid}.webp":
+            errors.append(f"{prefix}: image must be '{image_root}/historic_maps/<id>.webp'")
 
         aff = item.get("affine")
         if (
@@ -215,7 +218,7 @@ def validate_manifest(payload: Any) -> list[str]:
             errors.append(f"{prefix}: gcp_count must be an integer >= {MIN_GCPS}")
 
         rmse = item.get("rmse_km")
-        if not isinstance(rmse, (int, float)) or isinstance(rmse, bool) or rmse < 0:
+        if not isinstance(rmse, (int, float)) or isinstance(rmse, bool) or not math.isfinite(rmse) or rmse < 0:
             errors.append(f"{prefix}: rmse_km must be a non-negative number")
 
         era_year = item.get("era_year")
@@ -237,25 +240,24 @@ def _export_webp(src_path: Path, dst_path: Path, *, max_edge: int = MAX_LONG_EDG
         im_rgb = im.convert("RGB")
         orig_w, orig_h = im_rgb.size
         long_edge = max(orig_w, orig_h)
-        if long_edge > max_edge:
-            scale = max_edge / long_edge
-            out_w = max(1, round(orig_w * scale))
-            out_h = max(1, round(orig_h * scale))
-            im_out = im_rgb.resize((out_w, out_h), Image.Resampling.LANCZOS)
-        else:
-            out_w, out_h = orig_w, orig_h
-            im_out = im_rgb
-
-        dst_path.parent.mkdir(parents=True, exist_ok=True)
-        for q in (82, 74, 66, 58, 50, 42):
-            with tempfile.NamedTemporaryFile(dir=dst_path.parent, suffix=".webp", delete=False) as fp:
-                tmp = Path(fp.name)
-            im_out.save(tmp, format="WEBP", quality=q, method=6)
-            sz = tmp.stat().st_size
-            if sz <= max_bytes or q == 42:
-                tmp.replace(dst_path)
-                return orig_w, orig_h, out_w, out_h, sz
-            tmp.unlink(missing_ok=True)
+        target = min(long_edge, max_edge)
+        while target >= min(long_edge, 640):
+            dimensions = (max(1, round(orig_w * target / long_edge)), max(1, round(orig_h * target / long_edge)))
+            im_out = im_rgb.resize(dimensions, Image.Resampling.LANCZOS) if target < long_edge else im_rgb
+            for quality in (82, 74, 66, 58, 50, 42):
+                buffer = io.BytesIO()
+                im_out.save(buffer, format="WEBP", quality=quality, method=6, exif=b"", xmp=b"")
+                size = buffer.tell()
+                if size <= max_bytes:
+                    dst_path.parent.mkdir(parents=True, exist_ok=True)
+                    with tempfile.NamedTemporaryFile(dir=dst_path.parent, suffix=".webp", delete=False) as fp:
+                        tmp = Path(fp.name)
+                        fp.write(buffer.getbuffer())
+                    tmp.replace(dst_path)
+                    return orig_w, orig_h, *dimensions, size
+                if size > max_bytes * 2.2 and quality <= 66:
+                    break
+            target = int(target * min(0.9, math.sqrt(max_bytes / size) * 0.98))
     raise RuntimeError(f"Failed to export WebP for {src_path}")
 
 
@@ -285,6 +287,8 @@ def build_historic_maps(
     for gcp_file in gcp_files:
         spec = json.loads(gcp_file.read_text(encoding="utf-8"))
         map_id = str(spec["map_id"]).strip()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", map_id):
+            raise ValueError(f"invalid map_id in {gcp_file.name}")
         gcps = spec.get("gcps") or []
         if len(gcps) < MIN_GCPS:
             raise ValueError(f"{gcp_file.name}: requires >= {MIN_GCPS} GCPs (got {len(gcps)})")
@@ -305,6 +309,9 @@ def build_historic_maps(
             out_w = max(1, round(orig_w * scale))
             out_h = max(1, round(orig_h * scale))
             size_bytes = webp_path.stat().st_size if webp_path.is_file() else 0
+            if size_bytes:
+                with Image.open(webp_path) as exported:
+                    out_w, out_h = exported.size
         else:
             orig_w, orig_h, out_w, out_h, size_bytes = _export_webp(src_path, webp_path)
 
@@ -362,6 +369,9 @@ def build_historic_maps(
             "license_note": spec.get("license_note") or DEFAULT_LICENSE_NOTE,
             "orientation_note": spec.get("orientation_note") or "",
         }
+        if checkpoint_eval:
+            entry["check_rmse_km"] = checkpoint_eval["rmse_km"]
+            entry["check_count"] = checkpoint_eval["count"]
         manifest_entries.append(entry)
         report_items.append(
             {

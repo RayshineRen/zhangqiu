@@ -16,11 +16,20 @@ const DEFAULT_ERAS = [
   seat_label: "见治所图层", headline: "断代说明暂未加载。"
 }));
 
-const state = { catalog: null, entries: [], eras: [...DEFAULT_ERAS], category: "全部资料", query: "", view: "sources", dataLoaded: false, activeStoryAssets: [], lightboxGallery: [], lightboxIndex: 0 };
-const views = new Set(["sources", "map", "stories", "about"]);
+const state = {
+  catalog: null, sources: new Map(), records: new Map(), notes: new Map(), entries: [], essays: [], photos: [],
+  eras: [...DEFAULT_ERAS], category: "全部资料", query: "", view: "map", dataLoaded: false,
+  scope: "essays", topic: "全部", pageSize: 24, lightboxGallery: [], lightboxIndex: 0
+};
+const views = new Set(["map", "sources", "stories", "read", "photos", "shelf", "about"]);
+const room = window.ZhangqiuRoom;
+const { pageLabel, validEntries } = window.ZhangqiuCollection;
+const readerUrl = id => "#read?id=" + encodeURIComponent(id);
 const localRequested = new URLSearchParams(location.search).get("local") === "1";
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const localMode = localRequested && loopbackHosts.has(location.hostname.toLowerCase());
+if (localMode) views.add("checks");
+document.body.toggleAttribute("data-local", localMode);
 const catalogPath = localMode ? "data/catalog.local.json" : "data/catalog.json";
 const entriesPath = localMode ? "data/entries.local.json" : "data/entries.json";
 const statusNames = { queued: "待解析", processing: "解析中", done: "解析完成", needs_ocr: "待文字识别", needs_review: "待检查", failed: "解析待重试" };
@@ -33,18 +42,12 @@ const byId = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const countLabel = value => Number.isFinite(value) ? value.toLocaleString("zh-CN") : "待统计";
 const safeUrl = value => { try { const u = new URL(value); return ["http:", "https:"].includes(u.protocol) ? u.href : null; } catch { return null; } };
-const safeAssetPath = value => {
-  if (typeof value !== "string") return null;
-  const norm = value.trim().replace(/\\/g, "/");
-  if (!norm.startsWith("assets/") || norm.includes("..") || norm.includes(":") || norm.startsWith("//")) return null;
-  return norm;
-};
-const approvedAssets = entry => {
-  if (!entry || !Array.isArray(entry.assets)) return [];
-  return entry.assets
-    .filter(asset => asset && typeof asset === "object" && asset.public_status === "approved" && safeAssetPath(asset.path))
-    .map(asset => ({ ...asset, path: safeAssetPath(asset.path) }));
-};
+const safeAssetPath = value => typeof value === "string" && /^assets\/photos\/ZQ-IMG-\d{4,}\.webp$/.test(value) ? value : null;
+const isReadyPhoto = asset => asset?.public_status === "approved" && safeAssetPath(asset.path) &&
+  asset.path === `assets/photos/${asset.asset_id}.webp` && /^[a-f0-9]{64}$/.test(asset.sha256) &&
+  typeof asset.attribution === "string" && asset.attribution.trim() &&
+  typeof asset.license === "string" && asset.license.trim() && !/^GFDL\b/i.test(asset.license.trim());
+const approvedAssets = entry => Array.isArray(entry?.assets) ? entry.assets.filter(isReadyPhoto) : [];
 
 function renderPhotoLightboxFrame() {
   const asset = state.lightboxGallery[state.lightboxIndex];
@@ -58,7 +61,7 @@ function renderPhotoLightboxFrame() {
   const placeText = asset.place_name || "章丘";
   byId("photo-lightbox-eyebrow").textContent = `${timeText} · ${placeText}`;
   const licEl = byId("photo-lightbox-license");
-  licEl.textContent = asset.license || "CC BY 4.0";
+  licEl.textContent = asset.license;
   licEl.hidden = !licEl.textContent;
   byId("photo-lightbox-title").textContent = asset.title || "章丘实景与老照片";
   const descEl = byId("photo-lightbox-desc");
@@ -73,14 +76,21 @@ function renderPhotoLightboxFrame() {
   const storyBtn = byId("photo-lightbox-story-btn");
   const footerEl = byId("photo-lightbox-footer");
   const showNav = total > 1;
-  const showStoryBtn = Boolean(asset._sourceEntryId && !byId("story-dialog")?.open);
+  const showStoryBtn = Boolean(asset._sourceEntryId && location.hash !== readerUrl(asset._sourceEntryId));
+  const mapLink = byId("photo-on-map");
+  const canLocate = asset.place_id && state.entries.some(e => e.places?.some(p => p.place_id === asset.place_id && isMapPlace(p)));
+  mapLink.hidden = !canLocate;
+  if (canLocate) mapLink.href = `#map?place=${encodeURIComponent(asset.place_id)}`;
   if (navEl) navEl.hidden = !showNav;
   if (counterEl && showNav) counterEl.textContent = `${state.lightboxIndex + 1} / ${total}`;
   if (storyBtn) {
     storyBtn.hidden = !showStoryBtn;
     storyBtn.dataset.jumpLightboxStory = showStoryBtn ? asset._sourceEntryId : "";
   }
-  if (footerEl) footerEl.hidden = !showNav && !showStoryBtn;
+  if (footerEl) footerEl.hidden = !showNav && !showStoryBtn && !canLocate;
+  window.ZhangqiuPhotoViewer.reset();
+  document.querySelector(".photo-lightbox-details").scrollTop = 0;
+  if (state.view === "photos") room.syncPhotosHash(asset.asset_id);
   return true;
 }
 
@@ -95,7 +105,7 @@ function openPhotoLightbox(asset, options = {}) {
   const dialog = byId("photo-lightbox");
   if (!dialog || !asset) return;
   const rawGallery = Array.isArray(options.gallery) && options.gallery.length ? options.gallery : [asset];
-  const validGallery = rawGallery.filter(item => item && safeAssetPath(item.path));
+  const validGallery = rawGallery.filter(isReadyPhoto);
   if (!validGallery.length) return;
   const idx = Number.isInteger(options.index) && options.index >= 0 && options.index < validGallery.length ? options.index : 0;
   state.lightboxGallery = validGallery;
@@ -150,12 +160,12 @@ function parseHash() {
   const qIndex = raw.indexOf("?");
   const viewRaw = qIndex >= 0 ? raw.slice(0, qIndex) : raw;
   const queryRaw = qIndex >= 0 ? raw.slice(qIndex + 1) : "";
-  const view = views.has(viewRaw) ? viewRaw : "sources";
+  const view = views.has(viewRaw) ? viewRaw : "map";
   return { view, params: new URLSearchParams(queryRaw) };
 }
 
 function updateHash(view, paramsObj = {}, replace = true) {
-  const safeView = views.has(view) ? view : "sources";
+  const safeView = views.has(view) ? view : "map";
   const sp = new URLSearchParams();
   Object.entries(paramsObj || {}).forEach(([k, v]) => {
     if (v !== undefined && v !== null && String(v).trim() !== "") {
@@ -166,7 +176,7 @@ function updateHash(view, paramsObj = {}, replace = true) {
   const nextHash = `#${safeView}${qs ? `?${qs}` : ""}`;
   if (location.hash === nextHash) return;
   if (replace && history.replaceState) {
-    history.replaceState(null, "", `${location.pathname}${location.search}${nextHash}`);
+    history.replaceState(history.state, "", `${location.pathname}${location.search}${nextHash}`);
   } else {
     location.hash = nextHash;
   }
@@ -181,7 +191,11 @@ function isLocalDraft(entry) {
 }
 
 function visibleStoryEntries() {
-  return state.entries.filter(entry => isLocalDraft(entry) || (entry.status === "published" && entry.verification_status === "reviewed" && Array.isArray(entry.citations) && entry.citations.length > 0));
+  return state.entries;
+}
+
+function storyCollection() {
+  return state.scope === "essays" && state.essays.length ? state.essays : state.entries;
 }
 
 function statusChip(status) {
@@ -190,7 +204,7 @@ function statusChip(status) {
 }
 
 function recordTypeBadge(recordType) {
-  const meta = recordTypeMeta[recordType] || recordTypeMeta.historical_record;
+  const meta = Object.hasOwn(recordTypeMeta, recordType) ? recordTypeMeta[recordType] : recordTypeMeta.historical_record;
   return `<span class="record-badge ${meta.cls}">${meta.label}</span>`;
 }
 
@@ -226,7 +240,7 @@ function populateStorySourceOptions() {
   if (!select || !state.catalog) return;
   const current = select.value || "all";
   const counts = new Map();
-  visibleStoryEntries().forEach(entry => {
+  storyCollection().forEach(entry => {
     const sids = new Set((entry.citations || []).map(c => c.source_id).filter(Boolean));
     sids.forEach(sid => counts.set(sid, (counts.get(sid) || 0) + 1));
   });
@@ -250,7 +264,8 @@ function historicalRange(start, end) {
 
 function isMapPlace(place) {
   const coords = place?.coordinates;
-  return Boolean(place?.place_id && place.name && place.crs === "WGS84" && Array.isArray(coords) &&
+  return Boolean(typeof place?.place_id === "string" && place.place_id && typeof place.name === "string" && place.name &&
+    place.crs === "WGS84" && Array.isArray(coords) &&
     coords.length === 2 && coords.every(Number.isFinite) && Math.abs(coords[0]) <= 180 && Math.abs(coords[1]) <= 90);
 }
 
@@ -275,89 +290,120 @@ async function loadOptionalEras() {
 }
 
 async function loadData() {
+  byId("mode-label").textContent = localMode ? "本机读取中" : "读取中";
   byId("load-error").hidden = true;
-  byId("mode-label").textContent = localMode ? "本地资料预览" : "通用站点模板";
+  byId("supplement-error").hidden = true;
+  function reportFault(message) {
+    const box = byId("supplement-error");
+    box.hidden = false;
+    box.textContent = message;
+  }
   try {
-    const [catalogResponse, entriesResponse] = await Promise.all([
+    const [response, entries, essays] = await Promise.all([
       fetch(catalogPath, { cache: "no-store", redirect: "error", mode: "same-origin" }),
-      fetch(entriesPath, { cache: "no-store", redirect: "error", mode: "same-origin" }),
+      window.ZhangqiuCollection.load(entriesPath),
+      localMode ? window.ZhangqiuCollection.load("local/reading/entries.json", true).catch(() => {
+        reportFault("专题分片未能完整加载。书目和单书摘记仍可用。");
+        return [];
+      }) : [],
       loadOptionalEras()
     ]);
-    if (!catalogResponse.ok || !entriesResponse.ok) throw new Error("Data response failed");
-    const catalog = await catalogResponse.json();
-    const content = await entriesResponse.json();
-    if (!Array.isArray(catalog.sources) || !Array.isArray(content.entries)) throw new Error("Invalid data structure");
-    if (catalog.sources.some(source => !source.source_id || !source.title)) throw new Error("Invalid source catalog");
-    state.catalog = catalog;
-    const sourceById = new Map(catalog.sources.map(source => [source.source_id, source]));
-    state.entries = content.entries.filter(entry => entry &&
-      ((entry.start_year == null && entry.end_year == null) || historicalRange(entry.start_year, entry.end_year)) &&
-      Array.isArray(entry.citations) &&
-      entry.citations.length && entry.citations.every(c => {
-        const source = sourceById.get(c?.source_id);
-        const page = c?.physical_page ?? c?.pdf_page;
-        return source && Number.isSafeInteger(page) && page > 0 && (source.page_count == null || page <= source.page_count) &&
-          !(source.excluded_from_knowledge_pages || []).includes(page);
-      }));
-    state.dataLoaded = true;
-
-    renderStats();
-    renderCategories();
-    renderSources();
-    populateStoryPeriodOptions();
-    populateStorySourceOptions();
-    applyRouteFiltersFromHash();
-    renderStories();
-
-    window.ZhangqiuSpacetimeMap?.onDataLoaded?.();
-    window.ZhangqiuRagAssistant?.onDataLoaded?.();
-
-    const { view, params } = parseHash();
-    if (view === "map") {
-      window.ZhangqiuSpacetimeMap?.applyRouteParams?.(params);
+    if (!response.ok) throw new Error("书目请求失败");
+    const catalog = await response.json();
+    if (!Array.isArray(catalog.sources) || catalog.sources.some(s => !s?.source_id || !s.title)) {
+      throw new Error("书目格式错误");
     }
+    const sources = new Map(catalog.sources.map(s => [s.source_id, s]));
+    if (sources.size !== catalog.sources.length) throw new Error("书目编号重复");
+    state.catalog = catalog;
+    state.sources = sources;
+    state.entries = validEntries(entries, sources, localMode);
+    state.essays = validEntries(essays, sources, localMode);
+    state.notes = await window.ZhangqiuCollection.loadNotes(state.essays).catch(() => {
+      reportFault("校勘分片未能完整加载。下次刷新页面时将重新尝试。");
+      return new Map();
+    });
+    const all = [...state.entries, ...state.essays];
+    state.records = new Map(all.map(e => [e.entry_id, e]));
+    if (state.records.size !== all.length) throw new Error("书证与文章编号冲突");
+    state.dataLoaded = true;
+    room.prepare();
+    byId("open-lookup").disabled = false;
+    byId("reading-switch").hidden = !state.essays.length;
+    byId("open-checks").hidden = !localMode || !state.essays.length;
+    byId("mode-label").textContent = localMode ? "本机试读 · 待核" : state.entries.length ? "公开版" : "地图版";
+    byId("stat-sources").textContent = sources.size;
+    byId("stat-parsed").textContent = catalog.sources.filter(s => s.status === "done").length;
+    byId("stat-entries").textContent = readableEntries().length;
+    const countPages = kind => catalog.sources.filter(s => pageLabel(s) === kind).reduce((n, s) => n + (s.page_count || 0), 0);
+    byId("batch-label").textContent = sources.size ? [
+      countPages("PDF 物理页") ? `${countLabel(countPages("PDF 物理页"))} 个 PDF 物理页` : "",
+      countPages("汇编逻辑页") ? `${countLabel(countPages("汇编逻辑页"))} 个汇编逻辑页` : ""
+    ].filter(Boolean).join("  ·  ") : "从书目开始，循页码读章丘。";
+    byId("catalog-count").textContent = sources.size;
+    populateStoryPeriodOptions();
+    window.ZhangqiuSpacetimeMap.onDataLoaded();
+    window.ZhangqiuRagAssistant.onDataLoaded();
+    route({ keepDialogs: true });
   } catch (error) {
+    state.dataLoaded = false;
+    byId("mode-label").textContent = "加载未完成";
+    byId("check-explain").textContent = "本机资料尚未加载完成，暂时无法统计核对线索。";
+    byId("open-lookup").disabled = true;
     byId("load-error").hidden = false;
-    byId("load-error-message").textContent = localMode ? "本地资料模式尚未找到有效数据。请检查 data/catalog.local.json 与 data/entries.local.json，并通过仅绑定本机的 HTTP 服务打开。" : "请通过 HTTP 服务打开本站，或检查公共目录与条目文件是否有效。";
+    byId("load-error-message").textContent = localMode ?
+      "本机资料未完整加载。请检查书目、摘记与阅读分片。" : "资料未完整加载，请刷新页面或稍后再试。";
     byId("result-count").textContent = "加载未完成";
+    console.error("无法载入资料", error);
   }
 }
 
-function renderStats() {
-  const sources = state.catalog.sources;
-  byId("stat-sources").textContent = sources.length;
-  byId("stat-parsed").textContent = sources.filter(source => source.status === "done").length;
-  byId("stat-entries").textContent = readableEntries().length;
-  byId("catalog-count").textContent = String(sources.length).padStart(2, "0");
-  const doneCount = sources.filter(source => source.status === "done").length;
-  byId("batch-label").textContent = !sources.length ? "通用模板 · 等待导入" : doneCount === sources.length ? "资料目录 · 解析完成" : "资料目录 · 处理中";
-}
-
 function renderCategories() {
-  const categories = ["全部资料", ...new Set(state.catalog.sources.map(source => source.category || "其他资料"))];
-  byId("category-filters").innerHTML = categories.map(category => `<button type="button" data-category="${esc(category)}" class="${state.category === category ? "active" : ""}" aria-pressed="${state.category === category}">${esc(category)}</button>`).join("");
+  const counts = new Map();
+  for (const source of state.catalog.sources) {
+    const name = source.category || "其他资料";
+    counts.set(name, (counts.get(name) || 0) + 1);
+  }
+  const categories = [["全部资料", state.sources.size], ...[...counts].sort((a, b) => b[1] - a[1])];
+  byId("category-filters").innerHTML = categories.map(([name, count]) =>
+    `<button type="button" data-category="${esc(name)}" aria-pressed="${name === state.category}">${esc(name)} <small>${count}</small></button>`
+  ).join("");
 }
 
 function renderSources() {
   if (!state.catalog) return;
-  const query = state.query.trim().toLocaleLowerCase("zh-CN");
-  const sources = state.catalog.sources.filter(source => {
-    const searchable = [source.title, source.subtitle, source.category, source.source_id, ...(source.suggested_topics || [])].join(" ").toLocaleLowerCase("zh-CN");
-    return (state.category === "全部资料" || source.category === state.category) && (!query || searchable.includes(query));
+  const q = state.query.trim().toLowerCase();
+  const sources = state.catalog.sources.filter(s => {
+    const searchable = [s.title, s.short_title, s.author_or_editor, s.publisher, s.publication_year, s.subtitle, s.category,
+      s.source_id, ...(s.suggested_topics || [])].join(" ").toLowerCase();
+    return (state.category === "全部资料" || s.category === state.category) && (!q || searchable.includes(q));
   });
-  byId("result-count").textContent = `${sources.length} 本资料`;
-  const catalogEmpty = state.catalog.sources.length === 0;
-  byId("catalog-import").hidden = !catalogEmpty;
-  byId("source-empty").hidden = catalogEmpty || sources.length !== 0;
-  byId("catalog-note").hidden = catalogEmpty;
-  byId("source-search").disabled = catalogEmpty;
-  if (catalogEmpty) {
-    byId("catalog-import-message").textContent = localMode ? "本地目录已加载，但还没有资料条目。按照导入说明补充目录后，重新加载页面。" : "公开模板不包含私人资料。将目录保存为 data/catalog.local.json，再在本机通过 ?local=1 打开资料模式。";
+  const order = byId("source-order").value;
+  if (order === "title") sources.sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+  if (["old", "new"].includes(order)) {
+    const factor = order === "old" ? 1 : -1;
+    sources.sort((a, b) => (factor * a.publication_year || Infinity) - (factor * b.publication_year || Infinity));
+  }
+  byId("result-count").textContent = `${sources.length} 份资料`;
+  const empty = !state.sources.size;
+  byId("catalog-import").hidden = !empty;
+  byId("source-empty").hidden = empty || sources.length !== 0;
+  byId("catalog-note").hidden = empty;
+  byId("source-search").disabled = empty;
+  if (empty) {
+    byId("catalog-import-message").textContent = localMode ? "本机尚未导入书目。" : "首批书目核对中，先沿山河看一看章丘。";
     byId("local-mode-link").hidden = !loopbackHosts.has(location.hostname.toLowerCase()) || localMode;
   }
-  byId("source-grid").innerHTML = sources.map(source => {
-    const index = state.catalog.sources.findIndex(item => item.source_id === source.source_id) + 1;
-    return `<article class="source-card"><div class="source-card-top"><div class="source-card-kicker"><span>${esc(source.category || "其他资料")} / 资料来源</span><span class="card-index">${String(index).padStart(2, "0")}</span></div><h3>${esc(source.short_title || source.title)}</h3><p class="source-card-subtitle">${esc(source.subtitle || "")}</p></div><div class="source-card-body"><p class="direction-label">拟整理方向</p><p class="source-card-description">${esc(source.description || "具体内容待阅读核对。")}</p><div class="card-tags">${(source.suggested_topics || []).map(topic => `<span>${esc(topic)}</span>`).join("")}</div><div class="source-card-footer">${statusChip(source.status)}<button class="source-detail-button" type="button" data-source="${esc(source.source_id)}" aria-label="查看${esc(source.title)}的来源详情">来源详情<span aria-hidden="true">↗</span></button></div></div></article>`;
+  byId("source-grid").innerHTML = sources.map(s => {
+    const idx = state.catalog.sources.indexOf(s);
+    const year = s.publication_year ? s.publication_year + " 年" : "年代待考";
+    return `<button type="button" class="source-card" data-source="${esc(s.source_id)}" aria-label="查看${esc(s.title)}">
+      <span class="binding tone-${idx % 5}"><span>${esc((s.short_title || s.title).slice(0, 9))}</span></span>
+      <span class="source-info">
+        <small>${esc(s.category)}　·　${esc(s.source_id)}</small><strong>${esc(s.short_title || s.title)}</strong>
+        <span class="source-sub">${esc(s.subtitle || s.author_or_editor || s.description || "")}</span>
+        <span class="source-details">${esc(year)} · ${countLabel(s.page_count)} ${pageLabel(s)} <i>↗</i></span>
+      </span></button>`;
   }).join("");
 }
 
@@ -375,10 +421,23 @@ function showSource(sourceId) {
     ["编著者", source.author_or_editor]
   ].filter(([, value]) => value).map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("");
   const evidence = Array.isArray(source.bibliographic_evidence) ? source.bibliographic_evidence : source.bibliographic_evidence ? [source.bibliographic_evidence] : [];
-  const bibliographyEvidence = evidence.map(item => typeof item === "string" ? item : [item.field, item.pdf_page ? `PDF 物理第 ${item.pdf_page} 页` : "", item.note].filter(Boolean).join(" · ")).filter(Boolean);
-  const relatedCount = visibleStoryEntries().filter(entry => (entry.citations || []).some(c => c.source_id === source.source_id)).length;
-  const jumpButton = relatedCount ? `<div class="source-story-jump"><button class="primary-button" type="button" data-jump-source="${esc(source.source_id)}">阅读本书整理的 ${relatedCount} 条知识卡 <span>↗</span></button></div>` : "";
-  byId("dialog-body").innerHTML = `<p class="eyebrow">SOURCE NOTES · ${esc(source.category)}</p><h2 id="detail-title">${esc(source.title)}</h2><p class="detail-subtitle">${esc(source.subtitle || "")}</p><dl class="detail-meta"><div><dt>资料处理进度</dt><dd>${statusChip(source.status)}</dd></div><div><dt>内容核验</dt><dd>待逐条复核</dd></div><div><dt>PDF 物理页数</dt><dd>${countLabel(source.page_count)}</dd></div><div><dt>提取图像数</dt><dd>${countLabel(source.images_count)}</dd></div><div><dt>出版年份</dt><dd>${year}</dd></div><div><dt>已整理卡片</dt><dd>${relatedCount ? `${relatedCount} 条` : "待整理"}</dd></div>${bibliographyRows}</dl>${jumpButton}${bibliographyEvidence.length ? `<h3>书目信息的核对依据</h3><ul class="citation-list">${bibliographyEvidence.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}<h3>计划从这份资料读到什么</h3><p class="detail-copy">${esc(source.description || "具体主题待阅读核对。")}</p><div class="card-tags">${(source.suggested_topics || []).map(topic => `<span>${esc(topic)}</span>`).join("")}</div><p class="detail-warning">“解析完成”只表示已产出文字、图片与页码对应关系。OCR 可能有误，具体历史信息仍需核对。本站当前仅展示来源目录，不提供整本扫描件或识别全文。</p><small class="detail-id">来源编号 ${esc(source.source_id)}</small>`;
+  const bibliographyEvidence = evidence.map(item => typeof item === "string" ? item : [item.field, item.pdf_page ? pageLabel(source, item.pdf_page) : "", item.note].filter(Boolean).join(" · ")).filter(Boolean);
+  const cited = e => e.citations.some(c => c.source_id === sourceId);
+  const jumps = [["essays", state.essays, "专题文章"], ["cards", state.entries, localMode ? "单书摘记" : "文章"]]
+    .map(([scope, list, label]) => {
+      const count = list.filter(cited).length;
+      return count ? `<button type="button" class="secondary-button" data-jump-source="${esc(sourceId)}" data-scope="${scope}">${label} · ${count} 篇 ↗</button>` : "";
+    }).join("");
+  byId("dialog-body").innerHTML = `<p class="eyebrow">${esc(source.category)}　·　${esc(source.source_id)}</p>
+    <h2 id="detail-title">${esc(source.title)}</h2><p class="detail-subtitle">${esc(source.subtitle || "")}</p>
+    <dl class="detail-meta"><div><dt>解析状态</dt><dd>${statusChip(source.status)}</dd></div>
+    <div><dt>内容核验</dt><dd>${source.verification_status === "reviewed" ? "已核验" : "待逐条复核"}</dd></div>
+    <div><dt>${pageLabel(source)}数</dt><dd>${countLabel(source.page_count)}</dd></div>
+    <div><dt>出版年份</dt><dd>${year}</dd></div>${bibliographyRows}</dl>
+    <p class="detail-copy">${esc(source.description || "")}</p>
+    ${bibliographyEvidence.length ? `<h3>书目核对依据</h3><ul>${bibliographyEvidence.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}
+    <div class="evidence-actions">${jumps}</div>
+    <p class="mode-note">解析完成仅表示已处理资料。历史信息还需核对，书房不提供整本扫描件或识别全文。</p>`;
   const dialog = byId("source-dialog");
   if (!dialog.open) dialog.showModal();
 }
@@ -400,263 +459,315 @@ function matchesStoryPeriod(entry, period) {
 }
 
 function renderStories() {
-  const query = byId("story-search").value.trim().toLowerCase();
+  const query = window.ZhangqiuLookup.fold(byId("story-search").value.trim());
   const period = byId("story-period").value;
-  const recordFilter = byId("story-record-type")?.value || "all";
-  const sourceFilter = byId("story-source")?.value || "all";
-  const onlyPhotosEl = byId("story-only-photos");
-  const onlyPhotos = Boolean(onlyPhotosEl?.checked);
-  const visible = visibleStoryEntries();
-  const controlsEl = document.querySelector("#view-stories .story-controls");
-  if (controlsEl) controlsEl.hidden = visible.length === 0;
-  const totalWithPhotos = visible.filter(e => approvedAssets(e).length > 0).length;
-  const photosWrap = byId("story-photos-filter-wrap");
-  if (photosWrap) {
-    photosWrap.hidden = totalWithPhotos === 0;
-    const labelEl = byId("story-photos-filter-label");
-    if (labelEl) labelEl.textContent = `仅看含实景图（${totalWithPhotos}）`;
-  }
+  const source = byId("story-source").value;
+  const record = byId("story-record-type").value;
+  const visible = storyCollection();
+  document.querySelector("#view-stories .story-controls").hidden = !visible.length;
   byId("story-mode-notice").hidden = !localMode;
-  const entries = visible.filter(entry => {
-    const text = [entry.title, entry.summary, entry.type, ...(entry.tags || []), ...(entry.place_names || []), ...(entry.canonical_places || []), ...(entry.search_aliases || [])].join(" ").toLowerCase();
-    const matchesPeriod = matchesStoryPeriod(entry, period);
-    const matchesRecord = recordFilter === "all" || (entry.record_type || "historical_record") === recordFilter;
-    const matchesSource = sourceFilter === "all" || (entry.citations || []).some(c => c.source_id === sourceFilter);
-    const matchesPhoto = !onlyPhotos || approvedAssets(entry).length > 0;
-    return matchesPeriod && matchesRecord && matchesSource && matchesPhoto && (!query || text.includes(query));
-  });
-  const countEl = byId("story-result-count");
-  if (countEl) countEl.textContent = visible.length ? `显示 ${entries.length} / ${visible.length} 条` : "";
-  byId("story-empty").hidden = entries.length > 0;
-  byId("story-list").innerHTML = entries.map(entry => {
-    const photoCount = approvedAssets(entry).length;
-    const photoBadge = photoCount ? `<span class="photo-count-badge">实景图 · ${photoCount}</span>` : "";
-    return `<article class="story-card"><div class="badge-row">${recordTypeBadge(entry.record_type)}${collationBadge(entry)}${photoBadge}${isLocalDraft(entry) ? `<span class="draft-badge">整理草稿 · 待复核</span>` : ""}</div><p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h3>${esc(entry.title)}</h3><p>${esc(entry.summary)}</p><button class="text-button" type="button" data-story="${esc(entry.entry_id)}">${isLocalDraft(entry) ? "阅读草稿与出处" : "阅读故事与出处"} ↗</button></article>`;
-  }).join("");
-  if (!entries.length && visible.length) {
-    byId("story-empty").querySelector("h2").textContent = "这个范围内，暂时没有故事。";
-    byId("story-empty").querySelector("p:not(.eyebrow)").textContent = "调整关键词或时间范围，再试一次。";
-  } else if (!entries.length) {
-    byId("story-empty").querySelector("h2").innerHTML = "故事尚在书页间，<br>这里等待下一篇。";
-    byId("story-empty").querySelector("p:not(.eyebrow)").textContent = localMode ? "本地条目目录尚为空。补充有出处的整理草稿后，可以在这里阅读和复核。" : "当前没有已发布的故事。经过复核、有明确来源的内容，将在这里与读者相见。";
+  const photos = visible.filter(e => approvedAssets(e).length).length;
+  byId("story-photos-filter-wrap").hidden = !photos;
+  byId("story-photos-filter-label").textContent = `含图 ${photos}`;
+  const onlyPhotos = byId("story-only-photos").checked;
+  function matchesFilters(e) {
+    if (!matchesStoryPeriod(e, period) || (source !== "all" && !e.citations.some(c => c.source_id === source)) ||
+        (record !== "all" && e.record_type !== record) || (onlyPhotos && !approvedAssets(e).length)) return false;
+    if (!query) return true;
+    return window.ZhangqiuLookup.fold([e.title, e.summary, e.type, e.body, ...(e.place_names || []),
+      ...(e.canonical_places || []), ...(e.search_aliases || [])].join(" ")).includes(query);
+  }
+  const matches = visible.filter(matchesFilters);
+  const entries = matches.filter(room.groups[state.topic]);
+  byId("story-topics").innerHTML = visible.length ? room.groupButtons(room.groups, matches, state.topic) : "";
+  byId("story-list").innerHTML = entries.slice(0, state.pageSize).map(room.card).join("");
+  byId("more-stories").hidden = entries.length <= state.pageSize;
+  byId("more-stories").textContent = `继续阅读 · 还有 ${Math.max(entries.length - state.pageSize, 0)} 篇`;
+  byId("story-result-count").textContent = visible.length ? `${entries.length} / ${visible.length} 篇` : "";
+  const empty = byId("story-empty");
+  empty.hidden = Boolean(entries.length);
+  empty.querySelector("h2").textContent = visible.length ? "没有匹配的文章" : "故事正在核对中";
+  empty.querySelector("p").textContent = visible.length ? "试试缩短关键词，或重置筛选。" : "从地图上的古城、泉水和关隘开始读章丘。";
+  const more = !entries.length && state.essays.length && state.scope === "essays" ?
+    state.entries.filter(matchesFilters).length : 0;
+  const next = empty.querySelector("a");
+  if (more) {
+    const params = new URLSearchParams({ ...storyFilters(), scope: "cards" });
+    empty.querySelector("p").textContent = "单书摘记里还有相关材料，可以按原书出处继续读。";
+    next.href = "#stories?" + params;
+    next.textContent = `看 ${more} 条单书摘记 →`;
+  } else {
+    next.href = "#map";
+    next.textContent = "回到时空地图 →";
+  }
+  for (const button of byId("reading-switch").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.scope === state.scope));
   }
 }
 
-function showStory(entryId) {
-  const entry = visibleStoryEntries().find(item => item.entry_id === entryId);
-  if (!entry) return;
-  const draft = isLocalDraft(entry);
-  const citations = entry.citations.map(citation => {
-    const source = state.catalog?.sources.find(item => item.source_id === citation.source_id);
-    const url = safeUrl(citation.public_url);
-    const physicalPage = citation.physical_page ?? citation.pdf_page;
-    const label = `${source?.title || citation.source_id || "来源"}${physicalPage ? ` · PDF 物理第 ${physicalPage} 页` : ""}${citation.printed_page ? ` · 印刷页 ${citation.printed_page}` : ""}${citation.section ? ` · ${citation.section}` : ""}`;
-    return `<li>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>` : esc(label)}</li>`;
-  }).join("");
-  const uncertainties = Array.isArray(entry.uncertainties) ? entry.uncertainties : [];
-  const collationNotes = Array.isArray(entry.collation_notes) ? entry.collation_notes : [];
-  const collationBlock = collationNotes.length ? `<h3>跨卷校勘与互证提示</h3><ul class="citation-list">${collationNotes.map(note => `<li><strong>${esc(note.id)}（${esc(note.principle)}）</strong>：${esc(note.topic)}${note.warning ? `<br><small>${esc(note.warning)}</small>` : ""}</li>`).join("")}</ul>` : "";
-
-  const geoPlaces = (entry.places || []).filter(p => isMapPlace(p) && (localMode || p.verification_status === "reviewed"));
-  let placesLine = "";
-  if (geoPlaces.length) {
-    placesLine = `<div class="card-tags">${geoPlaces.map(p => `<button type="button" class="place-jump-chip" data-jump-place="${esc(p.place_id)}">📍 ${esc(p.name)} ↗</button>`).join("")}</div>`;
-  } else if (Array.isArray(entry.place_names) && entry.place_names.length) {
-    placesLine = `<div class="card-tags">${entry.place_names.map(p => `<span>📍 ${esc(p)}</span>`).join("")}</div>`;
-  }
-
-  const photos = approvedAssets(entry);
-  state.activeStoryAssets = photos;
-  const photosBlock = photos.length
-    ? `<section class="story-photo-gallery" aria-label="实景与老照片"><h3>实景与老照片（${photos.length}）</h3><div class="story-photo-grid">${photos.map((photo, idx) => {
-        const pTime = photo.time_label || (Number.isFinite(photo.captured_year) ? `${photo.captured_year}年` : "");
-        const pMeta = [pTime, photo.license].filter(Boolean).join(" · ");
-        return `<figure class="story-photo-card"><button type="button" class="story-photo-trigger" data-open-photo-idx="${idx}" aria-label="放大查看 ${esc(photo.title || photo.asset_id || "照片")}"><img src="${esc(photo.path)}" alt="${esc(photo.title || photo.caption || "章丘实景照片")}" loading="lazy"></button><figcaption><strong>${esc(photo.title || photo.asset_id || "实景照片")}</strong>${photo.caption && photo.caption !== photo.title ? `<p>${esc(photo.caption)}</p>` : ""}<small>${esc(pMeta)}${photo.attribution ? `${pMeta ? " · " : ""}${esc(photo.attribution)}` : ""}</small></figcaption></figure>`;
-      }).join("")}</div></section>`
-    : "";
-
-  const actionBar = `<div class="story-action-bar"><button type="button" class="secondary-button" data-copy-story-link="${esc(entry.entry_id)}">复制本条链接</button><button type="button" class="secondary-button" data-copy-story-summary="${esc(entry.entry_id)}">复制带出处摘要</button><button type="button" class="primary-button" style="margin-top:0;min-height:36px;padding:7px 14px;gap:8px;" data-share-story="${esc(entry.entry_id)}">生成分享卡片 <span>↗</span></button></div>`;
-
-  byId("story-dialog-body").innerHTML = `<div class="badge-row">${recordTypeBadge(entry.record_type)}${collationBadge(entry)}${draft ? `<span class="draft-badge">整理草稿 · 待复核</span>` : ""}</div><p class="eyebrow">${esc(entry.type || "地方故事")} · ${esc(entry.time_label || "年代待考")}</p><h2 id="story-detail-title">${esc(entry.title)}</h2>${placesLine}${draft ? `<p class="detail-warning">仅供本地阅读与整理。来源抽样检查不等于内容已完整复核，这条草稿尚未发布。</p>` : ""}<div class="detail-story-body">${esc(entry.body || entry.summary || "")}</div>${photosBlock}${actionBar}<h3>资料出处</h3><ul class="citation-list">${citations}</ul>${collationBlock}${uncertainties.length ? `<h3>仍需复核的地方</h3><ul class="citation-list">${uncertainties.map(item => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}<small class="detail-id">条目编号 ${esc(entry.entry_id)}</small>`;
-  const dialog = byId("story-dialog");
-  if (!dialog.open) dialog.showModal();
-}
-
-function applyRouteFiltersFromHash() {
-  const { view, params } = parseHash();
-  if (view === "stories") {
-    const q = params.get("q");
-    const era = params.get("era");
-    const source = params.get("source");
-    const record = params.get("record");
-    const photosOnly = params.get("photos");
-    const story = params.get("story");
-    byId("story-search").value = q || "";
-    const period = ["ancient", "imperial", "modern", "unknown"].includes(era) ? era : `era:${(era || "").replace(/^era:/, "")}`;
-    for (const [id, value] of [["story-period", period], ["story-source", source], ["story-record-type", record]]) {
-      const select = byId(id);
-      if (select) select.value = [...select.options].some(option => option.value === value) ? value : "all";
-    }
-    const onlyPhotosEl = byId("story-only-photos");
-    if (onlyPhotosEl) onlyPhotosEl.checked = photosOnly === "1";
-    if (story) showStory(story);
-  } else if (view === "sources") {
-    const q = params.get("q");
-    state.query = q || "";
-    byId("source-search").value = state.query;
-  }
-}
-
-function syncStoriesHash() {
-  if (state.view !== "stories") return;
+function storyFilters() {
   const params = {};
   const q = byId("story-search").value.trim();
   const period = byId("story-period").value;
-  const source = byId("story-source")?.value || "all";
-  const record = byId("story-record-type")?.value || "all";
-  const onlyPhotos = Boolean(byId("story-only-photos")?.checked);
+  const source = byId("story-source").value;
+  const record = byId("story-record-type").value;
   if (q) params.q = q;
   if (period && period !== "all") params.era = period.replace(/^era:/, "");
   if (source !== "all") params.source = source;
   if (record !== "all") params.record = record;
-  if (onlyPhotos) params.photos = "1";
-  updateHash("stories", params, true);
+  if (byId("story-only-photos").checked) params.photos = "1";
+  return params;
 }
 
-function route() {
-  const { view: nextView, params } = parseHash();
-  const changed = nextView !== state.view;
-  if (changed) {
-    document.querySelectorAll("dialog[open]").forEach(dlg => dlg.close());
+function syncStoriesHash() {
+  if (state.view !== "stories") return;
+  const params = storyFilters();
+  if (state.scope === "cards" && state.essays.length) params.scope = "cards";
+  if (state.topic !== "全部") params.topic = state.topic;
+  updateHash("stories", params);
+}
+
+function updateStories() {
+  state.pageSize = 24;
+  renderStories();
+  syncStoriesHash();
+}
+
+function restoreStories(params) {
+  state.scope = params.get("scope") === "cards" || !state.essays.length ? "cards" : "essays";
+  state.topic = Object.hasOwn(room.groups, params.get("topic")) ? params.get("topic") : "全部";
+  byId("story-search").value = params.get("q") || "";
+  byId("story-only-photos").checked = params.get("photos") === "1";
+  populateStorySourceOptions();
+  const era = params.get("era");
+  const period = ["ancient", "imperial", "modern", "unknown"].includes(era) ? era : `era:${(era || "").replace(/^era:/, "")}`;
+  for (const [id, value] of [["story-period", period], ["story-source", params.get("source")], ["story-record-type", params.get("record")]]) {
+    const select = byId(id);
+    select.value = [...select.options].some(option => option.value === value) ? value : "all";
   }
-  state.view = nextView;
-  views.forEach(view => { byId(`view-${view}`).hidden = view !== nextView; });
-  document.querySelectorAll("[data-view]").forEach(link => {
-    const active = link.dataset.view === nextView;
+  renderStories();
+}
+
+function lookupItems() {
+  const items = [];
+  const locations = new Map();
+  for (const e of state.entries) {
+    for (const place of e.places || []) {
+      if (!isMapPlace(place)) continue;
+      if (!locations.has(place.place_id)) locations.set(place.place_id, { place, count: 0 });
+      locations.get(place.place_id).count++;
+    }
+  }
+  for (const [id, { place, count }] of locations) {
+    items.push({ kind: "地名", id, title: place.name, aliases: place.aliases || [],
+      detail: [place.township, `${count} 条书证`, place.verification_status !== "reviewed" && "位置待核"].filter(Boolean).join(" · "),
+      keywords: place.township || "" });
+  }
+  for (const item of window.ZhangqiuSpacetimeMap.lookupItems()) {
+    const named = locations.get(item.id.split(":")[1])?.place;
+    if (named && item.title === named.name) continue;
+    items.push(item);
+  }
+  const articles = new Set(state.essays);
+  for (const e of state.records.values()) {
+    const kind = !localMode || articles.has(e) ? "文章" : "摘记";
+    items.push({ kind, id: e.entry_id, title: e.title, aliases: e.search_aliases || [],
+      detail: [e.type, e.time_label, isLocalDraft(e) && "待核"].filter(Boolean).join(" · "),
+      keywords: [...(e.place_names || []), ...(e.canonical_places || []), e.summary].join(" ") });
+  }
+  for (const s of state.sources.values()) {
+    items.push({ kind: "书目", id: s.source_id, title: s.title,
+      aliases: [s.source_id, s.short_title, s.original_title, ...[s.alternate_titles || s.alternate_title].flat()].filter(Boolean),
+      detail: [s.category, s.author_or_editor, s.publication_year].filter(Boolean).join(" · "),
+      keywords: [s.author_or_editor, s.category, s.publisher, s.publication_year].join(" ") });
+  }
+  for (const a of state.photos) {
+    items.push({ kind: "影像", id: a.asset_id, title: a.title || a.caption || "章丘影像", aliases: [a.asset_id].filter(Boolean),
+      detail: [a.place_name, a.time_label].filter(Boolean).join(" · "), keywords: [a.caption, a.captured_year].join(" ") });
+  }
+  return items;
+}
+
+function chooseResult({ kind, id }) {
+  if (kind === "文章" || kind === "摘记") showStory(id);
+  else if (kind === "书目") showSource(id);
+  else if (kind === "影像") updateHash("photos", { image: id }, false);
+  else {
+    updateHash("map", { place: id }, false);
+    if (state.view === "map") byId("spacetime-stage").scrollIntoView({ block: "nearest" });
+  }
+}
+
+function showStory(entryId) {
+  if (!state.records.has(entryId)) return;
+  const hash = readerUrl(entryId);
+  if (location.hash === hash) return;
+  history.replaceState({ ...history.state, returnY: window.scrollY, count: state.pageSize }, "", location.href);
+  history.pushState({ fromCollection: true, resume: state.view === "shelf" }, "", hash);
+  route();
+}
+
+function route({ keepDialogs = false } = {}) {
+  const { view, params } = parseHash();
+  const story = view === "stories" && params.get("story");
+  if (story) {
+    history.replaceState(null, "", readerUrl(story));
+    route();
+    return;
+  }
+  const changed = state.view !== view;
+  if (state.view === "read") room.leaveReader();
+  if (!keepDialogs) document.querySelectorAll("dialog[open]").forEach(dlg => dlg.close());
+  state.view = view;
+  document.body.dataset.view = view;
+  views.forEach(id => { byId(`view-${id}`).hidden = id !== view; });
+  document.querySelectorAll(".main-nav [data-view]").forEach(link => {
+    const active = link.dataset.view === (["read", "checks"].includes(view) ? "stories" : view);
     link.classList.toggle("active", active);
     if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   });
-  const names = { sources: "资料书房", map: "探索地图", stories: "地方故事", about: "关于计划" };
-  document.title = `${names[nextView]} · AI 章丘`;
-  window.ZhangqiuSpacetimeMap?.onViewChange?.(nextView);
-
-  if (state.dataLoaded) {
-    applyRouteFiltersFromHash();
-    if (nextView === "stories") renderStories();
-    if (nextView === "sources") renderSources();
-    if (nextView === "map") window.ZhangqiuSpacetimeMap?.applyRouteParams?.(params);
-  } else if (nextView === "map" && [...params.keys()].length) {
-    window.ZhangqiuSpacetimeMap?.applyRouteParams?.(params);
+  const names = { sources: "地方书房", map: "时空地图", stories: "读章丘", read: "阅读", photos: "影像志", shelf: "书签", about: "关于", checks: "核对线索" };
+  document.title = `${names[view]} · AI 章丘`;
+  window.ZhangqiuSpacetimeMap.onViewChange(view);
+  if (view === "map") window.ZhangqiuSpacetimeMap.applyRouteParams(params);
+  if (!state.dataLoaded) return;
+  state.pageSize = history.state?.count || 24;
+  if (view === "stories") restoreStories(params);
+  if (view === "read") room.renderReader(params.get("id"));
+  if (view === "photos") room.renderPhotos(params);
+  if (view === "shelf") room.renderShelf();
+  if (view === "checks") window.ZhangqiuChecks.render(params);
+  if (view === "sources") {
+    state.category = params.get("category") || "全部资料";
+    state.query = params.get("q") || "";
+    byId("source-search").value = state.query;
+    byId("source-order").value = ["title", "old", "new"].includes(params.get("order")) ? params.get("order") : "id";
+    renderCategories();
+    renderSources();
+    if (params.get("book")) showSource(params.get("book"));
   }
+  if (changed || view === "read") {
+    const y = history.state?.returnY || 0;
+    if (!y && view === "read" && history.state?.resume && room.restoreProgress()) return;
+    window.scrollTo({ top: y, behavior: "instant" });
+    if (!y) byId("main").focus({ preventScroll: true });
+  }
+}
 
-  if (changed) window.scrollTo({ top: 0, behavior: "instant" });
+function refreshSources() {
+  renderSources();
+  updateHash("sources", { q: state.query, category: state.category === "全部资料" ? "" : state.category, order: byId("source-order").value });
 }
 
 window.ZhangqiuApp = {
-  state,
-  localMode,
-  historicalRange,
-  isMapPlace,
-  esc,
-  safeUrl,
-  recordTypeBadge,
-  collationBadge,
-  readableEntries,
-  isLocalDraft,
-  visibleStoryEntries,
-  showSource,
-  showStory,
-  approvedAssets,
-  openPhotoLightbox,
-  updateHash,
-  copyText,
-  showToast
+  state, localMode, historicalRange, isMapPlace, esc, safeUrl, pageLabel, readerUrl, recordTypeBadge,
+  collationBadge, readableEntries, isLocalDraft, visibleStoryEntries, showSource, showStory, approvedAssets,
+  openPhotoLightbox, updateHash, copyText, showToast, showCitation: room.showCitation
 };
 
-byId("source-search").addEventListener("input", event => { state.query = event.target.value; renderSources(); });
-byId("category-filters").addEventListener("click", event => { const button = event.target.closest("[data-category]"); if (button) { state.category = button.dataset.category; renderCategories(); renderSources(); } });
-byId("clear-search").addEventListener("click", () => { state.query = ""; state.category = "全部资料"; byId("source-search").value = ""; renderCategories(); renderSources(); });
-byId("source-grid").addEventListener("click", event => { const button = event.target.closest("[data-source]"); if (button) showSource(button.dataset.source); });
-byId("story-list").addEventListener("click", event => { const button = event.target.closest("[data-story]"); if (button) showStory(button.dataset.story); });
-byId("close-dialog").addEventListener("click", () => byId("source-dialog").close());
-byId("close-story-dialog").addEventListener("click", () => byId("story-dialog").close());
-byId("close-photo-lightbox")?.addEventListener("click", () => byId("photo-lightbox")?.close());
-["source-dialog", "story-dialog", "photo-lightbox"].forEach(id => byId(id)?.addEventListener("click", event => { if (event.target === byId(id)) { const rect = byId(id).getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) byId(id).close(); } }));
-byId("story-search").addEventListener("input", () => { renderStories(); syncStoriesHash(); });
-byId("story-period").addEventListener("change", () => { renderStories(); syncStoriesHash(); });
-byId("story-record-type")?.addEventListener("change", () => { renderStories(); syncStoriesHash(); });
-byId("story-source")?.addEventListener("change", () => { renderStories(); syncStoriesHash(); });
-byId("story-only-photos")?.addEventListener("change", () => { renderStories(); syncStoriesHash(); });
-byId("photo-lightbox-prev")?.addEventListener("click", () => stepPhotoLightbox(-1));
-byId("photo-lightbox-next")?.addEventListener("click", () => stepPhotoLightbox(1));
-byId("photo-lightbox-story-btn")?.addEventListener("click", event => {
-  const eid = event.currentTarget.dataset.jumpLightboxStory;
-  if (!eid) return;
-  byId("photo-lightbox")?.close();
-  showStory(eid);
+byId("source-search").addEventListener("input", e => { state.query = e.target.value; refreshSources(); });
+byId("source-order").addEventListener("change", refreshSources);
+byId("category-filters").addEventListener("click", event => {
+  const target = event.target.closest("[data-category]");
+  if (!target) return;
+  state.category = target.dataset.category;
+  renderCategories();
+  refreshSources();
+  byId("category-filters").querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
 });
-
+byId("clear-search").addEventListener("click", () => {
+  state.query = byId("source-search").value = "";
+  state.category = "全部资料";
+  renderCategories();
+  refreshSources();
+});
+byId("source-grid").addEventListener("click", e => {
+  const button = e.target.closest("[data-source]");
+  if (button) showSource(button.dataset.source);
+});
+byId("close-dialog").onclick = () => byId("source-dialog").close();
+byId("close-photo-lightbox").onclick = byId("photo-on-map").onclick = () => byId("photo-lightbox").close();
+for (const dialog of document.querySelectorAll("dialog")) {
+  dialog.addEventListener("click", event => {
+    if (event.target.closest("[data-dismiss]")) dialog.close();
+    if (event.target !== dialog) return;
+    const r = dialog.getBoundingClientRect();
+    if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dialog.close();
+  });
+}
+byId("story-search").addEventListener("input", updateStories);
+for (const id of ["story-period", "story-record-type", "story-source", "story-only-photos"]) {
+  byId(id).addEventListener("change", updateStories);
+}
+byId("story-topics").addEventListener("click", e => {
+  const button = e.target.closest("[data-group]");
+  if (!button) return;
+  state.topic = button.dataset.group;
+  updateStories();
+  byId("story-topics").querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+});
+byId("reading-switch").addEventListener("click", e => {
+  const button = e.target.closest("[data-scope]");
+  if (button) {
+    state.scope = button.dataset.scope;
+    state.topic = "全部";
+    populateStorySourceOptions();
+    updateStories();
+  }
+});
+byId("clear-stories").onclick = () => {
+  updateHash("stories", { scope: state.scope });
+  restoreStories(parseHash().params);
+};
+byId("more-stories").onclick = () => {
+  const count = state.pageSize;
+  state.pageSize += 24;
+  renderStories();
+  byId("story-list").children[count]?.querySelector("a")?.focus();
+};
+byId("photo-lightbox-prev").onclick = () => stepPhotoLightbox(-1);
+byId("photo-lightbox-next").onclick = () => stepPhotoLightbox(1);
+byId("photo-lightbox-story-btn").onclick = e => {
+  byId("photo-lightbox").close();
+  showStory(e.currentTarget.dataset.jumpLightboxStory);
+};
 byId("dialog-body").addEventListener("click", event => {
   const btn = event.target.closest("[data-jump-source]");
   if (!btn) return;
-  const sid = btn.dataset.jumpSource;
   byId("source-dialog").close();
-  if (byId("story-source")) byId("story-source").value = sid;
-  if (byId("story-record-type")) byId("story-record-type").value = "all";
-  byId("story-period").value = "all";
-  byId("story-search").value = "";
-  updateHash("stories", { source: sid }, false);
-  route();
-  renderStories();
+  updateHash("stories", { source: btn.dataset.jumpSource, scope: btn.dataset.scope }, false);
 });
-
-byId("story-dialog-body").addEventListener("click", event => {
-  const photoBtn = event.target.closest("[data-open-photo-idx]");
-  if (photoBtn) {
-    const idx = Number(photoBtn.dataset.openPhotoIdx);
-    if (Number.isInteger(idx) && state.activeStoryAssets[idx]) {
-      openPhotoLightbox(state.activeStoryAssets[idx], { gallery: state.activeStoryAssets, index: idx });
-    }
-    return;
-  }
-  const copyLinkBtn = event.target.closest("[data-copy-story-link]");
-  if (copyLinkBtn) {
-    const eid = copyLinkBtn.dataset.copyStoryLink;
-    const url = `${location.origin}${location.pathname}${location.search}#stories?story=${encodeURIComponent(eid)}`;
-    copyText(url, "已复制本条文献深链");
-    return;
-  }
-  const copySummaryBtn = event.target.closest("[data-copy-story-summary]");
-  if (copySummaryBtn) {
-    const entry = visibleStoryEntries().find(e => e.entry_id === copySummaryBtn.dataset.copyStorySummary);
-    if (entry) window.ZhangqiuShareCard?.copyStorySummary?.(entry);
-    return;
-  }
-  const shareBtn = event.target.closest("[data-share-story]");
-  if (shareBtn) {
-    const entry = visibleStoryEntries().find(e => e.entry_id === shareBtn.dataset.shareStory);
-    if (entry) window.ZhangqiuShareCard?.openForStory?.(entry);
-    return;
-  }
-  const placeBtn = event.target.closest("[data-jump-place]");
-  if (placeBtn) {
-    const pid = placeBtn.dataset.jumpPlace;
-    byId("story-dialog").close();
-    location.hash = `#map?place=${encodeURIComponent(pid)}`;
-  }
+document.addEventListener("click", e => {
+  const pending = e.target.closest("[data-check-ref]");
+  if (pending && localMode) room.showCitation({ source_id: pending.dataset.checkRef, physical_page: Number(pending.dataset.page), basis: "unlinked" });
+  const note = e.target.closest("[data-note]");
+  if (note && localMode) window.ZhangqiuChecks.showNote(note.dataset.note);
+  if (e.target.closest("[data-ask]")) window.ZhangqiuRagAssistant.open({ autoSubmit: false });
+  const link = e.target.closest("a[data-read]");
+  if (!link || e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || e.button) return;
+  e.preventDefault();
+  showStory(link.dataset.read);
 });
-
 byId("retry-load").addEventListener("click", loadData);
 document.addEventListener("keydown", event => {
-  if (byId("photo-lightbox")?.open) {
+  if (byId("photo-lightbox").open && !window.ZhangqiuPhotoViewer.zoomed()) {
     if (event.key === "ArrowLeft") { event.preventDefault(); stepPhotoLightbox(-1); return; }
     if (event.key === "ArrowRight") { event.preventDefault(); stepPhotoLightbox(1); return; }
   }
-  if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) && !document.querySelector("dialog[open]")) { event.preventDefault(); location.hash = "sources"; route(); byId("source-search").focus(); }
+  if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) && !document.querySelector("dialog[open]")) {
+    event.preventDefault();
+    if (state.view !== "sources") location.hash = "sources";
+    requestAnimationFrame(() => byId("source-search").focus());
+  }
 });
 window.addEventListener("hashchange", route);
-
-window.ZhangqiuSpacetimeMap?.init?.();
-window.ZhangqiuRagAssistant?.init?.();
+room.init();
+window.ZhangqiuPhotoViewer.init(stepPhotoLightbox);
+window.ZhangqiuLookup.init({
+  button: byId("open-lookup"), getItems: lookupItems, onChoose: chooseResult,
+  onAsk: question => window.ZhangqiuRagAssistant.open({ question, eraId: "", placeName: "" })
+});
+window.ZhangqiuSpacetimeMap.init();
+window.ZhangqiuRagAssistant.init();
 route();
 loadData();

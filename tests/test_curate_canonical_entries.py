@@ -130,6 +130,31 @@ class CurateCanonicalEntriesTests(unittest.TestCase):
         self.assertIsNone(unknown_draft["places"][0]["precision"])
         self.assertEqual([], CURATE.validate_canonical_record(unknown_draft, line_no=1))
 
+    def test_scaffold_accepts_b_overrides_and_references_are_checked(self):
+        point = dict(CURATE.resolve_entry_places(["城子崖"])[0], coordinates=[117.455, 36.78])
+        draft = CURATE.scaffold_canonical_entry(
+            "城子崖", entries=self.sample_entries, gazetteer={"城子崖": point},
+        )
+        self.assertIn(point["coordinates"], [p["coordinates"] for p in draft["places"]])
+        path = self.tmpdir / "canonical.jsonl"
+        for field, bad in (("evidence_entry_ids", ["unknown"]), ("collation_ids", ["ZQ-CL-999"]),
+                           ("citations", [{"source_id": "ZQ-S003", "physical_page": 88}])):
+            with self.subTest(field=field):
+                path.write_bytes((json.dumps(dict(draft, **{field: bad})) + "\r\n").encode("utf-8-sig"))
+                _, errors = CURATE.read_canonical_records(path, self.sample_entries, {"ZQ-CL-001": {}})
+                self.assertTrue(errors)
+                self.assertNotIn("invalid JSON", " ".join(errors))
+        draft["places"][0]["place_id"] = "zq-place-014"
+        self.assertIn("numeric", " ".join(CURATE.validate_canonical_record(draft, line_no=1)))
+
+    def test_uses_verification_not_resolution_for_image_warning(self):
+        item = dict(id="ZQ-CL-123", item_type="variant_conflict", principle="P2", topic="年代",
+                    error_classification="variant", resolution_status="open")
+        for status in ("model_conclusion_unverified", "text_verified_pending_image", "image_verified"):
+            item["verification_status"] = status
+            note, = CURATE._project_public_collation_notes([item["id"]], {item["id"]: item})
+            self.assertEqual(status != "image_verified", "待核原书影像" in note["warning"])
+
     def test_compile_public_excludes_drafts_and_enforces_review_and_wgs84(self) -> None:
         public_catalog = {
             "schema_version": 1,
@@ -144,7 +169,8 @@ class CurateCanonicalEntriesTests(unittest.TestCase):
                 "principle": "P1",
                 "item_type": "variant_conflict",
                 "error_classification": "factual_or_date_error",
-                "resolution_status": "model_conclusion_unverified",
+                "verification_status": "model_conclusion_unverified",
+                "resolution_status": "revisit_on_new_ingest",
                 "topic": "城子崖城址年代与面积口径",
                 "visible_mark_spec": {
                     "erroneous_reading": "旧说面积",
@@ -165,6 +191,9 @@ class CurateCanonicalEntriesTests(unittest.TestCase):
         )
         published["status"] = "published"
         published["verification_status"] = "reviewed"
+        self.assertTrue(any("scaffold" in e for e in CURATE.validate_canonical_record(published, line_no=1)))
+        published.update(title="示例文章", summary="仅用于回归测试", body="合成文稿。", uncertainties=[], editor_comment="internal")
+        published["citations"][0]["review_notes"] = "internal"
         published["start_year"] = -1
         published["end_year"] = 1
         for pl in published["places"]:
@@ -181,6 +210,7 @@ class CurateCanonicalEntriesTests(unittest.TestCase):
             curated_jsonl=curated_path,
             public_catalog=public_catalog,
             collation_items=collation_items,
+            evidence=self.sample_entries,
         )
         self.assertEqual([], errors)
         self.assertEqual(2, stats["curated_total"])
@@ -188,6 +218,8 @@ class CurateCanonicalEntriesTests(unittest.TestCase):
         self.assertEqual(1, stats["skipped_non_public"])
         self.assertEqual(["canonical-chengziya-pub"], [e["entry_id"] for e in payload["entries"]])
         compiled = payload["entries"][0]
+        self.assertNotIn("internal", json.dumps(compiled))
+        self.assertNotIn("旧说面积", json.dumps(compiled, ensure_ascii=False))
         self.assertEqual(1, compiled["span_years"])
         self.assertTrue(all("location_note" not in pl for pl in compiled["places"]))
         self.assertEqual(1, len(compiled.get("collation_notes") or []))

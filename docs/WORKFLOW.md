@@ -19,6 +19,12 @@
 
 每个来源保留 `source_id`（`ZQ-S001..ZQ-S045+`）、`book_slug` 与总线 `item_id` 对应关系（统一登记在 `scripts/catalog_specs.py`）；原版 PDF 保留在「章丘」目录并在 `raw-pdfs/` 存有归档副本。处理状态分别由 `cloud-ops-bus` `projects/zhangqiu/INBOX.md`（解析完成 `DONE`）与本工程私有清单三态字段协同管理。
 
+## 本机试读与版本隔离
+
+刷新书目后，以 `--require-anchors` 和 `--gazetteer data/private/places_gazetteer.jsonl` 重建单书层，再运行 `python scripts/prepare_local_reader.py`。本机阅读版可从引文回到书目、核对页、校勘异说和双点位置。书影索引保存在 `data/private/`，书影按需读取。完整命令和可选地理图层见[本机试读与独立版本](LOCAL_READER.md)。
+
+公开构建只通过 `scripts/build_public.py`，授权数据放在单独的版本目录，仓库模板始终为空。归档、校验和上传分开执行，构建脚本不连接服务器。
+
 ## 三种状态分别记
 
 | 对象 | 状态 | 含义 |
@@ -69,7 +75,7 @@
 
 ## 从材料变成知识条目
 
-一条内容至少要能回答：讲什么、与章丘哪个地点有关、发生在什么时间或时期、依据哪本书哪一页、有哪些不确定性。先写短摘要再写详述。语料采用两层知识模型（详见 [DATA_MODEL.md](DATA_MODEL.md)）：**Tier 1 单书证据分片**（`data/private/shards/ZQ-Sxxx.entries.jsonl` -> `scripts/merge_entry_shards.py --require-anchors` -> `site/data/entries.local.json`）逐卷忠实留痕；**Tier 2 跨卷策展总条目**（`data/private/curated/canonical_entries.jsonl` -> `scripts/curate_canonical_entries.py --compile-public` -> `site/data/entries.json`）经人工复核与 `WGS84` 坐标核验且授权公开后方能晋级至公开站点。存在矛盾时保留不同来源和分歧，不自动合并为一个肯定结论；跨册校勘三原则（多源互证纠错留痕、单证与歧说并存、长期清单动态回访）及校验流程详见 [COLLATION_CHECKLIST.md](COLLATION_CHECKLIST.md)。
+一条内容至少要能回答：讲什么、与章丘哪个地点有关、发生在什么时间或时期、依据哪本书哪一页、有哪些不确定性。先写短摘要再写详述。语料采用两层知识模型（详见 [DATA_MODEL.md](DATA_MODEL.md)）：**Tier 1 单书证据分片**（`data/private/shards/ZQ-Sxxx.entries.jsonl` -> `scripts/merge_entry_shards.py --require-anchors` -> `site/data/entries.local.json`）逐卷忠实留痕；**Tier 2 跨卷策展总条目**（`data/private/curated/canonical_entries.jsonl` -> `scripts/curate_canonical_entries.py --compile-public` -> 独立版本的 `data/entries.json`）经人工复核与 `WGS84` 坐标核验且授权公开后方能晋级至公开站点。存在矛盾时保留不同来源和分歧，不自动合并为一个肯定结论；跨册校勘三原则（多源互证纠错留痕、单证与歧说并存、长期清单动态回访）及校验流程详见 [COLLATION_CHECKLIST.md](COLLATION_CHECKLIST.md)。
 
 民间故事记录为 `folklore`，口述为 `oral_history`，史料叙述为 `historical_record`。古地名与今地名的对应需要证据；无法定位的条目仍可进入列表，但不出现在地图上。坐标须记录坐标系、精度和依据。
 

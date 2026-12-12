@@ -111,7 +111,7 @@ def fetch_metadata_batch_via_rclone(
             slug = spec["book_slug"]
             meta_file = tmp_dir / slug / "metadata.json"
             if meta_file.is_file():
-                data = json.loads(meta_file.read_text(encoding="utf-8"))
+                data = json.loads(meta_file.read_text(encoding="utf-8-sig"))
                 if isinstance(data, dict):
                     metadata_by_slug[slug] = data
         return metadata_by_slug
@@ -125,22 +125,28 @@ def build_local_catalog(
     specs = specs or BOOK_CATALOG_SPECS
     sources: list[dict[str, Any]] = []
     done_count = 0
-    total_pages = 0
+    physical_pages = logical_pages = 0
 
     for spec in specs:
         slug = spec["book_slug"]
         meta = metadata_by_slug.get(slug) or {}
-        has_meta = bool(meta and meta.get("page_count"))
+        has_meta = type(meta.get("page_count")) is int and meta["page_count"] > 0
+        engine = meta.get("engine") or "mineru-4.2.3"
+        logical = engine.startswith("markdown-")
         page_count = meta.get("page_count") if has_meta else None
         images_count = meta.get("cropped_image_count")
         if images_count is None:
             images_count = meta.get("image_count")
 
-        status = "done" if has_meta and int(meta.get("broken_image_links", 0) or 0) == 0 else "queued"
+        completed = has_meta and meta.get("parsed_pages", page_count) == page_count
+        status = "done" if completed and meta.get("broken_image_links", 0) == 0 else "queued"
         if status == "done":
             done_count += 1
-        if isinstance(page_count, int) and not isinstance(page_count, bool):
-            total_pages += page_count
+        if page_count:
+            if logical:
+                logical_pages += page_count
+            else:
+                physical_pages += page_count
 
         pub_year = meta.get("publication_year")
         if pub_year is None:
@@ -163,7 +169,8 @@ def build_local_catalog(
             "suggested_topics": list(spec["suggested_topics"]),
             "verification_status": "pending_review",
             "public_fulltext": False,
-            "parser_engine": meta.get("engine") or "mineru-4.2.3",
+            "parser_engine": engine,
+            "page_kind": "logical" if logical else "pdf",
             "parser_tier": meta.get("tier") or "advanced",
             "source_sha256": meta.get("source_sha256"),
             "parsed_at": meta.get("created_at"),
@@ -175,7 +182,8 @@ def build_local_catalog(
         "project": "AI 章丘",
         "batch_status": batch_status,
         "updated_at": dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).isoformat(timespec="seconds"),
-        "total_physical_pages": total_pages,
+        "total_physical_pages": physical_pages,
+        "total_logical_pages": logical_pages,
         "sources": sources,
     }
 
@@ -236,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
                 slug = spec["book_slug"]
                 meta_file = args.parsed_root / slug / "metadata.json"
                 if meta_file.is_file():
-                    metadata_by_slug[slug] = json.loads(meta_file.read_text(encoding="utf-8"))
+                    metadata_by_slug[slug] = json.loads(meta_file.read_text(encoding="utf-8-sig"))
         else:
             rclone_bin = _resolve_rclone_bin(args.rclone_bin)
             metadata_by_slug = fetch_metadata_batch_via_rclone(
@@ -248,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
         entries_target = args.site / "data" / "entries.local.json"
         existing_entries_payload: dict[str, Any] | None = None
         if entries_target.is_file():
-            loaded_existing = json.loads(entries_target.read_text(encoding="utf-8"))
+            loaded_existing = json.loads(entries_target.read_text(encoding="utf-8-sig"))
             if isinstance(loaded_existing, dict) and isinstance(loaded_existing.get("entries"), list):
                 existing_entries_payload = loaded_existing
 
@@ -257,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.draft_entries is not None:
             if not args.draft_entries.is_file():
                 raise FileNotFoundError(f"--draft-entries file not found: {args.draft_entries}")
-            draft_raw = json.loads(args.draft_entries.read_text(encoding="utf-8"))
+            draft_raw = json.loads(args.draft_entries.read_text(encoding="utf-8-sig"))
         elif (
             existing_entries_payload is not None
             and len(existing_entries_payload["entries"]) > 0
@@ -293,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(
         f"Synced local preview data: {done}/{len(catalog['sources'])} sources done, "
-        f"{catalog['total_physical_pages']} pages, {entries_note}."
+        f"{catalog['total_physical_pages']} PDF pages, {catalog['total_logical_pages']} logical pages, {entries_note}."
     )
     return 0
 

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Loopback-only cited RAG Q&A and static preview server for AI 章丘 (pure Python stdlib)."""
+"""Loopback-only cited Q&A and static preview for AI 章丘. PDF rendering is optional."""
 from __future__ import annotations
 
 import argparse
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass
+from functools import cache
 from http import HTTPStatus
+from http.client import HTTPConnection, HTTPException
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import hashlib
+import io
 import json
 import math
 from pathlib import Path
@@ -17,6 +21,7 @@ import sys
 import threading
 from typing import Any
 from urllib.parse import urlsplit
+import webbrowser
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parent
@@ -26,6 +31,8 @@ if str(SCRIPT_DIR) not in sys.path:
 from build_topic_pack import select_relevant_collations  # noqa: E402
 from catalog_specs import BOOK_CATALOG_SPECS, CANONICAL_BOOK_SLUGS  # noqa: E402
 from check_repo_boundary import FORBIDDEN_TEXT_PATTERNS  # noqa: E402
+from entry_bundle import MAX_FILE_BYTES, expand_entries  # noqa: E402
+from local_page_images import LocalPageImages, PageImage  # noqa: E402
 from entity_aliases import (  # noqa: E402
     CANONICAL_PLACE_ALIASES,
     ENTITY_IDENTITY_ALIASES,
@@ -43,6 +50,13 @@ from validate_collation_checklist import DRIVE_ID_RE  # noqa: E402
 
 SERVICE_NAME = "zhangqiu-local-rag"
 ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+STATIC_FILE = re.compile(
+    r"index\.html|app\.js|styles\.css|(?:css|js)/[\w-]+\.(?:css|js)"
+    r"|data/(?:eras|(?:entries|catalog|historic_maps|heritage_sites)(?:\.local)?|(?:entries|places)-[a-f0-9]{20})\.json"
+    r"|(?:layers|local/atlas)/[\w-]+\.geojson|layers/hillshade\.(?:webp|json)"
+    r"|(?:layers|local)/historic_maps/[\w-]+\.webp"
+    r"|local/reading/entries\.json"
+)
 MAX_ASK_BODY_BYTES = 8 * 1024
 MAX_EXCERPT_CHARS = 160
 MAX_MATCHED_ENTRIES = 8
@@ -90,6 +104,11 @@ QUERY_INTENT_STRICT_SYNONYMS: dict[str, tuple[str, ...]] = {
     "故里": ("故里", "故居", "里籍", "故迹"),
     "故居": ("故居", "故里", "里籍", "故迹"),
     "名泉": ("名泉", "泉群"),
+    "故乡": ("故乡", "家乡", "故里", "原籍", "籍贯", "里籍"),
+    "得名": ("得名", "取名", "取自", "命名", "名源", "旧名", "原名", "名称由来", "名字"),
+    "经过": ("经过", "途经", "经由", "穿过", "流经", "沿线", "走向", "过境"),
+    "锻打": ("锻打", "手工打制", "锤打", "锻造"),
+    "名人": ("名人", "著名人物", "名士", "人物传", "名宦"),
     "发掘": ("发掘", "考古发掘"),
     "面积": ("面积", "占地面积", "占面积"),
     "画宅子": ("画宅子", "相宅子"),
@@ -112,6 +131,12 @@ QUERY_INTENT_CLUSTER_SYNONYMS: dict[str, tuple[str, ...]] = {
 }
 
 STOP_PHRASES: tuple[str, ...] = (
+    "分别",
+    "各自",
+    "我想了解",
+    "我想知道",
+    "出过",
+    "为什么会",
     "是什么意思",
     "是什么关系",
     "有什么关系",
@@ -244,6 +269,7 @@ _TRAD_TO_SIMP_PAIRS = (
     ("間", "间"), ("時", "时"), ("實", "实"), ("體", "体"), ("點", "点"), ("數", "数"),
     ("變", "变"), ("遷", "迁"), ("築", "筑"), ("蹟", "迹"), ("跡", "迹"), ("據", "据"),
     ("墳", "坟"), ("營", "营"), ("寫", "写"), ("畫", "画"), ("歲", "岁"), ("義", "义"),
+    ("裡", "里"), ("裏", "里"), ("麼", "么"), ("稱", "称"), ("設", "设"), ("為", "为"), ("鍛", "锻"), ("殼", "壳"),
     ("禮", "礼"), ("樂", "乐"), ("麵", "面"), ("經", "经"), ("紀", "纪"), ("傳", "传"),
 )
 _TRAD_TO_SIMP_TABLE = str.maketrans({t: s for t, s in _TRAD_TO_SIMP_PAIRS})
@@ -304,7 +330,7 @@ class QueryPlan:
     expanded_terms: list[str]
     focal_groups: list[set[str]]
     has_recognized_domain_term: bool
-    recognized_group_indices: frozenset[int] = frozenset()
+    formation: re.Pattern[str] | None = None
 
 
 def validate_loopback_host(host: str) -> str:
@@ -367,6 +393,7 @@ def _term_to_fts_phrase(term: str) -> str | None:
     return '"' + " ".join(safe) + '"'
 
 
+@cache
 def _collect_known_lexicon() -> tuple[list[str], set[str]]:
     """Build longest-first known place/entity/cluster lexicon from entity_aliases."""
     terms: set[str] = set(DOMAIN_VOCAB_TERMS)
@@ -457,9 +484,42 @@ def _extract_cjk_keywords_from_span(
     return out
 
 
+_NAME_QUESTION = re.compile(
+    r"(?:为何|为什么|怎么|因何)(?:会|要)?叫(?:作|做)?|(?:名字|名称|县名|地名)(?:是|的)?(?:怎么|如何|从哪[里儿])来"
+    r"|(?:地名|县名|名称|名字)的?(?:由来|来历|起源)|得名"
+)
+_ADMIN_FORMATION = re.compile(
+    r"(章[丘邱][县市区])(?:是|最早|最初|于|在|始于|从|何时|哪一年|哪年|什么时候){0,4}"
+    r"(?:设立|成立|建立|设置|始置|设的|建的)"
+)
+
+
+def formation_pattern(unit: str) -> re.Pattern[str]:
+    name = rf"章[丘邱]{unit}"
+    end = r"(?=$|[，,、。！；：\s()（）…]|名|以|至|于|后|时|年份|的(?:时间|年代))"
+    return re.compile(
+        rf"(?:置|建|设立|设|改称|更名为|改名为?|改[\u4e00-\u9fff]{{0,6}}?为|始称|成立)(?:县级)?{name}{end}"
+        rf"|(?<!撤销)(?<!撤){name}(?:始置|始建|始设|成立|设立){end}"
+    )
+
+
+def normalize_question(text: str) -> str:
+    """Keep the administrative unit and action when a common place name is itself the subject."""
+    q = _NAME_QUESTION.sub(" 得名 ", text)
+    if any(term in q for term in ("铁锅", "炒勺", "铁器", "打铁")):
+        q = re.sub(r"(?:是)?(?:怎么|如何)打出?来?的", " 锻打 ", q)
+    if "得名" in q:
+        q = q.replace("这个", "").replace("那个", "")
+    return q
+
+
 def analyze_query(question: str) -> QueryPlan:
     """Expand query terms via entity_aliases and extract natural-language CJK 2-4 char keywords."""
-    q = fold_for_matching(question.strip())
+    original = fold_for_matching(question.strip())
+    q = normalize_question(original)
+    formation = _ADMIN_FORMATION.search(original)
+    if formation:
+        q = q[:formation.start()] + " " + q[formation.end():]
     known_ordered, known_set = _collect_known_lexicon()
 
     primary_terms: list[str] = []
@@ -467,7 +527,6 @@ def analyze_query(question: str) -> QueryPlan:
     cluster_terms: list[str] = []
     macro_terms: list[str] = []
     focal_groups: list[set[str]] = []
-    recognized_group_indices: set[int] = set()
     has_recognized = False
 
     def _append_unique(target: list[str], value: str) -> None:
@@ -531,11 +590,12 @@ def analyze_query(question: str) -> QueryPlan:
                 if cl not in primary_terms and cl not in alias_terms:
                     _append_unique(cluster_terms, cl)
         if group:
-            recognized_group_indices.add(len(focal_groups))
             focal_groups.append(group)
 
     # 3. Extract natural-language 2-4 char CJK keywords & ASCII tokens after stripping stop words.
     stripped = _STOP_PHRASES_RE.sub(" ", q)
+    for term in sorted(recognized_hits, key=len, reverse=True):
+        stripped = stripped.replace(term, " ")
     stripped = _PUNCT_RE.sub(" ", stripped)
     segments: list[str] = []
     for raw_seg in stripped.split():
@@ -567,10 +627,8 @@ def analyze_query(question: str) -> QueryPlan:
                     continue
                 _append_unique(primary_terms, kw)
                 kw_group = {kw}
-                is_rec_kw = False
                 if kw in QUERY_INTENT_STRICT_SYNONYMS:
                     has_recognized = True
-                    is_rec_kw = True
                     for syn in QUERY_INTENT_STRICT_SYNONYMS[kw]:
                         if syn not in primary_terms:
                             _append_unique(alias_terms, syn)
@@ -583,7 +641,6 @@ def analyze_query(question: str) -> QueryPlan:
                     kw_broad = expand_topic_terms(kw, include_thematic_cluster=True)
                     if len(kw_strict) > 1 or len(kw_broad) > 1 or kw in known_set:
                         has_recognized = True
-                        is_rec_kw = True
                     for t in kw_strict:
                         if t != kw and t not in MACRO_TERMS:
                             _append_unique(alias_terms, t)
@@ -591,9 +648,22 @@ def analyze_query(question: str) -> QueryPlan:
                     for t in kw_broad:
                         if t != kw and t not in MACRO_TERMS and t not in primary_terms and t not in alias_terms:
                             _append_unique(cluster_terms, t)
-                if is_rec_kw:
-                    recognized_group_indices.add(len(focal_groups))
                 focal_groups.append(kw_group)
+
+    if formation:
+        unit = formation[1][-1]
+        # A later dissolution of one unit to create another must not count as its formation.
+        names = ("章丘" + unit, "章邱" + unit)
+        focal_groups.append(set(names))
+        for word in names:
+            _append_unique(primary_terms, word)
+        for verb in ("置", "设立", "改称", "改名", "改为", "始称"):
+            for name in names:
+                _append_unique(alias_terms, verb + name)
+        has_recognized = True
+    if "得名" in q and len(focal_groups) == 1 and "章丘" in q:
+        focal_groups.insert(0, {"章丘", "章邱"})
+        _append_unique(primary_terms, "章丘")
 
     # 4. If user ONLY queried a macro term (e.g., "章丘"), promote macro_terms into primary_terms.
     if not primary_terms and macro_terms:
@@ -602,7 +672,6 @@ def analyze_query(question: str) -> QueryPlan:
             for v in expand_topic_terms(m, include_thematic_cluster=False):
                 if v not in primary_terms:
                     _append_unique(alias_terms, v)
-        recognized_group_indices.add(len(focal_groups))
         focal_groups.append(set(primary_terms) | set(alias_terms))
         has_recognized = True
 
@@ -630,8 +699,64 @@ def analyze_query(question: str) -> QueryPlan:
         expanded_terms=expanded_terms,
         focal_groups=focal_groups,
         has_recognized_domain_term=has_recognized,
-        recognized_group_indices=frozenset(recognized_group_indices),
+        formation=formation_pattern(formation[1][-1]) if formation else None,
     )
+
+
+# A book index mentioning two people is not evidence that they met.
+RELATION_PATTERNS = (
+    re.compile(r"见过?面|相见|相遇|会面|会晤|相识|结识|交往|往来书信"),
+    re.compile(r"夫妻|夫妇|丈夫|妻子|婚配|配偶|成婚|婚姻|嫁给|娶妻"),
+    re.compile(r"参加|参与|主持|领队|带队"),
+    re.compile(r"发现|發現"),
+    re.compile(r"出土|掘出"),
+)
+
+
+def supports_question(plan: QueryPlan, documents: list[str]) -> bool:
+    """Require a common witness, except for explicit requests for separate accounts."""
+    groups = [
+        {fold_for_matching(word).lower() for word in group if word}
+        for group in plan.focal_groups if group - GENERIC_NOISE_TERMS
+    ]
+    if not groups:
+        return False
+
+    def covers(text: str) -> bool:
+        return all(any(term in text for term in alternatives) for alternatives in groups)
+
+    relations = [p for p in RELATION_PATTERNS if p.search(fold_for_matching(plan.question))]
+    if plan.formation:
+        relations.insert(0, plan.formation)
+    if relations:
+        for doc in documents:
+            for sentence in re.split(r"[。！？；\n]", doc):
+                for match in relations[0].finditer(sentence):
+                    start, end = match.span()
+                    segment = sentence[max(0, start - 55):end + 55]
+                    if covers(segment) and all(p.search(segment) for p in relations[1:]):
+                        return True
+        return False
+    if re.search(r"分别|各自", plan.question):
+        return all(any(word in doc for word in group for doc in documents) for group in groups)
+    return any(covers(doc) for doc in documents)
+
+
+def collation_matches_question(plan: QueryPlan, item: dict[str, Any]) -> bool:
+    """Book titles and shared pages alone do not establish what a disagreement concerns."""
+    topic = re.sub(r"《[^》]*》", "", str(item.get("topic") or ""))
+    subject = fold_for_matching(topic).lower()
+    if plan.formation and not plan.formation.search(subject):
+        return False
+    entities = {fold_for_matching(e).lower() for e in item.get("entities", []) if isinstance(e, str)}
+    groups = [group for group in plan.focal_groups if group - GENERIC_NOISE_TERMS]
+    for group in groups:
+        terms = {fold_for_matching(word).lower() for word in group}
+        if "章丘人" in terms:
+            terms.update(("籍贯", "里籍", "故乡", "故里", "原籍"))
+        if not entities.intersection(terms) and not any(term in subject for term in terms):
+            return False
+    return bool(groups)
 
 
 def build_bounded_excerpt(clean_text: str, highlight_terms: list[str], max_chars: int = MAX_EXCERPT_CHARS) -> str:
@@ -696,6 +821,23 @@ def build_bounded_excerpt(clean_text: str, highlight_terms: list[str], max_chars
     return combined[:max_chars]
 
 
+def question_excerpt(text: str, highlights: list[str], plan: QueryPlan) -> tuple[str, bool]:
+    """Prefer a visible, contiguous witness over the first occurrence on a long page."""
+    first = build_bounded_excerpt(text, highlights)
+    if supports_question(plan, [fold_for_matching(first).lower()]):
+        return first, True
+    if len(text) <= MAX_EXCERPT_CHARS or not supports_question(plan, [fold_for_matching(text).lower()]):
+        return first, False
+    width = MAX_EXCERPT_CHARS - 2
+    for offset in range(0, len(text), width // 4):
+        excerpt = text[offset:offset + width].strip()
+        if supports_question(plan, [fold_for_matching(excerpt).lower()]):
+            left = "…" if offset else ""
+            right = "…" if offset + width < len(text) else ""
+            return f"{left}{excerpt}{right}", True
+    return first, False
+
+
 def excluded_pages(source: dict) -> set[int]:
     pages = source.get("excluded_from_knowledge_pages", [])
     if not isinstance(pages, list) or any(type(p) is not int or p < 1 for p in pages):
@@ -708,6 +850,7 @@ class PageSearchIndex:
 
     def __init__(self, *, use_fts: bool = True) -> None:
         self.pages: list[PageRecord] = []
+        self.by_page: dict[tuple[str, int], PageRecord] = {}
         self.indexed_book_ids: set[str] = set()
         self.backend: str = "bm25_fallback"
         self._conn: sqlite3.Connection | None = None
@@ -783,6 +926,7 @@ class PageSearchIndex:
                         is_toc=_is_toc_page(raw_page, cleaned),
                     )
                 )
+                self.by_page[(source_id, page_no)] = self.pages[-1]
                 book_added = True
 
                 # Track token frequencies for IDF confidence & fallback BM25.
@@ -813,7 +957,7 @@ class PageSearchIndex:
         source_id = SLUG_TO_SOURCE_ID.get(book_dir.name)
         extra_excluded: set[int] = set()
         if meta_path.is_file():
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta = json.loads(meta_path.read_text(encoding="utf-8-sig"))
             if not isinstance(meta, dict):
                 raise ValueError(f"{book_dir.name}: invalid page metadata")
             meta_sid = meta.get("source_id")
@@ -853,27 +997,19 @@ class PageSearchIndex:
         raw_candidates: list[tuple[int, float]]
         if cited_pages is not None:
             raw_candidates = [(p.doc_id, 0.0) for p in self.pages if (p.source_id, p.physical_page) in cited_pages]
-        elif self._conn is not None:
-            raw_candidates = self._search_fts5(search_terms, limit=max(80, limit * 16))
-            if len(plan.focal_groups) >= 2:
-                seen_ids = {doc_id for doc_id, _ in raw_candidates}
-                for grp in plan.focal_groups:
-                    grp_terms = [t for t in grp if len(t) >= 2 and t not in GENERIC_NOISE_TERMS][:4]
-                    if not grp_terms:
-                        continue
-                    for doc_id, sc in self._search_fts5(grp_terms, limit=12):
-                        if doc_id not in seen_ids:
-                            seen_ids.add(doc_id)
-                            raw_candidates.append((doc_id, sc))
         else:
-            raw_candidates = self._search_bm25_fallback(search_terms, limit=max(80, limit * 16))
+            retrieve = self._search_fts5 if self._conn is not None else self._search_bm25_fallback
+            raw_candidates = retrieve(search_terms, limit=max(80, limit * 16))
             if len(plan.focal_groups) >= 2:
                 seen_ids = {doc_id for doc_id, _ in raw_candidates}
-                for grp in plan.focal_groups:
-                    grp_terms = [t for t in grp if len(t) >= 2 and t not in GENERIC_NOISE_TERMS][:4]
-                    if not grp_terms:
+                for group in plan.focal_groups:
+                    terms = sorted(
+                        (t for t in group if len(t) >= 2 and t not in GENERIC_NOISE_TERMS),
+                        key=lambda t: (t not in plan.primary_terms, -len(t), t),
+                    )[:4]
+                    if not terms:
                         continue
-                    for doc_id, sc in self._search_bm25_fallback(grp_terms, limit=12):
+                    for doc_id, sc in retrieve(terms, limit=12):
                         if doc_id not in seen_ids:
                             seen_ids.add(doc_id)
                             raw_candidates.append((doc_id, sc))
@@ -941,6 +1077,10 @@ class PageSearchIndex:
             )
             if place_variants and any(_contains(pv) for pv in place_variants):
                 score += 6.0
+            if plan.formation and not plan.formation.search(text):
+                continue
+            if len(plan.focal_groups) > 1 and groups_hit == len(plan.focal_groups):
+                score += 25.0
             if page.is_toc:
                 score *= 0.25
 
@@ -1087,7 +1227,10 @@ class LocalRagEngine:
         self._use_fts = use_fts
         self._lock = threading.RLock()
 
+        self._pdf_index_path = self.site_dir.parent / "data" / "private" / "pdf_sources.json"
+        self._recent_pages: deque[tuple[str, int]] = deque(maxlen=96)
         self.catalog: dict[str, Any] = {"sources": []}
+        self.logical_sources: set[str] = set()
         self.source_titles: dict[str, str] = dict(DEFAULT_SPEC_TITLES)
         self.excluded_pages_by_source: dict[str, set[int]] = {}
         self.page_counts: dict[str, int] = {}
@@ -1110,6 +1253,10 @@ class LocalRagEngine:
         except OSError:
             return (str(path), -1, -1)
 
+    @property
+    def _reader_index(self) -> Path:
+        return self.site_dir / "local" / "reading" / "entries.json"
+
     def _compute_meta_signature(self) -> tuple[Any, ...]:
         cat_paths = (
             (self._catalog_arg,)
@@ -1127,6 +1274,8 @@ class LocalRagEngine:
             tuple(self._file_sig(p) for p in ent_paths),
             self._file_sig(era_path),
             self._file_sig(self.collation_path),
+            self._file_sig(self._reader_index),
+            self._file_sig(self._pdf_index_path),
         )
 
     def _compute_parsed_signature(self) -> tuple[Any, ...]:
@@ -1158,6 +1307,7 @@ class LocalRagEngine:
 
         if meta_changed:
             self.catalog = self._load_catalog(self._catalog_arg)
+            self.logical_sources = set()
             self.source_titles = dict(DEFAULT_SPEC_TITLES)
             new_excluded: dict[str, set[int]] = {}
             new_page_counts: dict[str, int] = {}
@@ -1168,6 +1318,8 @@ class LocalRagEngine:
                 if not isinstance(sid, str) or not sid.strip():
                     continue
                 sid = sid.strip()
+                if src.get("page_kind") == "logical" or str(src.get("parser_engine", "")).startswith("markdown-"):
+                    self.logical_sources.add(sid)
                 if src.get("title"):
                     self.source_titles[sid] = str(src["title"])
                 if type(src.get("page_count")) is int:
@@ -1178,7 +1330,6 @@ class LocalRagEngine:
             self.eras = self._load_eras(self._eras_arg)
             self.collation_index = build_collation_index(self.collation_path)
             raw_entries = self._load_entries(self._entries_arg)
-            self._meta_sig = new_meta_sig
             reloaded = True
 
         need_index_rebuild = (
@@ -1210,9 +1361,59 @@ class LocalRagEngine:
             self.entries = [
                 entry
                 for entry in raw_entries
-                if entry.get("citations") and all(self._valid_citation(c) for c in entry["citations"])
+                if ((entry.get("status") == "published" and entry.get("verification_status") == "reviewed")
+                    or (entry.get("status") == "draft" and entry.get("verification_status") in {"source_checked", "pending_review"}))
+                and entry.get("citations") and all(self._valid_citation(c) for c in entry["citations"])
             ]
 
+            self._recent_pages.clear()
+            try:
+                self._page_images = LocalPageImages(self._pdf_index_path)
+            except (OSError, ValueError, ImportError):
+                print("PDF previews disabled. Check the local PDF index and optional dependencies.", file=sys.stderr)
+                self._page_images = LocalPageImages()
+            self._scan_only: set[tuple[str, int]] = set()
+            self.citation_terms: dict[tuple[str, int], list[str]] = {}
+            for entry in self.entries:
+                for cit in entry["citations"]:
+                    key = cit["source_id"], cit.get("physical_page", cit.get("pdf_page"))
+                    terms = self.citation_terms.setdefault(key, [])
+                    terms.extend([str(cit.get("section") or ""), *entry.get("canonical_places", [])])
+
+            # Long collation ranges do not grant access to arbitrary pages. Only add
+            # individual references present in the compiled local reading edition.
+            self._preview_files: dict[str, str] = {}
+            rows = []
+            if self._reader_index.is_file() and self._reader_index.resolve() == self._reader_index:
+                try:
+                    rows = self._load_entries(self._reader_index, parts=self._preview_files)
+                except (ValueError, OSError):
+                    print("Invalid reading edition. Rebuild it with prepare_local_reader.py.", file=sys.stderr)
+                    self._preview_files.clear()
+                for item in rows:
+                    for part in item.get("local_review", {}).get("checklist", []):
+                        name = part.get("file") if isinstance(part, dict) else None
+                        if isinstance(name, str) and re.fullmatch(r"notes-[a-f0-9]{20}\.json", name):
+                            self._preview_files[f"local/reading/{name}"] = part.get("sha256", "")
+                    for cit in item.get("local_review", {}).get("unlinked", []):
+                        if self._valid_citation(cit):
+                            self._scan_only.add((cit["source_id"], cit["physical_page"]))
+                    for cit in item.get("citations", []):
+                        if self._valid_citation(cit) and cit.get("basis") == "collation" and cit.get("references"):
+                            key = cit["source_id"], cit["physical_page"]
+                            self.citation_terms.setdefault(key, [str(item.get("title") or "")])
+            for item in self.entries + rows:
+                for asset in item.get("assets", []):
+                    if not isinstance(asset, dict) or asset.get("public_status") != "approved":
+                        continue
+                    name = asset.get("path")
+                    license_name = asset.get("license")
+                    if (isinstance(name, str) and re.fullmatch(r"assets/photos/ZQ-IMG-[0-9]{4,}\.webp", name)
+                            and name == f"assets/photos/{asset.get('asset_id')}.webp"
+                            and isinstance(license_name, str) and license_name.strip()
+                            and not re.match(r"GFDL\b", license_name.strip(), re.I) and asset.get("attribution")):
+                        self._preview_files[name] = asset.get("sha256", "")
+            self._meta_sig = new_meta_sig
         return reloaded
 
     def maybe_reload(self) -> bool:
@@ -1239,7 +1440,7 @@ class LocalRagEngine:
         for path in candidates:
             if path.is_file():
                 try:
-                    return json.loads(path.read_text(encoding="utf-8"))
+                    return json.loads(path.read_text(encoding="utf-8-sig"))
                 except (OSError, json.JSONDecodeError) as exc:
                     raise ValueError(f"Cannot read {path.name}") from exc
         return None
@@ -1252,8 +1453,29 @@ class LocalRagEngine:
             raise ValueError("catalog must contain a sources list")
         return payload
 
-    def _load_entries(self, entries_path: Path | None) -> list[dict[str, Any]]:
+    def preview_digest(self, name: str) -> str | None:
+        with self._lock:
+            if self._meta_sig != self._compute_meta_signature():
+                self._reload_locked(force=False)
+            return self._preview_files.get(name)
+
+    def _load_entries(self, entries_path: Path | None, *, parts: dict[str, str] | None = None) -> list[dict[str, Any]]:
         payload = self._load_json_with_fallback(entries_path, "entries.local.json", "entries.json")
+        if isinstance(payload, dict) and payload.get("schema_version") == 2:
+            root = entries_path.resolve().parent if entries_path else self.site_dir / "data"
+
+            def read_part(name: str) -> bytes:
+                path = root / name
+                if path.resolve() != path:
+                    raise ValueError("linked entry part")
+                if path.stat().st_size > MAX_FILE_BYTES:
+                    raise ValueError("oversized entry part")
+                return path.read_bytes()
+
+            expanded = expand_entries(payload, read_part)
+            if parts is not None:
+                parts.update({f"local/reading/{p['file']}": p["sha256"] for p in payload["parts"]})
+            payload = expanded
         if isinstance(payload, dict) and isinstance(payload.get("entries"), list):
             return [e for e in payload["entries"] if isinstance(e, dict)]
         return []
@@ -1263,7 +1485,7 @@ class LocalRagEngine:
         eras_map: dict[str, tuple[int, int]] = {}
         if target.is_file():
             try:
-                raw = json.loads(target.read_text(encoding="utf-8"))
+                raw = json.loads(target.read_text(encoding="utf-8-sig"))
                 items = raw.get("eras", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
                 for item in items:
                     if not isinstance(item, dict):
@@ -1296,6 +1518,39 @@ class LocalRagEngine:
                 and type(page) is int and 1 <= page <= self.page_counts.get(sid, page)
                 and page not in self.excluded_pages_by_source.get(sid, ()))
 
+    def cite(self, source_id: str, page_number: int) -> dict[str, Any] | None:
+        """A stable excerpt for an indexed citation only. No caller-controlled text window."""
+        with self._lock:
+            self._reload_locked(force=False)
+            key = (source_id, page_number)
+            page = self.page_index.by_page.get(key)
+            notes = self.collation_index["by_page"].get(key, [])
+            if not page or (key not in self.citation_terms and not notes):
+                return None
+            terms = [t for t in self.citation_terms.get(key, []) if len(t) >= 2 and t not in MACRO_TERMS]
+            return {
+                "ok": True,
+                "source_id": source_id,
+                "physical_page": page_number,
+                "page_kind": "logical" if source_id in self.logical_sources else "pdf",
+                "excerpt": build_bounded_excerpt(page.clean_text, terms),
+                "collation_warnings": [self._format_collation_warning(it) for it in notes[:MAX_COLLATION_WARNINGS]],
+            }
+
+    def page_image(self, source_id: str, page: int) -> PageImage | None:
+        with self._lock:
+            self._reload_locked(force=False)
+            key = source_id, page
+            if (type(page) is not int or source_id in self.logical_sources
+                    or not self._valid_citation({"source_id": source_id, "physical_page": page})
+                    or not (key in self.citation_terms or key in self.collation_index["by_page"]
+                            or key in self._scan_only or key in self._recent_pages)):
+                return None
+            source = next((s for s in self.catalog["sources"] if s.get("source_id") == source_id), None)
+            renderer = self._page_images
+        # Slow mounted storage must not hold the search index lock.
+        return renderer.render(source, page) if source else None
+
     def health(self) -> dict[str, Any]:
         with self._lock:
             self._reload_locked(force=False)
@@ -1307,6 +1562,7 @@ class LocalRagEngine:
                 "indexed_pages": len(self.page_index.pages),
                 "loaded_entries": len(self.entries),
                 "collation_items": len(self.collation_index["items"]),
+                **({"pdf_sources": len(self._page_images.records)} if self._page_images.records else {}),
             }
 
     def _entry_matches_era(self, entry: dict[str, Any], era_id: str | None) -> bool:
@@ -1460,9 +1716,10 @@ class LocalRagEngine:
             if not isinstance(cit, dict):
                 continue
             sid = str(cit.get("source_id") or "")
-            cleaned_cit = {k: cit[k] for k in ("source_id", "printed_page", "section", "public_url") if k in cit}
+            cleaned_cit = {k: cit[k] for k in ("source_id", "printed_page", "section", "public_url", "anchor_kind") if k in cit}
             cleaned_cit["physical_page"] = cit.get("physical_page", cit.get("pdf_page"))
             cleaned_cit["source_title"] = self.source_titles.get(sid, sid)
+            cleaned_cit["page_kind"] = "logical" if sid in self.logical_sources else "pdf"
             citations_out.append(cleaned_cit)
         return {
             "entry_id": str(entry.get("entry_id") or ""),
@@ -1511,7 +1768,7 @@ class LocalRagEngine:
             if len(compact) > 160:
                 compact = compact[:159] + "…"
             warning = f"{prefix}{compact}" if not compact.startswith(principle) else compact
-        if (item.get("verification_status") == "model_conclusion_unverified"
+        if (item.get("verification_status") in {"model_conclusion_unverified", "text_verified_pending_image"}
                 or item.get("resolution_status") == "pending_image_check"):
             warning += "（待核原书影像）"
         return {
@@ -1526,7 +1783,8 @@ class LocalRagEngine:
         sid = cit.get("source_id") or ""
         pg = cit.get("physical_page")
         if sid and isinstance(pg, int):
-            return f"[{sid} · 物理第 {pg} 页]"
+            kind = "逻辑" if cit.get("page_kind") == "logical" else "物理"
+            return f"[{sid} · {kind}第 {pg} 页]"
         return f"[{sid}]" if sid else ""
 
     def _synthesize_answer(
@@ -1575,7 +1833,7 @@ class LocalRagEngine:
             )
         if not blocks and page_evidences:
             ev_lines = [
-                f"· 《{ev['source_title']}》[{ev['source_id']} · 物理第 {ev['physical_page']} 页]：{ev['excerpt']}"
+                f"· 《{ev['source_title']}》{self._format_citation_tag(ev)} {ev['excerpt']}"
                 for ev in page_evidences[:4]
             ]
             blocks.append(
@@ -1597,7 +1855,7 @@ class LocalRagEngine:
             for e in matched_entries
         )
         if has_draft_or_unreviewed or page_evidences:
-            notices.append("当前结果含本地整理草稿或待复核原书页切片（尚未核对原书影像公开发布），请核对物理页码出处。")
+            notices.append("当前结果含本地整理草稿或待复核原书页切片（尚未核对原书影像公开发布），请核对来源与页码。")
         record_type_notice = " ".join(notices)
         return blocks, answer_text, record_type_notice
 
@@ -1661,8 +1919,16 @@ class LocalRagEngine:
             if sc > 0:
                 scored_entries.append((sc, entry))
 
+        def visible_match(entry: dict) -> bool:
+            text = "\n".join(str(entry.get(k) or "") for k in ("title", "summary"))
+            return supports_question(plan, [fold_for_matching(text).lower()])
+
+        focus_ids = {card["entry_id"] for _, card in scored_entries if visible_match(card)}
+        if plan.formation:
+            scored_entries = [pair for pair in scored_entries if pair[1]["entry_id"] in focus_ids]
         scored_entries.sort(
             key=lambda pair: (
+                pair[1]["entry_id"] not in focus_ids,
                 -pair[0],
                 0 if isinstance(pair[1].get("start_year"), int) else 1,
                 pair[1].get("start_year") if isinstance(pair[1].get("start_year"), int) else 99999,
@@ -1706,7 +1972,9 @@ class LocalRagEngine:
         else:
             selected_raw_entries = [entry for _, entry in scored_entries[:MAX_MATCHED_ENTRIES]]
 
-        matched_entries = [self._serialize_entry(e) for e in selected_raw_entries]
+        matched_entries = [
+            self._serialize_entry(e) | {"focus_match": e["entry_id"] in focus_ids} for e in selected_raw_entries
+        ]
 
         # Retrieve high-confidence page evidences from FTS5 / BM25 index.
         cited_pages = {(c["source_id"], c["physical_page"]) for e in matched_entries for c in e["citations"]}
@@ -1720,13 +1988,17 @@ class LocalRagEngine:
         )
         page_evidences: list[dict[str, Any]] = []
         for page, score, highlights in raw_page_hits:
-            excerpt = build_bounded_excerpt(page.clean_text, highlights, max_chars=MAX_EXCERPT_CHARS)
+            if page.is_toc:
+                continue
+            excerpt, focused = question_excerpt(page.clean_text, highlights, plan)
             ev_obj: dict[str, Any] = {
                 "source_id": page.source_id,
                 "source_title": self.source_titles.get(page.source_id, page.source_id),
                 "physical_page": page.physical_page,
+                "page_kind": "logical" if page.source_id in self.logical_sources else "pdf",
                 "excerpt": excerpt,
                 "score": round(score, 4),
+                "focus_match": focused,
             }
             page_cl_items = self.collation_index["by_page"].get((page.source_id, page.physical_page), [])
             p1_items = [it for it in page_cl_items if str(it.get("principle") or "").upper() == "P1"]
@@ -1734,46 +2006,13 @@ class LocalRagEngine:
                 ev_obj["p1_warning"] = self._format_collation_warning(p1_items[0])["warning"]
             page_evidences.append(ev_obj)
 
-        # Strict abstention: global group coverage + per-document co-occurrence for unrecognized constraints.
+        page_evidences.sort(key=lambda ev: not ev["focus_match"])
         entry_folded_docs = [
-            fold_for_matching(
-                " ".join(
-                    [str(e.get(k) or "") for k in ("title", "summary", "body")]
-                    + list(e.get("place_names") or [])
-                    + list(e.get("canonical_places") or [])
-                )
-            ).lower()
-            for e in selected_raw_entries
+            fold_for_matching("\n".join(str(e.get(k) or "") for k in ("title", "summary"))).lower()
+            for e in matched_entries
         ]
-        page_folded_docs = [
-            fold_for_matching(
-                f"{self.source_titles.get(page.source_id, '')} {page.clean_text}"
-            ).lower()
-            for page, _, _ in raw_page_hits
-        ]
-        supporting_text = " ".join(page_folded_docs + entry_folded_docs)
-
-        def _group_in_doc(grp: set[str], doc: str) -> bool:
-            return any(fold_for_matching(term).lower() in doc for term in grp)
-
-        specific_groups = [
-            (idx, g) for idx, g in enumerate(plan.focal_groups) if g - GENERIC_NOISE_TERMS
-        ]
-        covered = all(_group_in_doc(grp, supporting_text) for _, grp in specific_groups)
-
-        # Block stitched cross-document false positives (e.g., 龙山 on page A + 2025 on page B + GDP on page C).
-        if covered:
-            rec_groups = [grp for idx, grp in specific_groups if idx in plan.recognized_group_indices]
-            unrec_groups = [grp for idx, grp in specific_groups if idx not in plan.recognized_group_indices]
-            if rec_groups and unrec_groups:
-                all_docs = entry_folded_docs + page_folded_docs
-                co_occurs = any(
-                    any(_group_in_doc(rg, doc) for rg in rec_groups)
-                    and all(_group_in_doc(ug, doc) for ug in unrec_groups)
-                    for doc in all_docs
-                )
-                if not co_occurs:
-                    covered = False
+        page_folded_docs = [fold_for_matching(e["excerpt"]).lower() for e in page_evidences]
+        covered = supports_question(plan, entry_folded_docs + page_folded_docs)
 
         if (not matched_entries and not page_evidences) or not covered:
             return {
@@ -1789,6 +2028,7 @@ class LocalRagEngine:
                 "record_type_notice": "",
             }
 
+        self._recent_pages.extend((e["source_id"], e["physical_page"]) for e in page_evidences)
         # Select relevant cross-volume collation warnings (P1/P2/P3) without township-broad noise.
         raw_cl_terms = [
             t for t in plan.primary_terms + plan.alias_terms
@@ -1811,15 +2051,22 @@ class LocalRagEngine:
                     direct_ids.add(note["id"])
                     if note["id"] not in warnings:
                         linked = {k: str(note.get(k) or "") for k in ("id", "principle", "topic", "warning")}
-                        if note.get("resolution_status") == "pending_image_check":
+                        if note.get("resolution_status") == "pending_image_check" and "待核原书影像" not in linked["warning"]:
                             linked["warning"] += "（待核原书影像）"
                         warnings[note["id"]] = linked
         for key in evidence_pages:
             for item in self.collation_index["by_page"].get(key, []):
                 direct_ids.add(item["id"])
                 warnings[item["id"]] = self._format_collation_warning(item)
+        for item in self.collation_index["items"]:
+            if (item["id"] in warnings or source_ids.intersection(item.get("volumes_involved", []))) and (
+                    collation_matches_question(plan, item)):
+                warnings[item["id"]] = self._format_collation_warning(item) | {"basis": "subject"}
+        for wid, warning in warnings.items():
+            warning.setdefault("basis", "linked" if wid in direct_ids else "related")
+        ranks = {"subject": 0, "linked": 1, "related": 2}
         collation_warnings = sorted(warnings.values(), key=lambda w: (
-            w["id"] not in direct_ids, w["principle"], w["id"]
+            ranks[w["basis"]], w["principle"], w["id"]
         ))[:MAX_COLLATION_WARNINGS]
 
         answer_blocks, answer_text, record_type_notice = self._synthesize_answer(
@@ -1903,7 +2150,21 @@ def make_request_handler(
             if path.is_dir():
                 path = next((path / name for name in ("index.html", "index.htm") if (path / name).is_file()), path)
             try:
-                safe = path.resolve(strict=True) == path and path.is_relative_to(site_root) and path.is_file()
+                name = path.relative_to(site_root).as_posix()
+                static = STATIC_FILE.fullmatch(name)
+                digest = None if static else engine.preview_digest(name)
+                safe = (static or digest) and path.resolve(strict=True) == path and path.is_file()
+                if safe and digest:
+                    with path.open("rb") as handle:
+                        data = handle.read(MAX_FILE_BYTES + 1)
+                    if len(data) > MAX_FILE_BYTES or hashlib.sha256(data).hexdigest() != digest:
+                        self.send_error(HTTPStatus.NOT_FOUND)
+                        return None
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", self.guess_type(str(path)))
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    return io.BytesIO(data)
             except (ValueError, OSError, RuntimeError):
                 safe = False
             if not safe:
@@ -1913,6 +2174,8 @@ def make_request_handler(
 
         def end_headers(self) -> None:
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             super().end_headers()
@@ -1930,10 +2193,10 @@ def make_request_handler(
             if path == "/api/health":
                 self._send_json(HTTPStatus.OK, engine.health())
                 return
-            if path == "/api/ask":
+            if path in {"/api/ask", "/api/citation", "/api/page"}:
                 self._send_json(
                     HTTPStatus.METHOD_NOT_ALLOWED,
-                    {"ok": False, "error": "Use POST /api/ask with JSON payload."},
+                    {"ok": False, "error": f"Use POST {path} with JSON payload."},
                 )
                 return
             if path.startswith("/api/"):
@@ -1949,7 +2212,7 @@ def make_request_handler(
                     {"ok": False, "error": "Use GET /api/health."},
                 )
                 return
-            if path != "/api/ask":
+            if path not in {"/api/ask", "/api/citation", "/api/page"}:
                 self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"Unknown endpoint: {path}"})
                 return
 
@@ -2004,6 +2267,40 @@ def make_request_handler(
                     HTTPStatus.BAD_REQUEST,
                     {"ok": False, "error": "Request body must be a JSON object."},
                 )
+                return
+
+            if path in {"/api/citation", "/api/page"}:
+                sid, number = req.get("source_id"), req.get("physical_page")
+                if (not isinstance(sid, str) or not re.fullmatch(r"ZQ-S\d{3}", sid)
+                        or type(number) is not int or number < 1):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid citation."})
+                    return
+                if path == "/api/page":
+                    if set(req) != {"source_id", "physical_page"}:
+                        self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid page request."})
+                        return
+                    try:
+                        image = engine.page_image(sid, number)
+                    except (OSError, ImportError, RuntimeError, ValueError, KeyError):
+                        self._send_json(HTTPStatus.CONFLICT, {"ok": False, "error": "Original unavailable or changed."})
+                        return
+                    if image is None:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "No preview for this page."})
+                        return
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Content-Length", str(len(image.jpeg)))
+                    self.send_header("X-Volume-Number", str(image.volume))
+                    self.send_header("X-Volume-Count", str(image.volumes))
+                    self.send_header("X-Volume-Page", str(image.page))
+                    self.end_headers()
+                    self.wfile.write(image.jpeg)
+                    return
+                result = engine.cite(sid, number)
+                if result is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "No matching evidence page."})
+                else:
+                    self._send_json(HTTPStatus.OK, result)
                 return
 
             question = req.get("question")
@@ -2114,8 +2411,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Disable SQLite FTS5 and force pure-Python BM25 fallback index",
     )
+    parser.add_argument("--open", action="store_true", help="Open a browser, reusing a running local reader if available")
     parser.add_argument("--quiet", action="store_true", help="Suppress per-request access logs")
     return parser.parse_args(argv)
+
+
+def _reader_running(host: str, port: int) -> bool:
+    connection = HTTPConnection(host, port, timeout=2)
+    try:
+        connection.request("GET", "/api/health")
+        response = connection.getresponse()
+        if response.status != 200 or response.headers.get_content_type() != "application/json":
+            return False
+        data = json.loads(response.read(4096))
+        return (isinstance(data, dict) and data.get("ok") is True and data.get("loopback_only") is True
+                and data.get("service") == SERVICE_NAME)
+    except (OSError, ValueError, HTTPException):
+        return False
+    finally:
+        connection.close()
+
+
+def _preview_url(host: str, port: int, local: bool) -> str:
+    address = f"[{host}]" if ":" in host else host
+    return f"http://{address}:{port}/" + ("?local=1" if local else "") + "#map"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2135,6 +2454,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: Site directory not found: {args.site}", file=sys.stderr)
         return 1
 
+    if not 0 <= args.port <= 65535:
+        print("ERROR: Port must be between 0 and 65535", file=sys.stderr)
+        return 2
+    host = "127.0.0.1" if safe_host == "localhost" else safe_host
+    local = all((args.site / "data" / name).is_file() for name in ("catalog.local.json", "entries.local.json"))
+    if args.open and args.port and _reader_running(host, args.port):
+        url = _preview_url(host, args.port, local)
+        print(f"[{SERVICE_NAME}] Already listening at {url}")
+        webbrowser.open(url)
+        return 0
+    if args.open:
+        print(f"[{SERVICE_NAME}] Loading the book index. Keep this window open while reading.", flush=True)
     collation_path = args.collation or discover_default_collation_jsonl(ROOT)
     engine = LocalRagEngine(
         site_dir=args.site,
@@ -2145,22 +2476,22 @@ def main(argv: list[str] | None = None) -> int:
         use_fts=not args.no_fts,
     )
     health = engine.health()
-    server = create_server(
-        engine=engine,
-        site_dir=args.site,
-        host=safe_host,
-        port=args.port,
-        quiet=args.quiet,
-    )
-    bound_host, bound_port = server.server_address[:2]
-    url_host = f"[{bound_host}]" if ":" in str(bound_host) else str(bound_host)
+    try:
+        server = create_server(engine=engine, site_dir=args.site, host=host, port=args.port, quiet=args.quiet)
+    except OSError as exc:
+        engine.close()
+        print(f"ERROR: {exc}. Use --port 0 for an available loopback port.", file=sys.stderr)
+        return 1
+    url = _preview_url(host, server.server_port, local)
     print(
-        f"[{SERVICE_NAME}] Listening on http://{url_host}:{bound_port}/?local=1 "
+        f"[{SERVICE_NAME}] Listening on {url} "
         f"(backend={engine.page_index.backend}, books={health['indexed_books']}, "
         f"pages={health['indexed_pages']}, entries={health['loaded_entries']}, "
         f"collations={health['collation_items']})"
     )
     try:
+        if args.open:
+            webbrowser.open(url)
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nShutting down loopback RAG server.")

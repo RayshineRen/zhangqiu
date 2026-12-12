@@ -364,6 +364,97 @@ class LocalRagTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return server.server_port
 
+    def test_related_terms_need_joint_evidence_but_separate_lookups_can_span_pages(self):
+        plan = RAG_MOD.analyze_query("城子崖与东平陵是什么关系？")
+        self.assertFalse(RAG_MOD.supports_question(plan, ["城子崖", "东平陵"]))
+        self.assertTrue(RAG_MOD.supports_question(plan, ["城子崖与东平陵"]))
+        separate = RAG_MOD.analyze_query("分别介绍城子崖和东平陵")
+        self.assertTrue(RAG_MOD.supports_question(separate, ["城子崖", "东平陵"]))
+        meeting = RAG_MOD.analyze_query("李清照和李开先见过面吗")
+        self.assertFalse(RAG_MOD.supports_question(meeting, ["人物索引 李清照 李开先"]))
+        self.assertFalse(RAG_MOD.supports_question(meeting, ["李清照。李开先与友人见面"]))
+        self.assertTrue(RAG_MOD.supports_question(meeting, ["假设例句 李清照和李开先没有见面"]))
+        for backend in (True, False):
+            engine = self._make_engine(use_fts=backend)
+            self.addCleanup(engine.close)
+            self.assertTrue(engine.ask(question="城子崖与旧军是什么关系")["abstained"])
+
+    def test_open_reuses_only_the_existing_loopback_reader(self):
+        from unittest.mock import patch
+        port = self._serve_fixture()
+        with patch.object(RAG_MOD.webbrowser, "open") as browser:
+            args = ["--open", "--port", str(port), "--site", str(self.site_dir), "--host", "localhost"]
+            self.assertEqual(0, RAG_MOD.main(args))
+            browser.assert_called_once_with(f"http://127.0.0.1:{port}/?local=1#map")
+            self.assertEqual(2, RAG_MOD.main(["--open", "--port", "-1"]))
+            self.assertEqual(1, browser.call_count)
+        self.assertEqual("http://[::1]:8080/#map", RAG_MOD._preview_url("::1", 8080, False))
+
+    def test_same_subject_disagreements_are_distinguished_from_shared_sources(self):
+        plan = RAG_MOD.analyze_query("章丘县是哪一年设立的？")
+        correct = {"topic": "某年改旧县为章丘县年份异说", "entities": ["章丘县"]}
+        self.assertTrue(RAG_MOD.collation_matches_question(plan, correct))
+        for topic in ("《章丘县志》所记地名", "章丘县改隶年份", "撤销章丘县设立章丘市"):
+            self.assertFalse(RAG_MOD.collation_matches_question(plan, dict(correct, topic=topic)))
+        subject = RAG_MOD.analyze_query("甲地出土文物")
+        self.assertFalse(RAG_MOD.collation_matches_question(subject, {"topic": "《甲地文物》误文"}))
+
+    def test_administrative_formation_requires_the_unit_as_object(self):
+        county = RAG_MOD.analyze_query("章丘县是哪一年设立的？")
+        revoked = "撤销章丘县设立县级章丘市。"
+        for unrelated in (revoked, "成立章丘县博物馆。", "建章丘县工委。", "撤销章丘县，设立章丘市。",
+                          "章丘县设立了新学校。", "改名章丘县图书馆。"):
+            self.assertFalse(RAG_MOD.supports_question(county, [unrelated]), unrelated)
+        for witness in ("旧县改称章丘县。", "改名为章丘县，载入后志。", "置章邱县。", "章丘县始置于某年。"):
+            self.assertTrue(RAG_MOD.supports_question(county, [witness]), witness)
+        city = RAG_MOD.analyze_query("章丘市是什么时候设立的？")
+        self.assertTrue(RAG_MOD.supports_question(city, [revoked]))
+        self.assertFalse(RAG_MOD.supports_question(city, ["置章丘县。"]))
+
+    def test_question_subject_survives_natural_wording_and_traditional_script(self):
+        for question, witness, weak in (
+            ("为什么叫章丘？", "县名取自章丘山。", "章丘县沿革。"),
+            ("章丘的名字是怎么来的", "章丘的得名。", "新河村得名。"),
+            ("绣惠为什么叫绣惠", "绣惠镇得名考。", "绣惠公园。"),
+            ("齐长城在章丘经过哪些村？", "齐长城沿线村庄。", "齐长城的高度。"),
+            ("章丘铁锅是怎么打出来的？", "手工锻打铁锅。", "某店售卖铁锅。"),
+            ("哪裡发现了蛋壳黑陶？", "发现蛋殼黑陶。", "陈列蛋壳黑陶。"),
+        ):
+            with self.subTest(question=question):
+                plan = RAG_MOD.analyze_query(question)
+                self.assertTrue(RAG_MOD.supports_question(plan, [RAG_MOD.fold_for_matching(witness)]))
+                self.assertFalse(RAG_MOD.supports_question(plan, [weak]))
+
+    def test_joint_evidence_appears_in_a_single_bounded_visible_excerpt(self):
+        plan = RAG_MOD.analyze_query("城子崖和东平陵是什么关系")
+        far_apart = "城子崖。" + "山川风物" * 90 + "东平陵。"
+        text, supported = RAG_MOD.question_excerpt(far_apart, ["城子崖"], plan)
+        self.assertFalse(supported)
+        self.assertLessEqual(len(text), 160)
+        together = far_apart + "合成例句，城子崖与东平陵同时出现。"
+        text, supported = RAG_MOD.question_excerpt(together, ["城子崖"], plan)
+        self.assertTrue(supported)
+        self.assertIn("城子崖与东平陵", text)
+        self.assertLessEqual(len(text), 160)
+        self.assertIn(text.strip("…"), together)
+
+    def test_citation_endpoint_respects_bounds_and_exclusions(self):
+        catalog_path = self.site_dir / "data" / "catalog.local.json"
+        catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+        catalog["sources"][0]["page_kind"] = "logical"
+        catalog_path.write_text(json.dumps(catalog), encoding="utf-8-sig")
+        port = self._serve_fixture()
+        url = f"http://127.0.0.1:{port}/api/citation"
+        for page, expected in [(True, 400), (0, 400), (1, 404), (201, 404), (90, 200)]:
+            status, _, data = _http_json(url, method="POST", payload={"source_id": "ZQ-S001", "physical_page": page})
+            self.assertEqual(expected, status)
+            if status == 200:
+                self.assertEqual("logical", data["page_kind"])
+                self.assertLessEqual(len(data["excerpt"]), 160)
+                self.assertNotIn("z-library", data["excerpt"])
+                self.assertTrue(data["collation_warnings"])
+        self.assertEqual(405, _http_json(url)[0])
+
     def test_filters_cannot_supply_missing_question_evidence(self):
         for use_fts in (True, False):
             engine = self._make_engine(use_fts=use_fts)
@@ -383,6 +474,55 @@ class LocalRagTests(unittest.TestCase):
             positive = engine.ask(question='"旧军"*', record_type="oral_history")
             self.assertFalse(positive["abstained"])
             self.assertEqual({("ZQ-S023", 34)}, {(p["source_id"], p["physical_page"]) for p in positive["page_evidences"]})
+
+    def test_reader_adds_only_referenced_context_pages_and_reloads_revocations(self):
+        book = self.parsed_root / "02-zhangqiu-xianzhi-1992"
+        with (book / "full.md").open("a", encoding="utf-8") as f:
+            f.write("\n<!-- page: 17 -->\n示例甲页的上下文材料。\n<!-- page: 19 -->\n未引用的资料页示例。\n")
+        engine = self._make_engine()
+        self.addCleanup(engine.close)
+        self.assertIsNone(engine.cite("ZQ-S001", 17))
+        index = self.site_dir / "local" / "reading" / "entries.json"
+        index.parent.mkdir(parents=True)
+        from entry_bundle import write_entries
+        item = {"title": "示例", "citations": [
+            dict(source_id="ZQ-S001", physical_page=17, basis="collation", references=["ZQ-CL-001"]),
+            dict(source_id="ZQ-S001", physical_page=19)
+        ]}
+        write_entries(index, {"entries": [item]}, split=True)
+        self.assertIn("示例甲页", engine.cite("ZQ-S001", 17)["excerpt"])
+        self.assertIsNone(engine.cite("ZQ-S001", 19))
+        write_entries(index, {"entries": []}, split=True)
+        self.assertIsNone(engine.cite("ZQ-S001", 17))
+
+    def test_only_current_reader_parts_are_served(self):
+        from entry_bundle import write_entries, pack_parts
+        path = self.site_dir / "local" / "reading" / "entries.json"
+        notes, blobs = pack_parts("notes", [dict(id="note")])
+        write_entries(path, {"entries": [dict(title="example", local_review={"checklist": notes})]}, split=True)
+        for name, blob in blobs.items():
+            (path.parent / name).write_bytes(blob)
+        part = json.loads(path.read_text("utf8"))["parts"][0]["file"]
+        port = self._serve_fixture()
+
+        def status(file):
+            conn = HTTPConnection("127.0.0.1", port, timeout=5)
+            try:
+                conn.request("GET", "/local/reading/" + file)
+                return conn.getresponse().status
+            finally:
+                conn.close()
+
+        for name in (part, *blobs):
+            self.assertEqual(200, status(name))
+        saved = (path.parent / part).read_bytes()
+        (path.parent / part).write_bytes(saved + b" ")
+        self.assertEqual(404, status(part))
+        (path.parent / part).write_bytes(saved)
+        write_entries(path, {"entries": []}, split=True)
+        self.assertEqual(200, status("entries.json"))
+        for name in (part, *blobs):
+            self.assertEqual(404, status(name))
 
     def test_corpus_instructions_stay_quoted_and_cannot_change_citations(self):
         book = self.parsed_root / "02-zhangqiu-xianzhi-1992"
@@ -440,7 +580,11 @@ class LocalRagTests(unittest.TestCase):
         target.mkdir()
         (target / "index.html").write_text("fixture", encoding="utf8")
         _link_directory(target, link)
+        for name in ("source.pdf", "data/pdf_sources.json", "full.md"):
+            (self.site_dir / name).write_bytes(b"private")
         for method, path, headers, expected in (
+            ("GET", "/source.pdf", {}, 404), ("GET", "/data/pdf_sources.json", {}, 404),
+            ("HEAD", "/full.md", {}, 404),
             ("GET", "/", {}, 200), ("GET", "/linked/", {}, 404),
             ("HEAD", "/linked/index.html", {}, 404), ("GET", "/layers/", {}, 404),
             ("GET", "/api/health", {"Host": "example.invalid"}, 403),

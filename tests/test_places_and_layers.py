@@ -19,6 +19,7 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from build_public import build_public_site  # noqa: E402
+from entry_bundle import pack_entries, pack_parts  # noqa: E402
 import entity_aliases  # noqa: E402
 import places_registry  # noqa: E402
 from validate_collation_checklist import DRIVE_ID_RE  # noqa: E402
@@ -103,6 +104,20 @@ class PlacesAndLayersTests(unittest.TestCase):
     def test_places_registry_passes_district_polygon_audit(self):
         violations = places_registry.audit_places_against_district(places_registry.PLACES_REGISTRY)
         self.assertEqual([], violations, f"Unexpected out-of-district places: {violations}")
+
+    def test_registry_export_cannot_overwrite_local_gazetteer(self):
+        with tempfile.TemporaryDirectory() as td:
+            existing = Path(td) / "existing.jsonl"
+            existing.write_text("saved", encoding="utf-8")
+            with self.assertRaises(FileExistsError):
+                places_registry.export_gazetteer_jsonl(existing)
+            self.assertEqual("saved", existing.read_text(encoding="utf-8"))
+            with self.assertRaisesRegex(ValueError, "cannot replace"):
+                places_registry.export_gazetteer_jsonl(places_registry.DEFAULT_GAZETTEER)
+            with self.assertRaisesRegex(ValueError, "numeric"):
+                places_registry.resolve_place("测试村", gazetteer_overrides=[
+                    {"name": "测试村", "place_id": "zq-place-011"}
+                ])
 
     def test_resolve_entry_places_and_gazetteer_override_roundtrip(self):
         resolved = places_registry.resolve_entry_places(
@@ -360,14 +375,32 @@ class BrowserBoundaryTests(unittest.TestCase):
             pin = {"place_id": "sample-pin", "name": "示例古村", "coordinates": [117.4, 36.7],
                    "crs": "WGS84", "verification_status": "source_checked"}
             entry = {"entry_id": "draft", "status": "draft", "verification_status": "source_checked",
-                     "title": "示例古村 <em data-marker>测试</em>", "summary": "示例古村",
+                     "title": "示例古村 <em data-marker>测试</em>", "summary": "示例古村与林甲",
                      "start_year": -1, "end_year": 1, "place_names": ["示例古村"],
                      "places": [pin], "citations": [{"source_id": "S1", "physical_page": 1}]}
-            reviewed = {**entry, "entry_id": "reviewed", "status": "published", "verification_status": "reviewed",
+            reviewed = {**entry, "entry_id": "reviewed", "summary": "示例古村与林乙", "status": "published", "verification_status": "reviewed",
                         "places": [{**pin, "verification_status": "reviewed", "coordinates": [117.6, 36.8]}]}
             excluded = {**entry, "entry_id": "excluded", "citations": [{"source_id": "S1", "physical_page": 9}]}
-            (site / "data/catalog.local.json").write_text(json.dumps(catalog), encoding="utf8")
             (site / "data/entries.local.json").write_text(json.dumps({"entries": [entry, reviewed, excluded]}), encoding="utf8")
+            reading = site / "local" / "reading"
+            reading.mkdir(parents=True)
+            essay = {**entry, "entry_id": "test-essay", "verification_status": "pending_review",
+                     "title": "示例专题", "summary": "从村名开始（ZQ-S001 p.3）",
+                     "body": "### 示例章节\n<em data-marker>示例</em> （ZQ-S001 p.4）" +
+                             ("\n" + "用于验证长文续读。" * 10) * 12,
+                     "citations": [dict(source_id="ZQ-S001", physical_page=p) for p in (4, 3)]}
+            catalog["sources"].append(dict(source_id="ZQ-S001", title="合成汇编", page_count=4, page_kind="logical"))
+            (site / "data/catalog.local.json").write_text(json.dumps(catalog), encoding="utf8")
+            sample = dict(id="ZQ-CL-901", topic="示例校勘", principle="P2",
+                          verification_status="model_conclusion_unverified",
+                          variants=[dict(label="旧说", summary="<em data-marker>合成异文</em>",
+                                         record_layer="compiled_history_or_oral",
+                                         citations=[dict(source_id="ZQ-S001", physical_pages="2-4", indexed_pages=[2, 4])])])
+            checklist, notes = pack_parts("notes", [sample])
+            essay["local_review"] = {"checklist": checklist}
+            parts = {**pack_entries({"schema_version": 1, "entries": [essay]}, split=True), **notes}
+            for name, blob in parts.items():
+                (reading / name).write_bytes(blob)
             heritage_fixture = {
                 "type": "FeatureCollection",
                 "schema_version": 1,
@@ -484,11 +517,18 @@ class BrowserBoundaryTests(unittest.TestCase):
                         expected = {
                             "/data/catalog.local.json",
                             "/data/entries.local.json",
+                            "/local/reading/entries.json",
+                            "/local/atlas/zhangqiu_townships.geojson",
+                            "/local/atlas/water_and_springs.geojson",
+                            "/local/atlas/qi_great_wall.geojson",
+                            "/local/atlas/ancient_seats.geojson",
                             "/data/heritage_sites.local.json",
                             "/data/historic_maps.local.json",
                             "/local/historic_maps/sample-1833.webp",
                             "/api/health",
                         } if private else set()
+                        if private:
+                            expected.update("/local/reading/" + name for name in parts)
                         if live:
                             expected.add("/api/ask")
                         self.assertEqual(expected, sensitive)
@@ -507,6 +547,7 @@ class BrowserBoundaryTests(unittest.TestCase):
     if (location.search.includes("backend=1")) {
       rag.open({question:"示例古村"});
       for (let i = 0; i < 300 && !el("rag-results").textContent.includes("合成服务已收到问题"); i++) await pause(10);
+      check(el("rag-dialog").open, "finishing initial data load interrupted the question");
       check(el("rag-results").textContent.includes("合成服务已收到问题"), "pending health probe lost first question");
       await rag.ask("长".repeat(3000));
       check(el("rag-results").textContent.includes("合成请求过长"), "body error disguised as offline search");
@@ -518,6 +559,20 @@ class BrowserBoundaryTests(unittest.TestCase):
     for (let i = 0; i < 300 && !(app.state.dataLoaded && el("map-status-line").textContent.includes("4/4")); i++) await pause(10);
     check(app.state.dataLoaded && app.state.eras[0].start_year === -6500, "era validation");
     check(!document.querySelector("em[data-marker]"), "markup reached DOM");
+    check(app.state.essays.length === (app.localMode ? 1 : 0), "private reading edition crossed boundary");
+    check(app.state.notes.size === (app.localMode ? 1 : 0), "private notes crossed boundary");
+    if (app.localMode) {
+      window.ZhangqiuChecks.showNote("ZQ-CL-901");
+      check(el("note-dialog").open && !document.querySelector("em[data-marker]"), "escaped note preview");
+      check(document.querySelectorAll("[data-note-page]").length === 2, "expanded unauthorized pages");
+      document.querySelector("[data-note-page]").click();
+      check(el("evidence-dialog").open && el("evidence-body").textContent.includes("汇编逻辑第 2 页") &&
+            !el("open-page-image"), "note opened the wrong edition");
+      el("evidence-dialog").close();
+      check(el("note-dialog").open, "lost note while returning from citation");
+      el("note-dialog").close();
+    }
+    check(!app.state.records.has("excluded"), "excluded record is readable");
     check(el("stat-entries").textContent === (app.localMode ? "1" : "0"), "verified stories");
     check(el("place-count").textContent === (app.localMode ? "1" : "0"), "verified places");
     check(el("map-era-stats").textContent.includes(app.localMode ? "已核验 1" : "已核验文献地点 0"), "map statistics");
@@ -636,11 +691,76 @@ class BrowserBoundaryTests(unittest.TestCase):
     await rag.ask("火星卫星轨道", {placeName:"示例古村"});
     check(el("rag-results").textContent.includes("严格拒答"), "question independent of place filter");
     if (app.localMode) {
+      await rag.ask("林甲和林乙见过面吗");
+      check(el("rag-results").textContent.includes("严格拒答"), "stitched unrelated cards into a relationship");
+      await rag.ask("分别介绍林甲和林乙");
+      check(el("rag-results").textContent.includes("命中知识卡"), "explicit separate accounts were lost");
       await rag.ask("示例古村");
       check(el("rag-results").textContent.includes("命中知识卡"), "static fallback failed");
       check(!document.querySelector("em[data-marker]"), "evidence became markup");
     }
     el("close-rag-dialog").click();
+    el("open-lookup").click();
+    el("lookup-input").value = "示例古村";
+    el("lookup-input").dispatchEvent(new Event("input"));
+    check(Boolean(el("lookup-list").children.length) === app.localMode, "lookup revealed a hidden draft");
+    check(!document.querySelector("em[data-marker]"), "unescaped lookup suggestions");
+    el("lookup-dialog").close();
+    if (app.localMode) {
+      app.showStory("test-essay");
+      check(location.hash === "#read?id=test-essay" && !el("view-read").hidden, "reader deep link");
+      const cite = document.querySelector(".rd-summary .rd-cite-btn");
+      check(cite?.textContent === "[1]" && cite.title.includes("汇编逻辑第 3 页"), "logical citations or note order");
+      check(!document.querySelector("em[data-marker]"), "reader markup injection");
+      document.querySelector(".rd-btn[aria-pressed]").click();
+      const offset = () => document.querySelectorAll(".rd-prose p")[5].getBoundingClientRect().top
+        - document.querySelector(".rd-toolbar").offsetHeight;
+      window.scrollBy({top:offset()-12,behavior:"instant"});
+      await pause(60);
+      location.hash = "shelf";
+      await pause(40);
+      check(el("saved-list").textContent.includes("示例专题"), "bookmark navigation");
+      check(el("recent-list").textContent.includes("接着读"), "lost reading position");
+      el("saved-list").querySelector("[data-read]").click();
+      await pause(60);
+      check(Math.abs(offset() - 12) < 4, "bookmark did not return to paragraph");
+      location.hash = "shelf";
+      await pause(60);
+      el("clear-recent").click();
+      check(el("recent-section").hidden && el("saved-list").textContent.includes("示例专题"), "cleared saved book with progress");
+    }
+    const ruler = window.ZhangqiuRuler;
+    const synthetic = [
+      {place_id: "a", coordinates: [117, 36.7], terms: ["甲地", "旧城"]},
+      {place_id: "b", coordinates: [117, 36.8], terms: ["乙地"]},
+      {place_id: "c", coordinates: [117.5, 36.8], terms: ["丙地", "旧城"]}
+    ];
+    const hit = ruler.question("从甲地到乙地有多远？", synthetic);
+    check(hit?.km > 11.11 && hit.km < 11.13, "distance units");
+    for (const q of ["旧城到乙地多远", "甲地到乙地开车多少公里", "甲地和乙地的来历", "甲地到甲地有多远"]) {
+      check(!ruler.question(q, synthetic), "unreliable distance for " + q);
+    }
+    location.hash = "map?place=seat:zq-place-chengziya&to=seat:zq-place-dongpingling";
+    await pause(40);
+    check(!el("distance-caption").hidden && document.querySelectorAll(".comparison-point").length === 2,
+          "lost two-point distance on deep link");
+    document.querySelector("#measure-picker [data-swap]").click();
+    check(map.getSelectedPlace()?.place_id === "zq-place-dongpingling", "distance endpoints did not swap");
+    document.querySelector("#measure-picker [data-clear]").click();
+    check(el("distance-caption").hidden && !location.hash.includes("to="), "stale distance");
+    location.hash = "map?walk=seats&step=2";
+    await pause(40);
+    check(map.getSelectedPlace()?.place_id === "zq-place-dongpingling", "tour step link");
+    check(el("layer-journey").querySelectorAll(".walk-marker").length === 5, "tour coordinates");
+    el("walk-next").click();
+    check(location.hash.includes("step=3") && map.getSelectedPlace()?.place_id === "zq-place-xiuhui", "tour next");
+    if (app.localMode) {
+      location.hash = "map?place=heritage%3Azq-wb-901&year=1833&overlay=sample-1833&split=38&opacity=45";
+      await pause(40);
+      check(map.getSelectedPlace()?.name === "示例文保古迹", "heritage link");
+      check(!el("historic-divider").hidden && el("historic-split").value === "38" &&
+            el("historic-map-opacity").value === "45", "lost comparison link");
+    }
     location.hash = "sources";
     await pause(30);
     check(getComputedStyle(el("source-grid")).gridTemplateColumns.trim().split(/\\s+/).length === 1, "mobile sources not single column");

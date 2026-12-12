@@ -726,11 +726,14 @@ def _clone_place(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+DEFAULT_GAZETTEER = SCRIPT_DIR.parent / "data" / "private" / "places_gazetteer.jsonl"
+
+
 def load_gazetteer_jsonl(path: Path) -> dict[str, dict[str, Any]]:
     """Load overrides with the same checks as the programmatic merge entry point."""
-    if not path.is_file():
-        return {}
-    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+    if not records:
+        raise ValueError(f"empty gazetteer: {path.name}")
     return _normalize_overrides(records)
 
 
@@ -747,6 +750,8 @@ def _normalize_overrides(
                                                    for k in ("name", "place_id")):
             raise ValueError("gazetteer record requires a name and place_id")
         name, pid = record["name"], record["place_id"]
+        if pid.startswith("zq-place-") and pid.removeprefix("zq-place-").isdigit():
+            raise ValueError(f"numeric reference ID cannot be used as a place_id: {pid}")
         if pid in PLACES_BY_ID and normalize_place_name(name) != PLACES_BY_ID[pid]["name"]:
             raise ValueError(f"gazetteer place_id belongs to another place: {pid}")
         if pid in by_id and by_id[pid] != record:
@@ -1373,12 +1378,15 @@ def audit_places_against_district(
 
 def export_gazetteer_jsonl(output_path: Path) -> int:
     """Export all PLACES_REGISTRY records as deterministic UTF-8 JSONL."""
+    if output_path.resolve() == DEFAULT_GAZETTEER.resolve():
+        raise ValueError("registry export cannot replace the private gazetteer")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         json.dumps(_clone_place(rec), ensure_ascii=False)
         for rec in PLACES_REGISTRY.values()
     ]
-    output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with output_path.open("x", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n".join(lines) + "\n")
     return len(lines)
 
 
@@ -1387,8 +1395,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--export",
         type=Path,
-        default=SCRIPT_DIR.parent / "data" / "private" / "places_gazetteer.jsonl",
-        help="Export places registry to a JSONL gazetteer file",
+        help="Export to a new JSONL file (never replaces the local gazetteer)",
     )
     parser.add_argument(
         "--sync-layers",
@@ -1402,8 +1409,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Target directory for --sync-layers",
     )
     args = parser.parse_args(argv)
-    count = export_gazetteer_jsonl(args.export)
-    print(f"Exported {count} Zhangqiu places -> {args.export}")
+    if not args.export and not args.sync_layers:
+        parser.print_help()
+        return 0
+    if args.export:
+        try:
+            count = export_gazetteer_jsonl(args.export)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        print(f"Exported {count} Zhangqiu places -> {args.export}")
     if args.sync_layers:
         paths = sync_geo_layers(args.layers_dir)
         print(f"Synchronized {len(paths)} GeoJSON layers -> {args.layers_dir}")

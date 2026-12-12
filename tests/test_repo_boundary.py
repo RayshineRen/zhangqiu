@@ -1,5 +1,6 @@
 """Unit tests for the Git-tracked/staged public repository boundary scanner and Git hook installer."""
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -28,6 +29,20 @@ class RepoBoundaryScannerTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
+
+    def test_repo_templates_cannot_become_a_release(self):
+        for name, example in BOUNDARY.SITE_TEMPLATES.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(example), encoding="utf8")
+            self.assertEqual([], BOUNDARY.scan_files(self.root, [name]))
+            for payload in [{**example, "notes": ["sample"]}, {**example, "entries": [{}]}, {}]:
+                path.write_text(json.dumps(payload), encoding="utf8")
+                self.assertTrue(BOUNDARY.scan_files(self.root, [name]))
+        for name in ["edition.tar.gz", "pdf_volumes.json", "pdf_sources.json", "full.md",
+                     "site/data/notes-0123456789abcdefabcd.json"]:
+            (self.root / name).write_bytes(b"sample")
+            self.assertTrue(BOUNDARY.scan_files(self.root, [name]), name)
 
     def test_clean_tracked_files_pass(self) -> None:
         doc = self.root / "docs" / "NOTE.md"
@@ -63,6 +78,25 @@ class RepoBoundaryScannerTests(unittest.TestCase):
         self.assertTrue(any("forbidden private/binary file suffix" in e for e in errors), errors)
         self.assertTrue(any("Google Drive file ID" in e for e in errors), errors)
         self.assertTrue(any("private ebook source marker" in e for e in errors), errors)
+
+    def test_index_is_checked_even_if_working_copy_is_clean(self):
+        subprocess.run(["git", "init"], cwd=self.root, capture_output=True, check=True)
+        bad = self.root / "NOTE.md"
+        bad.write_text("1" + "A" * 30, encoding="utf-8")
+        subprocess.run(["git", "add", "NOTE.md"], cwd=self.root, check=True)
+        bad.write_text("clean", encoding="utf-8")
+        self.assertEqual([], BOUNDARY.scan_files(self.root, ["NOTE.md"]))
+        self.assertTrue(BOUNDARY.scan_files(self.root, ["NOTE.md"], staged=True))
+        bad.unlink()
+        self.assertEqual(1, BOUNDARY.main(["--root", str(self.root), "--staged"]))
+
+    def test_private_media_are_denied_by_path(self):
+        names = ["site/local/maps/a.webp", "site/assets/photos/a.webp", "site/data/test.local.geojson"]
+        for name in names:
+            path = self.root / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"RIFF\xff\x00\x00\x00WEBP")
+        self.assertEqual(len(names), len(BOUNDARY.scan_files(self.root, names)))
 
     def test_staged_scan_catches_newly_staged_leaks_and_hook_installer_works(self) -> None:
         subprocess.run(["git", "init"], cwd=self.root, capture_output=True, check=True)

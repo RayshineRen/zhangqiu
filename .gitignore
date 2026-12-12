@@ -57,9 +57,10 @@ coverage/
 
 site/data/*.local.json
 site/local/
-# 照片导出：待 Tier-2 公开条目引用时再移除此行并提交
+# 本机照片导出仅经独立授权版本按引用与哈希筛选，原目录始终不入仓库
 site/assets/photos/
 knowledge/private/
 docs/private/
 local-dev/
 *.zip
+*.tar.gz

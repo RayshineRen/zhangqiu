@@ -18,43 +18,57 @@
     return window.ZhangqiuApp || null;
   }
 
-  function sourceTitleFor(sourceId) {
-    const app = getApp();
-    const sources = app?.state?.catalog?.sources || [];
-    const hit = sources.find(s => s.source_id === sourceId);
-    return hit?.title || hit?.short_title || sourceId || "地方文献";
-  }
-
-  function formatCitationLine(cit) {
+  function formatCitationLine(cit, concise = false) {
     const page = cit.physical_page ?? cit.pdf_page;
-    const parts = [sourceTitleFor(cit.source_id)];
-    if (page) parts.push(`PDF 物理第 ${page} 页`);
+    const source = getApp().state.sources.get(cit.source_id);
+    const parts = [source?.short_title || source?.title || cit.source_id || "地方文献"];
+    if (page) parts.push(getApp().pageLabel(source, page));
     if (cit.printed_page) parts.push(`印刷页 ${cit.printed_page}`);
-    if (cit.section) parts.push(cit.section);
+    if (!concise && cit.section) parts.push(cit.section);
+    if (cit.basis === "collation") parts.push("校勘旁证");
+    if (cit.anchor_kind === "image") parts.push("图版待核");
     return parts.join(" · ");
   }
 
-  function buildStoryPlainText(entry) {
+  function storyEvidence(entry) {
+    const citations = entry.citations || [];
+    const index = new Map(citations.map(c => [`${c.source_id}/${c.physical_page ?? c.pdf_page}`, c]));
+    const numbered = [];
+    let missing = false;
+    const summary = (entry.summary || entry.body || "").trim()
+      .replace(/(ZQ-S\d{3})\s*p\.\s*(\d{1,4})(?!\d)/gi, (_, id, page) => {
+        const c = index.get(`${id.toUpperCase()}/${Number(page)}`);
+        if (!c) { missing = true; return "〔出处待核〕"; }
+        if (!numbered.includes(c)) numbered.push(c);
+        return `[${numbered.indexOf(c) + 1}]`;
+      })
+      .replace(/[（(]\s*(\[\d+\](?:\s*[、，,;；]\s*\[\d+\])*)\s*[）)]/g, "$1")
+      .replace(/[*\x60]/g, "");
+    const warnings = [];
+    if (missing || entry.local_review?.unlinked?.length) warnings.push("原稿中有出处待核。");
+    if (entry.collation_notes?.some(n => n.principle === "P1")) warnings.push("文献有异文或订正，须对照原书。");
+    const inline = numbered.length > 0;
+    const refs = inline ? numbered : citations.slice(0, 4);
+    return {
+      summary,
+      heading: inline ? "摘要所引文献" : citations.length > refs.length ? "部分文献出处" : "文献出处",
+      items: refs.map((c, i) => (inline ? `[${i + 1}] ` : "") + formatCitationLine(c, inline)),
+      caution: warnings.join("")
+    };
+  }
+
+  function buildStoryPlainText(entry, evidence = storyEvidence(entry)) {
     const rec = RECORD_STYLES[entry.record_type] || RECORD_STYLES.historical_record;
     const isDraft = entry.status !== "published" || entry.verification_status !== "reviewed";
     const places = (entry.place_names || []).slice(0, 6).join("、") || "章丘";
-    const citations = (entry.citations || []).slice(0, 5).map(c => `  - ${formatCitationLine(c)}`);
-    const p1Notes = (entry.collation_notes || []).filter(n => n.principle === "P1");
     const lines = [
       `【AI 章丘 · ${rec.label}】${entry.title || ""}`,
-      `年代：${entry.time_label || "年代待考"} ｜ 地点：${places}`,
-      "",
-      (entry.summary || entry.body || "").trim(),
-      "",
-      "资料出处：",
-      ...(citations.length ? citations : ["  - 待补出处"])
+      `${entry.time_label || "年代待考"} ｜ ${places}`,
+      "", evidence.summary, "", evidence.heading,
+      ...(evidence.items.length ? evidence.items : ["待补出处"])
     ];
-    if (p1Notes.length) {
-      lines.push("", `跨卷校勘提示（P1）：${p1Notes.map(n => n.warning || n.topic).join("；")}`);
-    }
-    if (isDraft) {
-      lines.push("", "注：本地整理草稿 · 仅作学习交流，尚未核对公开发布。");
-    }
+    if (evidence.caution) lines.push("", evidence.caution);
+    if (isDraft) lines.push("", "本地整理草稿 · 尚待核对，请勿转发。");
     return lines.join("\n");
   }
 
@@ -81,7 +95,7 @@
       });
     }
     if (isDraft) {
-      lines.push("", "注：本地整理草稿 · 仅作学习交流，尚未核对公开发布。");
+      lines.push("", "本地整理草稿 · 尚待核对，请勿转发。");
     }
     return lines.join("\n");
   }
@@ -187,19 +201,19 @@
     const metaLines = wrapCjkLines(ctx, payload.metaLine, contentW, 2);
 
     ctx.font = `400 20px ${SANS_FONT}`;
-    const bodyLines = wrapCjkLines(ctx, payload.summaryText, contentW, 7);
+    const bodyLines = wrapCjkLines(ctx, payload.summaryText, contentW, 9);
 
     ctx.font = `400 15px ${SANS_FONT}`;
     const citationLines = [];
-    (payload.citationItems || []).slice(0, 4).forEach(item => {
-      const wrapped = wrapCjkLines(ctx, "• " + item, contentW - 36, 2);
+    (payload.citationItems || []).forEach(item => {
+      const wrapped = wrapCjkLines(ctx, item.startsWith("[") ? item : "• " + item, contentW - 36, 2);
       citationLines.push(...wrapped);
     });
 
-    const p1Lines = [];
-    if (payload.p1Warning) {
+    const cautionLines = [];
+    if (payload.caution) {
       ctx.font = `400 15px ${SANS_FONT}`;
-      p1Lines.push(...wrapCjkLines(ctx, payload.p1Warning, contentW - 36, 3));
+      cautionLines.push(...wrapCjkLines(ctx, payload.caution, contentW - 36, 3));
     }
 
     // Calculate vertical flow
@@ -217,9 +231,9 @@
     const citeBoxH = citationLines.length ? 48 + citationLines.length * 25 + 14 : 0;
     if (citeBoxH) y += citeBoxH + 18;
 
-    const p1BoxY = y;
-    const p1BoxH = p1Lines.length ? 44 + p1Lines.length * 24 + 14 : 0;
-    if (p1BoxH) y += p1BoxH + 18;
+    const cautionBoxY = y;
+    const cautionBoxH = cautionLines.length ? 44 + cautionLines.length * 24 + 14 : 0;
+    if (cautionBoxH) y += cautionBoxH + 18;
 
     const footerH = payload.isDraft ? 64 : 44;
     const totalHeight = Math.max(600, Math.ceil(y + footerH + 46));
@@ -252,7 +266,7 @@
 
     ctx.fillStyle = "#69735f";
     ctx.font = `400 13px ${SANS_FONT}`;
-    ctx.fillText("可追溯的地方文献摘录 · 每条记忆有来处", padX + 74, 83);
+    ctx.fillText("从地方文献读家乡", padX + 74, 83);
 
     // Record type badge on top-right
     const badge = payload.badge || RECORD_STYLES.historical_record;
@@ -317,7 +331,7 @@
 
       ctx.fillStyle = "#566e5c";
       ctx.font = `600 13px ${SANS_FONT}`;
-      ctx.fillText(payload.citationHeading || "文献出处（保留 1 起算 PDF 物理页码）", padX + 18, citeBoxY + 14);
+      ctx.fillText(payload.citationHeading || "文献出处 · 页码按来源类型标注", padX + 18, citeBoxY + 14);
 
       ctx.fillStyle = "#576250";
       ctx.font = `400 15px ${SANS_FONT}`;
@@ -326,25 +340,25 @@
       });
     }
 
-    // 7. Optional P1 Collation Warning box
-    if (p1BoxH) {
-      drawRoundedRect(ctx, padX, p1BoxY, contentW, p1BoxH, 4);
+    // Only the presence of a caveat can leave the reading room.
+    if (cautionBoxH) {
+      drawRoundedRect(ctx, padX, cautionBoxY, contentW, cautionBoxH, 4);
       ctx.fillStyle = "#f9ece8";
       ctx.fill();
       ctx.strokeStyle = "#dfa89c";
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.fillStyle = "#a54c31";
-      ctx.fillRect(padX, p1BoxY, 4, p1BoxH);
+      ctx.fillRect(padX, cautionBoxY, 4, cautionBoxH);
 
       ctx.fillStyle = "#983722";
       ctx.font = `600 13px ${SANS_FONT}`;
-      ctx.fillText("跨卷校勘纠错留痕（P1）", padX + 18, p1BoxY + 13);
+      ctx.fillText("阅读提示", padX + 18, cautionBoxY + 13);
 
       ctx.fillStyle = "#703c2f";
       ctx.font = `400 15px ${SANS_FONT}`;
-      p1Lines.forEach((line, i) => {
-        ctx.fillText(line, padX + 18, p1BoxY + 38 + i * 24);
+      cautionLines.forEach((line, i) => {
+        ctx.fillText(line, padX + 18, cautionBoxY + 38 + i * 24);
       });
     }
 
@@ -362,7 +376,7 @@
       ctx.font = `600 15px ${SANS_FONT}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText("本地整理草稿 · 仅作学习交流，尚未核对公开发布", width / 2, footerY + footerH / 2);
+      ctx.fillText("本地整理草稿 · 尚待核对，请勿转发", width / 2, footerY + footerH / 2);
     } else {
       ctx.strokeStyle = "#dedfd2";
       ctx.lineWidth = 1;
@@ -431,30 +445,26 @@
     const rec = RECORD_STYLES[entry.record_type] || RECORD_STYLES.historical_record;
     const isDraft = entry.status !== "published" || entry.verification_status !== "reviewed";
     const places = (entry.place_names || []).slice(0, 5).join(" / ") || "章丘";
-    const p1Notes = (entry.collation_notes || []).filter(n => n.principle === "P1");
-    const p1Warning = p1Notes.length
-      ? p1Notes.map(n => `${n.id}：${n.warning || n.topic}`).join("；")
-      : "";
-
-    currentTextSummary = buildStoryPlainText(entry);
+    const evidence = storyEvidence(entry);
+    currentTextSummary = buildStoryPlainText(entry, evidence);
     currentFilename = `zhangqiu-${safeFilenameId(entry.entry_id, "story")}.png`;
 
     renderArchivalCard({
       badge: rec,
       metaLine: `${entry.type || "地方故事"} · ${entry.time_label || "年代待考"} · ${places}`,
       title: entry.title || "章丘文献条目",
-      summaryText: entry.summary || entry.body || "",
-      citationHeading: "文献出处（保留 1 起算 PDF 物理页码）",
-      citationItems: (entry.citations || []).map(formatCitationLine),
-      p1Warning,
+      summaryText: evidence.summary,
+      citationHeading: evidence.heading,
+      citationItems: evidence.items,
+      caution: evidence.caution,
       isDraft
     });
 
     const noteEl = document.getElementById("share-status-note");
     if (noteEl) {
       noteEl.textContent = isDraft
-        ? "当前为本地整理草稿，卡片底部已自动附加“本地整理草稿 · 仅作学习交流，尚未核对公开发布”提示。"
-        : "已按 2× 高清宣纸卡片排版，保留书名与 PDF 物理页码出处，适合分享到论坛与家族群。";
+        ? "这是带出处的本机试读卡，卡片已注明待核，请勿转发。"
+        : "分享卡附书名和页码，方便回查。";
     }
 
     const dialog = document.getElementById("share-dialog");
@@ -498,14 +508,14 @@
       summaryText: summaryParts.join("\n"),
       citationHeading: "定位依据与关联文献摘录",
       citationItems: citeItems.length ? citeItems : ["公开基础地理图层，暂无已核验文献故事"],
-      p1Warning: "",
+      caution: "",
       isDraft
     });
 
     const noteEl = document.getElementById("share-status-note");
     if (noteEl) {
       noteEl.textContent = isDraft
-        ? "当前地点关联本地草稿条目，卡片底部已自动附加“本地整理草稿”提示。"
+        ? "地点或书证仍待核对，试读卡请勿转发。"
         : "已生成 2× 高清地点卡片，保留 WGS84 坐标与文献依据。";
     }
 

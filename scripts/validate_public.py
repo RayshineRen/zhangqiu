@@ -29,6 +29,8 @@ def validate(catalog, content, *, public_only=False):
         if source.get('page_count') is not None and (
                 type(source['page_count']) is not int or source['page_count'] < 1):
             errors.append(f'{sid}: invalid page_count')
+        if source.get('page_kind', 'pdf') not in ('pdf', 'logical'):
+            errors.append(f'{sid}: invalid page_kind')
         excluded = source.get('excluded_from_knowledge_pages', [])
         if not isinstance(excluded, list) or any(type(p) is not int or p < 1 for p in excluded):
             errors.append(f'{sid}: invalid excluded_from_knowledge_pages')
@@ -86,6 +88,9 @@ def validate(catalog, content, *, public_only=False):
             if not isinstance(place, dict):
                 errors.append(f'{eid}: place must be an object')
                 continue
+            pid = place.get('place_id')
+            if isinstance(pid, str) and pid.startswith('zq-place-') and pid.removeprefix('zq-place-').isdigit():
+                errors.append(f'{eid}: numeric reference table place_id cannot be used')
             coordinates = place.get('coordinates')
             if coordinates is None:
                 continue

@@ -197,15 +197,15 @@ python3 scripts/merge_entry_shards.py \
 ### 标准地名 WGS84 坐标注册表（`places_registry.py`）与自动地理编码
 
 - `scripts/places_registry.py` 维护章丘境内（WGS84 边界 `117.15..117.75, 36.35..37.20`）的标准地名坐标表 `PLACES_REGISTRY`，覆盖现行 18 个镇街、历史并入镇乡、历代县治/郡治故城、考古遗址与古村落、泉群水系及齐长城关隘；宏观泛指的“章丘”明确不打伪坐标（`MACRO_UNPINNED_PLACES`）。
-- 可将注册表导出为本地私有地名表 JSONL，供人工校订或作为 `--gazetteer` 覆写源传入 `merge_entry_shards.py`：
+- 无参数执行只显示帮助。导出 A 使用未占用的快照路径，禁止覆盖人工维护的 B 表。
   ```bash
-  python3 scripts/places_registry.py --export data/private/places_gazetteer.jsonl
+  python3 scripts/places_registry.py --export data/private/registry-snapshot.jsonl
   ```
 - `merge_entry_shards.py` 在 `enrich_entry_metadata(...)` 阶段自动调用 `resolve_entry_places(...)`（叠加可选 `--gazetteer` JSONL），为 `places[]` 为空的条目补齐带 `crs: "WGS84"`、`precision`、`evidence` 与 `location_note` 的坐标点位（已有手工 `places[]` 原样保留）；同时将跨年条目的 `time_precision: "year"` 规范为 `"range"`、计算 `span_years`，并在汇总日志中输出 `entries_with_coordinates` 与 `unique_geocoded_places`。
 
 ## 本地回环循证问答与预览服务（`serve_local_rag.py`）
 
-`scripts/serve_local_rag.py` 基于纯 Python 3 标准库（`http.server`、`sqlite3`、`json`、`re`、`pathlib`，零额外 pip 依赖），复用 `entity_aliases.py` 与 `build_topic_pack.py`，在同一本地回环端口同时提供静态站点预览与只读页级循证检索接口：
+基础预览和文本检索通过 Python 标准库运行。书影核对另需 `requirements-preview.txt` 及本机 PDF 索引。完整步骤见[本机试读与独立版本](../docs/LOCAL_READER.md)。
 
 ```bash
 # 默认仅监听 127.0.0.1:8080，启动后访问 http://127.0.0.1:8080/?local=1
@@ -221,11 +221,14 @@ python3 scripts/serve_local_rag.py \
 | `--host` / `--port` | 强制回环门禁：仅允许 `127.0.0.1`、`localhost`、`::1`，传入非回环地址（如 `0.0.0.0` 或局域网 IP）直接拒绝绑定并以退出码 `2` 结束 |
 | `--site` / `--parsed-root` / `--collation` | 静态站点目录、私有 MinerU `parsed/<slug>/full.md` 目录，以及自动探测或指定的规范校勘清单 JSONL；亦支持 `--no-fts` 强制切换纯 Python Okapi BM25 回退索引 |
 | `GET /api/health` | 返回只读服务健康状态与索引统计（`indexed_books`、`indexed_pages`、`loaded_entries`、`collation_items`），响应头固定携带 `X-Content-Type-Options: nosniff` 与 `Cache-Control: no-store` |
+| `--open` | 索引就绪后打开默认浏览器。在指定端口检测到本机阅读服务时复用该服务。 |
+| `POST /api/citation` | 以 `source_id` 和 `physical_page` 回查已索引引文，返回限长摘录和页级提示。 |
+| `POST /api/page` | 仅在本机启用书影后可用。只接受上述两个字段，返回指定单页 JPEG，拒绝文件路径及汇编逻辑页。 |
 | `POST /api/ask` | 请求体上限 `8 KiB`；支持 `question` 及可选 `era_id`（读取 `site/data/eras.json`）、`place_name`、`record_type`、`max_citations`。通过 CJK 关键词抽取与 `entity_aliases` 别名展开检索 `entries.local.json`（回退 `entries.json`）及内存 SQLite FTS5（CJK 二元切词 + 纯 Python BM25 自动回退）页级索引，自动跳过 `excluded_from_knowledge_pages`、剔除 Markdown 图片引用与私有来源标记、严格截断每条 `excerpt <= 160` 字、挂接 P1/P2 `collation_warnings`、分轨呈现 `historical_record`/`oral_history`/`folklore`，无直接证据时严格拒答（`abstained: true`） |
 
 ```bash
 # 运行回环安全门禁、FTS5/BM25 检索、校勘警示、拒答与 127.0.0.1:0 实时 HTTP 往返测试
-python3 -m unittest tests/test_local_rag.py -v
+python3 -m unittest discover -s tests -p "test_local*.py" -v
 ```
 
 ## 渲染长期校勘总表与拼装写作选题素材包
@@ -255,9 +258,9 @@ python3 scripts/build_topic_pack.py \
   python3 scripts/curate_canonical_entries.py --discover-clusters
 
   # 为指定主题生成 Tier-2 草稿骨架（可追加写入 data/private/curated/canonical_entries.jsonl）
-  python3 scripts/curate_canonical_entries.py --scaffold "城子崖" --dry-run
+  python3 scripts/curate_canonical_entries.py --scaffold "城子崖" --gazetteer data/private/places_gazetteer.jsonl --dry-run
 
-  # 仅将人工复核且授权公开（published + reviewed + WGS84）的条目编译到 site/data/entries.json
+  # 预检人工复核且授权公开的候选条目。正式输出到独立版本，仓库模板始终为空
   python3 scripts/curate_canonical_entries.py --compile-public --dry-run
   ```
 - **公开边界检查与本地 Git 钩子**：
@@ -281,7 +284,7 @@ python3 scripts/manage_photos.py scan --source "<Takeout目录或ZIP或gdrive路
 # 2. 按 10-15 张切分待审批次并生成编号缩略图拼版（子代理 5 张/组并行看图）
 python3 scripts/manage_photos.py prepare-batch --batch-name batch-001 --batch-size 10
 
-# 3. 写入视觉 OCR 考证并结合本地 45 本语料/117 地点注册表匹配候选知识卡，输出极简核对表
+# 3. 写入视觉 OCR 考证并结合本地语料与地名表匹配候选知识卡，输出极简核对表
 python3 scripts/manage_photos.py cross-check \
   --findings-json data/private/photos/review_batches/batch-001_findings.json \
   --use-corpus
@@ -294,8 +297,11 @@ python3 scripts/manage_photos.py apply-review \
   --batch-json data/private/photos/review_batches/batch-001.json \
   --decisions-json data/private/photos/review_batches/batch-001_decisions.json
 python3 scripts/manage_photos.py export-web
-python3 scripts/merge_entry_shards.py --require-anchors --parsed-root data/private/drive_mirror/parsed
+python3 scripts/merge_entry_shards.py --require-anchors --parsed-root data/private/drive_mirror/parsed \
+  --seed-entries data/private/drive_mirror/research/首批知识条目草稿.json \
+  --gazetteer data/private/places_gazetteer.jsonl
 python3 scripts/manage_photos.py sync-curated
+python3 scripts/prepare_local_reader.py
 
 # 5. 查看入库进度、全量一致性审计与备份清单至 Google Drive
 python3 scripts/manage_photos.py status

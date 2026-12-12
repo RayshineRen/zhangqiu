@@ -39,7 +39,7 @@ When ingesting multiple new PDFs at once via `ky-4090` (4× RTX 4090 D), use `sc
 
 1. **Register new volumes in the single source of truth**:
    - Register every new `(ZQ-Sxxx, <nn>-<book-slug>)` once in `BOOK_CATALOG_SPECS` inside `scripts/catalog_specs.py` (populate `publication_year` only when explicitly attested on copyright page/title; otherwise `None`). Both `scripts/sync_mineru_to_local.py` and `scripts/validate_collation_checklist.py` import `catalog_specs.py` automatically.
-   - Register newly attested Zhangqiu villages, towns, and landmarks in **both** `scripts/entity_aliases.py` (strictly collision-free) **and** `scripts/places_registry.py` (WGS84 coordinates inside `ZHANGQIU_WGS84_BOUNDS`), then run `python scripts/places_registry.py` so new cards receive map coordinates automatically on merge.
+   - Register newly attested Zhangqiu villages, towns, and landmarks in **both** `scripts/entity_aliases.py` (strictly collision-free) **and** `scripts/places_registry.py` (WGS84 coordinates inside `ZHANGQIU_WGS84_BOUNDS`), then pass `--gazetteer data/private/places_gazetteer.jsonl` to the merge. An optional `--export` snapshot of the code registry needs a new file. Never replace the private overrides.
    - Update `docs/DATA_PIPELINE.md`, `docs/PROJECT_CONTEXT.md`, and canonical slug coverage in `tests/test_collation_checklist.py`.
 2. **Refresh `site/data/catalog.local.json` safely**:
    ```bash
@@ -84,6 +84,7 @@ python scripts/merge_entry_shards.py \
   --parsed-root data/private/drive_mirror/parsed \
   --seed-entries data/private/drive_mirror/research/首批知识条目草稿.json \
   --shards-dir data/private/shards \
+  --gazetteer data/private/places_gazetteer.jsonl \
   --require-anchors \
   --output site/data/entries.local.json
 ```
@@ -109,7 +110,7 @@ python scripts/merge_entry_shards.py \
      --markdown data/private/collation/CORPUS_COLLATION_CHECKLIST.md
    ```
    - Mirror the updated `.jsonl` and `.md` to `data/private/drive_mirror/research/` as well so no stale local mirror copy lingers.
-4. **Re-run `scripts/merge_entry_shards.py`** once the updated canonical checklist lands at `data/private/collation/corpus_collation_checklist.jsonl` (`discover_default_collation_jsonl` picks it up automatically) so `site/data/entries.local.json` links all new high-signal `ZQ-CL-xxx` notes and WGS84 places. Note: `scripts/serve_local_rag.py` supports mtime-based hot-reload and automatically picks up refreshed catalog, entries, collations, and parsed books on the next request without manual restart. Optionally run `python scripts/curate_canonical_entries.py --discover-clusters` to inspect multi-book topics ready for Tier-2 curation.
+4. **Re-run `scripts/merge_entry_shards.py`** once the updated canonical checklist lands at `data/private/collation/corpus_collation_checklist.jsonl` (`discover_default_collation_jsonl` picks it up automatically) so `site/data/entries.local.json` links all new high-signal `ZQ-CL-xxx` notes and WGS84 places. Note: `scripts/serve_local_rag.py` supports mtime-based hot-reload and automatically picks up refreshed catalog, entries, collations, and parsed books on the next request without manual restart. If the private curated edition exists, refresh it with `python scripts/prepare_local_reader.py`. Re-index the private original PDFs after source changes as described in `docs/LOCAL_READER.md`. Optionally run `python scripts/curate_canonical_entries.py --discover-clusters` to inspect multi-book topics ready for Tier-2 curation.
 
 ## Phase 4: Cloud Alignment Sync & Public Boundary Gates (Mandatory)
 

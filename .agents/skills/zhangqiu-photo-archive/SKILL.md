@@ -97,11 +97,13 @@ python scripts/merge_entry_shards.py \
   --parsed-root data/private/drive_mirror/parsed \
   --seed-entries data/private/drive_mirror/research/首批知识条目草稿.json \
   --shards-dir data/private/shards \
+  --gazetteer data/private/places_gazetteer.jsonl \
   --require-anchors \
   --output site/data/entries.local.json
 
 # 4. 如有 Tier-2 策展库，同步刷新
 python scripts/manage_photos.py sync-curated
+python scripts/prepare_local_reader.py
 
 # 5. 全量审计与备份清单回 Google Drive
 python scripts/manage_photos.py audit

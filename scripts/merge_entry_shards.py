@@ -19,7 +19,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from catalog_specs import BOOK_TITLES_SET, CANONICAL_BOOK_SLUGS  # noqa: E402
 from entity_aliases import canonicalize_places  # noqa: E402
 from manage_photos import load_approved_photo_assets_by_entry  # noqa: E402
-from places_registry import load_gazetteer_jsonl, resolve_entry_places  # noqa: E402
+from places_registry import DEFAULT_GAZETTEER, load_gazetteer_jsonl, resolve_entry_places  # noqa: E402
 from validate_collation_checklist import DRIVE_ID_RE  # noqa: E402
 from validate_public import validate as validate_public_data  # noqa: E402
 
@@ -55,6 +55,9 @@ def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+IMAGE_ANCHOR = re.compile(r"images/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)", re.I)
+
+
 def _normalize_text(text: str) -> str:
     # Remove markdown formatting characters and whitespace for robust literal anchor matching.
     cleaned = re.sub(r"[#*_`~>\[\]()!|-]", "", text)
@@ -63,11 +66,13 @@ def _normalize_text(text: str) -> str:
 
 def load_full_md_pages(full_md_path: Path) -> dict[int, str]:
     """Parse a MinerU full.md file into 1-based {physical_page: raw_page_text}."""
-    raw = full_md_path.read_text(encoding="utf-8")
+    raw = full_md_path.read_text(encoding="utf-8-sig")
     matches = list(PAGE_MARKER_RE.finditer(raw))
     pages: dict[int, str] = {}
     for idx, match in enumerate(matches):
         page_no = int(match.group(1))
+        if page_no < 1 or page_no in pages:
+            raise ValueError(f"{full_md_path.parent.name}: invalid or duplicate page marker {page_no}")
         start = match.end()
         end = matches[idx + 1].start() if idx + 1 < len(matches) else len(raw)
         pages[page_no] = raw[start:end]
@@ -77,7 +82,7 @@ def load_full_md_pages(full_md_path: Path) -> dict[int, str]:
 def load_shard_jsonl(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
     records: list[dict[str, Any]] = []
     errors: list[str] = []
-    for line_no, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for line_no, raw_line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
         stripped = raw_line.strip()
         if not stripped:
             continue
@@ -103,7 +108,8 @@ def _check_private_leaks(obj: Any, prefix: str) -> list[str]:
     known_slugs = set(CANONICAL_BOOK_SLUGS.values())
     for match in DRIVE_ID_RE.findall(serialized):
         if match not in known_slugs:
-            errors.append(f"{prefix}: suspected private Drive ID '{match}'")
+            errors.append(f"{prefix}: suspected private Drive ID")
+            break
     if isinstance(obj, dict):
         for key in PRIVATE_KEYS.intersection(obj.keys()):
             errors.append(f"{prefix}: forbidden private key '{key}'")
@@ -182,6 +188,10 @@ def validate_entry_record(
         errors.append(f"{prefix}: citations must be a non-empty list")
         return errors
 
+    if require_anchors and parsed_root is None:
+        errors.append(f"{prefix}: --require-anchors needs --parsed-root to verify text")
+    if pages_cache is None:
+        pages_cache = {}
     cited_sids: set[str] = set()
     for c_idx, cit in enumerate(citations):
         if not isinstance(cit, dict):
@@ -202,31 +212,43 @@ def validate_entry_record(
             continue
 
         anchor = cit.get("anchor")
-        if require_anchors and (not isinstance(anchor, str) or len(anchor.strip()) < 2):
+        if require_anchors and (not isinstance(anchor, str) or len(_normalize_text(anchor)) < 2):
             errors.append(
                 f"{prefix}: citations[{c_idx}] requires a verbatim 'anchor' (>=2 chars) from physical_page {page}"
             )
 
-        if parsed_root is not None and pages_cache is not None:
-            slug = CANONICAL_BOOK_SLUGS.get(sid)
+        if parsed_root is None:
+            continue
+        slug = CANONICAL_BOOK_SLUGS.get(sid)
+        if sid not in pages_cache:
+            pages_cache[sid] = {}
             if slug:
-                if sid not in pages_cache:
-                    md_file = parsed_root / slug / "full.md"
-                    pages_cache[sid] = load_full_md_pages(md_file) if md_file.is_file() else {}
-                book_pages = pages_cache[sid]
-                if book_pages:
-                    raw_page = book_pages.get(page, "")
-                    if not raw_page.strip():
-                        errors.append(
-                            f"{prefix}: citations[{c_idx}] physical_page {page} in {sid} is empty or missing"
-                        )
-                    elif isinstance(anchor, str) and anchor.strip():
-                        norm_anchor = _normalize_text(anchor)
-                        norm_page = _normalize_text(raw_page)
-                        if not norm_anchor or norm_anchor not in norm_page:
-                            errors.append(
-                                f"{prefix}: citations[{c_idx}] anchor {anchor!r} not found on {sid} physical_page {page}"
-                            )
+                md_file = parsed_root / slug / "full.md"
+                if md_file.is_file():
+                    try:
+                        pages_cache[sid] = load_full_md_pages(md_file)
+                    except (ValueError, OSError) as exc:
+                        errors.append(f"{prefix}: {exc}")
+        book_pages = pages_cache[sid]
+        if not book_pages and not require_anchors:
+            continue
+        raw_page = book_pages.get(page, "")
+        if not raw_page.strip():
+            errors.append(f"{prefix}: citations[{c_idx}] physical_page {page} in {sid} is empty or missing")
+        elif isinstance(anchor, str) and anchor.strip():
+            if anchor.strip().startswith("images/"):
+                ref = anchor.strip()
+                if not IMAGE_ANCHOR.fullmatch(ref) or not slug or f"]({ref})" not in raw_page:
+                    errors.append(f"{prefix}: citations[{c_idx}] invalid image reference on {sid} page {page}")
+                else:
+                    image = parsed_root.resolve() / slug / ref
+                    if image.resolve() != image or not image.is_file() or not image.stat().st_size:
+                        errors.append(f"{prefix}: citations[{c_idx}] missing or linked image on {sid} page {page}")
+            else:
+                norm_anchor = _normalize_text(anchor)
+                text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", raw_page)
+                if not norm_anchor or norm_anchor not in _normalize_text(text):
+                    errors.append(f"{prefix}: citations[{c_idx}] anchor not found on {sid} physical_page {page}")
 
     if expected_source_id and expected_source_id not in cited_sids:
         errors.append(
@@ -353,7 +375,7 @@ def build_collation_index(collation_jsonl: Path | None) -> dict[str, Any]:
 
     excluded_entities = GENERIC_COLLATION_ENTITIES | BOOK_TITLES_SET
 
-    for raw_line in collation_jsonl.read_text(encoding="utf-8").splitlines():
+    for raw_line in collation_jsonl.read_text(encoding="utf-8-sig").splitlines():
         stripped = raw_line.strip()
         if not stripped:
             continue
@@ -414,6 +436,11 @@ def _summarize_collation_note(item: dict[str, Any], match_basis: str) -> dict[st
         note["warning"] = (
             f"P1 留痕订正：{vm.get('erroneous_reading', '')} → {vm.get('proposed_reading', '')}"
         )
+    if (item.get("verification_status") in {"model_conclusion_unverified", "text_verified_pending_image"}
+            or item.get("resolution_status") == "pending_image_check"):
+        warning = note.get("warning", "")
+        if "待核原书影像" not in warning:
+            note["warning"] = f"{warning}（待核原书影像）" if warning else "待核原书影像"
     return note
 
 
@@ -522,6 +549,8 @@ def strip_internal_citation_fields(entry: dict[str, Any], *, keep_anchors: bool 
         for cit in cleaned["citations"]:
             if isinstance(cit, dict):
                 c_copy = {k: v for k, v in cit.items() if k != "anchor"}
+                if IMAGE_ANCHOR.fullmatch(str(cit.get("anchor", "")).strip()):
+                    c_copy["anchor_kind"] = "image"
                 new_cits.append(c_copy)
             else:
                 new_cits.append(cit)
@@ -569,7 +598,7 @@ def merge_shards(
     }
     collation_index = build_collation_index(collation_jsonl)
     resolved_gazetteer = gazetteer_overrides
-    if resolved_gazetteer is None and gazetteer_path is not None and gazetteer_path.is_file():
+    if resolved_gazetteer is None and gazetteer_path is not None:
         resolved_gazetteer = load_gazetteer_jsonl(gazetteer_path)
     photo_assets_by_entry = load_approved_photo_assets_by_entry(
         photo_manifest_path,
@@ -582,7 +611,7 @@ def merge_shards(
     per_source_counts: Counter[str] = Counter()
 
     if seed_entries_path is not None and seed_entries_path.is_file():
-        seed_payload = json.loads(seed_entries_path.read_text(encoding="utf-8"))
+        seed_payload = json.loads(seed_entries_path.read_text(encoding="utf-8-sig"))
         for idx, entry in enumerate(seed_payload.get("entries", []), 1):
             label = f"{seed_entries_path.name}#{idx}"
             errs = validate_entry_record(
@@ -877,6 +906,20 @@ def main() -> int:
             args.read_pages,
         )
 
+    if args.require_anchors and (not args.parsed_root or not args.parsed_root.is_dir()):
+        parser.error("--require-anchors needs a readable --parsed-root")
+    if not args.validate_shard and not args.shards_dir.is_dir():
+        parser.error("--shards-dir does not exist")
+    if args.gazetteer is None and DEFAULT_GAZETTEER.is_file():
+        args.gazetteer = DEFAULT_GAZETTEER
+    if not args.validate_shard and args.seed_entries is None and args.shards_dir.resolve() == (
+            SCRIPT_DIR.parent / "data" / "private" / "shards").resolve():
+        seed = SCRIPT_DIR.parent / "data" / "private" / "drive_mirror" / "research" / "首批知识条目草稿.json"
+        if seed.is_file():
+            args.seed_entries = seed
+    for path in [args.gazetteer, args.seed_entries, args.collation_jsonl, args.photo_manifest, *(args.validate_shard or [])]:
+        if path is not None and not path.is_file():
+            parser.error(f"missing input file: {path}")
     if not args.catalog.is_file():
         print(f"ERROR: Catalog file not found: {args.catalog}", file=sys.stderr)
         return 1
@@ -889,7 +932,7 @@ def main() -> int:
     if not args.no_photos and not args.validate_shard:
         photo_manifest_path = args.photo_manifest or discover_default_photo_manifest(SCRIPT_DIR.parent)
 
-    catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
+    catalog = json.loads(args.catalog.read_text(encoding="utf-8-sig"))
     payload, errors, stats = merge_shards(
         catalog=catalog,
         shards_dir=None if args.validate_shard else args.shards_dir,
@@ -915,6 +958,14 @@ def main() -> int:
         )
         return 0
 
+    if not stats["shard_files_count"] or not stats["total_entries"]:
+        parser.error("no shard entries to merge")
+    local_entries = SCRIPT_DIR.parent / "site" / "data" / "entries.local.json"
+    if args.output.resolve() == local_entries.resolve() and local_entries.is_file():
+        existing = json.loads(local_entries.read_text(encoding="utf-8-sig")).get("entries", [])
+        lost = {item["entry_id"] for item in existing} - {item["entry_id"] for item in payload["entries"]}
+        if lost:
+            parser.error(f"refusing to drop {len(lost)} local entries. Check seed and shards or use a separate --output")
     _atomic_write_json(args.output, payload)
     print(
         f"Merged {stats['total_entries']} entries from {stats['shard_files_count']} shard(s) "

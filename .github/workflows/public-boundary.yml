@@ -25,8 +25,8 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Install base test dependencies
-        run: python -m pip install -r requirements.txt
+      - name: Install test dependencies
+        run: python -m pip install -r requirements.txt -r requirements-geo.txt -r requirements-preview.txt
 
       - name: Check tracked files against public repo boundary
         run: python scripts/check_repo_boundary.py
@@ -44,8 +44,9 @@ jobs:
       - name: Verify deterministic public-only build
         shell: bash
         run: |
-          rm -rf "$RUNNER_TEMP/zq-public-dist"
-          python scripts/build_public.py --output "$RUNNER_TEMP/zq-public-dist"
+          work="$(mktemp -d)"
+          python scripts/build_public.py --output "$work/site" --archive "$work/site.tar.gz"
+          python scripts/build_public.py --verify-archive "$work/site.tar.gz"
 
       - name: Run full unit test suite
         run: python -m unittest discover -s tests -p "test_*.py" -v

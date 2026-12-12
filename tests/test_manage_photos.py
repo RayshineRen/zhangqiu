@@ -478,8 +478,8 @@ class PhotoPipelineTests(unittest.TestCase):
         self.assertEqual(id_ok, tier2["assets"][0]["asset_id"])
 
         # Promote Tier-2 entry to published + reviewed and build public bundle
-        tier2["status"] = "published"
-        tier2["verification_status"] = "reviewed"
+        tier2.update(title="合成地点", summary="合成图片使用示例", body="示例地点的图片与书证。", uncertainties=[],
+                     status="published", verification_status="reviewed")
         for place in tier2.get("places") or []:
             if place.get("coordinates") is not None:
                 place["verification_status"] = "reviewed"
@@ -497,6 +497,7 @@ class PhotoPipelineTests(unittest.TestCase):
         pub_payload, compile_errs, compile_stats = curate_canonical_entries.compile_public_entries(
             curated_jsonl=curated_jsonl,
             public_catalog=catalog,
+            evidence=merged_payload["entries"],
         )
         self.assertEqual([], compile_errs)
         self.assertEqual(1, compile_stats["published_compiled"])
@@ -514,11 +515,12 @@ class PhotoPipelineTests(unittest.TestCase):
         self.assertIn(f"assets/photos/{id_ok}.webp", build_res["public_files"])
         self.assertTrue((dist_out / "assets" / "photos" / f"{id_ok}.webp").is_file())
 
-        # Boundary check allows approved <=512 KiB WebP and rejects raw .heic/.dng
-        self.assertEqual([], check_repo_boundary.scan_files(self.root, [f"site/assets/photos/{id_ok}.webp"]))
-        raw_heic = self.root / "site" / "assets" / "photos" / "leak.heic"
+        # A build may reference an approved photo. The working photo folder remains outside Git.
+        photo_errors = check_repo_boundary.scan_files(self.root, [f"site/assets/photos/{id_ok}.webp"])
+        self.assertTrue(any("forbidden private directory" in e for e in photo_errors))
+        raw_heic = self.root / "site" / "assets" / "leak.heic"
         raw_heic.write_bytes(b"raw")
-        raw_errs = check_repo_boundary.scan_files(self.root, ["site/assets/photos/leak.heic"])
+        raw_errs = check_repo_boundary.scan_files(self.root, ["site/assets/leak.heic"])
         self.assertTrue(any("forbidden private/binary file suffix" in e for e in raw_errs))
         raw_heic.unlink()
 
@@ -666,6 +668,12 @@ class PhotoPipelineTests(unittest.TestCase):
                 self.assertEqual("nosniff", resp.headers.get("X-Content-Type-Options"))
                 body = resp.read()
                 self.assertEqual((web_dir / f"{aid}.webp").read_bytes(), body)
+            image = web_dir / f"{aid}.webp"
+            image.write_bytes(body + b"changed")
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/assets/photos/{aid}.webp", timeout=5)
+            self.assertEqual(404, error.exception.code)
+            image.write_bytes(body)
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/data/entries.local.json", timeout=5) as resp2:
                 self.assertEqual(200, resp2.status)
                 payload = json.loads(resp2.read().decode("utf-8"))

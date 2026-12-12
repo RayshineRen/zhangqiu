@@ -33,15 +33,20 @@ from merge_entry_shards import (  # noqa: E402
     ALLOWED_VERIFICATION_STATUSES,
     ENTRY_ID_RE,
     _check_private_leaks,
+    _extract_pages_from_spec,
     _is_card_actionable_collation,
     _is_int,
     _summarize_collation_note,
     discover_default_collation_jsonl,
+    load_shard_jsonl,
     strip_internal_citation_fields,
 )
+from entry_bundle import pack_entries, write_entries  # noqa: E402
 from places_registry import (  # noqa: E402
     ALLOWED_PRECISIONS,
+    DEFAULT_GAZETTEER,
     MACRO_UNPINNED_PLACES,
+    load_gazetteer_jsonl,
     resolve_entry_places,
 )
 from validate_public import PUBLIC_WGS84_BOUNDS, validate as validate_public_data  # noqa: E402
@@ -59,7 +64,7 @@ def _load_collation_items(collation_jsonl: Path | None) -> list[dict[str, Any]]:
     if collation_jsonl is None or not collation_jsonl.is_file():
         return []
     items: list[dict[str, Any]] = []
-    for raw_line in collation_jsonl.read_text(encoding="utf-8").splitlines():
+    for raw_line in collation_jsonl.read_text(encoding="utf-8-sig").splitlines():
         stripped = raw_line.strip()
         if not stripped:
             continue
@@ -71,7 +76,7 @@ def _load_collation_items(collation_jsonl: Path | None) -> list[dict[str, Any]]:
 DEFAULT_ENTRIES_LOCAL = ROOT / "site" / "data" / "entries.local.json"
 DEFAULT_CATALOG_LOCAL = ROOT / "site" / "data" / "catalog.local.json"
 DEFAULT_PUBLIC_CATALOG = ROOT / "site" / "data" / "catalog.json"
-DEFAULT_PUBLIC_ENTRIES = ROOT / "site" / "data" / "entries.json"
+DEFAULT_PUBLIC_ENTRIES = ROOT / "data" / "private" / "public-edition" / "data" / "entries.json"
 DEFAULT_CURATED_JSONL = ROOT / "data" / "private" / "curated" / "canonical_entries.jsonl"
 
 COLLATION_ID_RE = re.compile(r"^ZQ-CL-(?:EXAMPLE-)?\d{3,4}$")
@@ -87,10 +92,6 @@ def _atomic_write_text(path: Path, text: str) -> None:
         tmp = Path(fp.name)
         fp.write(text)
     tmp.replace(path)
-
-
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    _atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
 
 
 def _slugify_ascii(text: str, prefix: str = "canonical") -> str:
@@ -171,6 +172,7 @@ def scaffold_canonical_entry(
     collation_items: list[dict[str, Any]] | None = None,
     entry_id: str | None = None,
     max_evidence: int = 12,
+    gazetteer: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Assemble a Tier-2 canonical entry draft skeleton from matching Tier-1 evidence cards."""
     strict_terms = expand_topic_terms(topic, include_thematic_cluster=False)
@@ -225,7 +227,7 @@ def scaffold_canonical_entry(
     if not canon_places:
         canon_places = [topic]
 
-    resolved_places = resolve_entry_places(raw_place_names, canon_places)
+    resolved_places = resolve_entry_places(raw_place_names, canon_places, gazetteer_overrides=gazetteer)
     place_stubs: list[dict[str, Any]] = []
     covered_names: set[str] = set()
     for rp in resolved_places[:6]:
@@ -280,6 +282,8 @@ def scaffold_canonical_entry(
             }
             if cit.get("section"):
                 cit_obj["section"] = cit["section"]
+            if cit.get("anchor_kind") == "image":
+                cit_obj["anchor_kind"] = "image"
             citations.append(cit_obj)
 
     collation_ids: set[str] = set()
@@ -368,6 +372,8 @@ def validate_canonical_record(entry: Any, *, line_no: int) -> list[str]:
         if not isinstance(val, str) or len(val.strip()) < 2:
             errors.append(f"{prefix}: '{field}' must be a non-empty string")
 
+    if entry.get("body") is not None and not isinstance(entry["body"], str):
+        errors.append(f"{prefix}: body must be text")
     if entry.get("record_type") not in ALLOWED_RECORD_TYPES:
         errors.append(f"{prefix}: invalid record_type {entry.get('record_type')!r}")
     if entry.get("status") not in ALLOWED_STATUSES:
@@ -376,6 +382,11 @@ def validate_canonical_record(entry: Any, *, line_no: int) -> list[str]:
         errors.append(f"{prefix}: invalid verification_status {entry.get('verification_status')!r}")
     if entry.get("time_precision") not in ALLOWED_TIME_PRECISIONS:
         errors.append(f"{prefix}: invalid time_precision {entry.get('time_precision')!r}")
+
+    if entry.get("status") == "published" and (
+            "（跨卷策展草稿）" in str(entry.get("title")) or "聚合生成草稿骨架" in str(entry.get("body"))
+            or "严禁直接置为 published" in str(entry.get("uncertainties"))):
+        errors.append(f"{prefix}: unedited draft scaffold cannot be published")
 
     if entry.get("status") == "published" and entry.get("verification_status") != "reviewed":
         errors.append(f"{prefix}: published canonical entry must have verification_status='reviewed'")
@@ -404,10 +415,18 @@ def validate_canonical_record(entry: Any, *, line_no: int) -> list[str]:
     if not isinstance(places, list):
         errors.append(f"{prefix}: places must be a list")
     else:
+        seen_places = set()
         for idx, pl in enumerate(places):
             if not isinstance(pl, dict):
                 errors.append(f"{prefix}: places[{idx}] must be an object")
                 continue
+            pid = pl.get("place_id")
+            if not isinstance(pid, str) or not pid.strip() or pid in seen_places:
+                errors.append(f"{prefix}: places[{idx}] must have a unique place_id")
+            else:
+                seen_places.add(pid)
+            if re.fullmatch(r"zq-place-\d+", str(pl.get("place_id", ""))):
+                errors.append(f"{prefix}: places[{idx}] uses a numeric reference ID")
             coords = pl.get("coordinates")
             if coords is not None:
                 west, east, south, north = PUBLIC_WGS84_BOUNDS
@@ -435,7 +454,11 @@ def validate_canonical_record(entry: Any, *, line_no: int) -> list[str]:
     if not isinstance(citations, list) or (entry.get("status") == "published" and not citations):
         errors.append(f"{prefix}: citations must be a list (non-empty for published entries)")
 
-    for idx, asset in enumerate(entry.get("assets") or []):
+    assets = entry.get("assets", [])
+    if not isinstance(assets, list):
+        errors.append(f"{prefix}: assets must be a list")
+        assets = []
+    for idx, asset in enumerate(assets):
         if not isinstance(asset, dict):
             errors.append(f"{prefix}: assets[{idx}] must be an object")
             continue
@@ -457,6 +480,7 @@ def validate_canonical_record(entry: Any, *, line_no: int) -> list[str]:
 def _project_public_collation_notes(
     collation_ids: list[str] | None,
     collation_by_id: dict[str, dict[str, Any]],
+    *, include_details: bool = False,
 ) -> list[dict[str, Any]]:
     notes: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -469,20 +493,114 @@ def _project_public_collation_notes(
         seen.add(cid)
         summarized = _summarize_collation_note(item, "curated")
         warning = str(summarized.get("warning") or "").strip()
-        if item.get("resolution_status") == "model_conclusion_unverified":
-            if warning and "待核原书影像" not in warning:
-                warning = f"{warning}（待核原书影像）"
-            elif not warning:
-                warning = "多源歧说待核原书影像"
+        topic = summarized["topic"]
+        if not include_details:
+            topic = {"P1": "校勘提示", "P2": "记载有异", "P3": "来源可能重收"}[summarized["principle"]]
+            warning = "待核原书影像" if "待核原书影像" in warning else ""
         notes.append(
             {
                 "id": summarized["id"],
                 "principle": summarized["principle"],
-                "topic": summarized["topic"],
+                "topic": topic,
                 "warning": warning,
             }
         )
     return notes
+
+
+INLINE_REFERENCE = re.compile(r"(ZQ-S\d{3})\s*p\.\s*(\d{1,4})(?!\d)", re.I)
+
+
+def trace_inline_citations(
+    entry: dict[str, Any], collation_by_id: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Separate references to variant pages from direct card evidence and missing links."""
+    direct = {(cit["source_id"], cit["physical_page"]) for cit in entry["citations"]}
+    inline = {(sid.upper(), int(n)) for key in ("summary", "body")
+              for sid, n in INLINE_REFERENCE.findall(entry.get(key) or "")}
+    linked: dict[tuple[str, int], set[str]] = defaultdict(set)
+    for cid in entry.get("collation_ids", []):
+        for variant in collation_by_id[cid].get("variants", []):
+            for ref in variant.get("citations", []):
+                for page in _extract_pages_from_spec(ref.get("physical_pages"), max_span=9999):
+                    linked[(ref.get("source_id"), page)].add(cid)
+    context, missing = [], []
+    for sid, page in sorted(inline - direct):
+        pointer = {"source_id": sid, "physical_page": page, "printed_page": None}
+        if (sid, page) in linked:
+            context.append({**pointer, "basis": "collation", "references": sorted(linked[(sid, page)])})
+        else:
+            missing.append(pointer)
+    return context, missing
+
+
+def read_canonical_records(
+    curated_jsonl: Path,
+    evidence: list[dict[str, Any]],
+    collation_by_id: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Check that every curated reference can be followed back to its evidence."""
+    rows, errors = load_shard_jsonl(curated_jsonl)
+    cards: dict[str, set[tuple[str, int]]] = {}
+    for card in evidence:
+        if not isinstance(card, dict) or not isinstance(card.get("entry_id"), str):
+            errors.append("invalid Tier-1 card in evidence index")
+            continue
+        eid = card["entry_id"]
+        if eid in cards:
+            errors.append(f"duplicate Tier-1 card {eid!r}")
+        cards[eid] = {
+            (c["source_id"], c["physical_page"])
+            for c in card.get("citations", [])
+            if isinstance(c, dict) and isinstance(c.get("source_id"), str) and _is_int(c.get("physical_page"))
+        }
+
+    seen: set[str] = set()
+    for n, row in enumerate(rows, 1):
+        issues = validate_canonical_record(row, line_no=n)
+        if issues:
+            errors.extend(issues)
+            continue
+        eid = row["entry_id"]
+        if eid in seen:
+            errors.append(f"{curated_jsonl.name}:{n}: duplicate entry_id {eid!r}")
+        seen.add(eid)
+        pages: set[tuple[str, int]] = set()
+        for ref in row["evidence_entry_ids"]:
+            if ref not in cards:
+                errors.append(f"{eid}: unknown Tier-1 evidence {ref!r}")
+            else:
+                pages.update(cards[ref])
+        for cid in row.get("collation_ids", []):
+            if cid not in collation_by_id:
+                errors.append(f"{eid}: unknown collation {cid!r}")
+        for idx, cit in enumerate(row["citations"]):
+            if (not isinstance(cit, dict) or not isinstance(cit.get("source_id"), str)
+                    or not _is_int(cit.get("physical_page"))
+                    or (cit["source_id"], cit["physical_page"]) not in pages):
+                errors.append(f"{eid}: citations[{idx}] page not supported by cited Tier-1 evidence")
+    return rows, errors
+
+
+PUBLIC_ARTICLE_FIELDS = {
+    "schema_version", "entry_id", "title", "summary", "body", "type", "record_type", "status",
+    "verification_status", "time_label", "start_year", "end_year", "time_precision", "place_names",
+    "canonical_places", "search_aliases", "tags", "uncertainties",
+}
+PUBLIC_CHILD_FIELDS = {
+    "citations": {"source_id", "physical_page", "printed_page", "section", "public_url", "anchor_kind"},
+    "places": {"place_id", "name", "aliases", "category", "township", "coordinates", "crs", "precision",
+               "evidence", "verification_status"},
+    "assets": {"asset_id", "sha256", "path", "roles", "public_status", "title", "caption", "captured_year",
+               "time_label", "place_id", "place_name", "license", "attribution", "height", "width", "public_url"},
+}
+
+
+def _public_record(record: dict[str, Any]) -> dict[str, Any]:
+    data = {k: v for k, v in record.items() if k in PUBLIC_ARTICLE_FIELDS}
+    for field, allowed in PUBLIC_CHILD_FIELDS.items():
+        data[field] = [{k: v for k, v in child.items() if k in allowed} for child in record.get(field, [])]
+    return data
 
 
 def compile_public_entries(
@@ -490,52 +608,41 @@ def compile_public_entries(
     curated_jsonl: Path,
     public_catalog: dict[str, Any],
     collation_items: list[dict[str, Any]] | None = None,
+    evidence: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], list[str], dict[str, int]]:
-    """Validate curated canonical JSONL and compile ONLY published+reviewed entries for site/data/entries.json."""
+    """Validate canonical articles and compile published+reviewed entries for a separate edition."""
     records: list[dict[str, Any]] = []
     errors: list[str] = []
-    seen_ids: set[str] = set()
-    collation_by_id = {
-        str(item["id"]): item
-        for item in (collation_items or [])
-        if isinstance(item, dict) and item.get("id")
-    }
+    collation_by_id = {}
+    for item in collation_items or []:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
+            errors.append("invalid collation record")
+        elif item["id"] in collation_by_id:
+            errors.append("duplicate collation record")
+        else:
+            collation_by_id[item["id"]] = item
 
     if curated_jsonl.is_file():
-        for line_no, raw_line in enumerate(curated_jsonl.read_text(encoding="utf-8").splitlines(), 1):
-            stripped = raw_line.strip()
-            if not stripped:
-                continue
-            try:
-                obj = json.loads(stripped)
-            except json.JSONDecodeError as exc:
-                errors.append(f"{curated_jsonl.name}:{line_no}: invalid JSON: {exc}")
-                continue
-            errors.extend(validate_canonical_record(obj, line_no=line_no))
-            if isinstance(obj, dict):
-                eid = obj.get("entry_id")
-                if isinstance(eid, str):
-                    if eid in seen_ids:
-                        errors.append(f"{curated_jsonl.name}:{line_no}: duplicate entry_id {eid!r}")
-                    seen_ids.add(eid)
-                records.append(obj)
+        records, issues = read_canonical_records(curated_jsonl, evidence or [], collation_by_id)
+        errors.extend(issues)
+        if errors:
+            return {"schema_version": 1, "entries": []}, errors, {
+                "curated_total": len(records), "published_compiled": 0, "skipped_non_public": 0,
+            }
 
     published_entries: list[dict[str, Any]] = []
     skipped_unapproved = 0
     for rec in records:
         if rec.get("status") == "published" and rec.get("verification_status") == "reviewed":
-            cleaned = strip_internal_citation_fields(rec, keep_anchors=False)
+            cleaned = _public_record(rec)
             span = _compute_span_years(cleaned.get("start_year"), cleaned.get("end_year"))
             if span is not None:
                 cleaned["span_years"] = span
-            if isinstance(cleaned.get("places"), list):
-                cleaned["places"] = [
-                    {k: v for k, v in pl.items() if k != "location_note"}
-                    if isinstance(pl, dict)
-                    else pl
-                    for pl in cleaned["places"]
-                ]
-            projected = _project_public_collation_notes(cleaned.get("collation_ids"), collation_by_id)
+            context, missing = trace_inline_citations(rec, collation_by_id)
+            if missing:
+                errors.append(f"{rec['entry_id']}: {len(missing)} unlinked in-text citations")
+            cleaned["citations"].extend(context)
+            projected = _project_public_collation_notes(rec.get("collation_ids"), collation_by_id)
             if projected:
                 cleaned["collation_notes"] = projected
             published_entries.append(cleaned)
@@ -587,6 +694,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Output JSON in --discover-clusters mode")
 
     parser.add_argument("--entry-id", default=None, help="Explicit entry_id for --scaffold")
+    parser.add_argument("--gazetteer", type=Path, help="Local place overrides for --scaffold")
     parser.add_argument("--max-evidence", type=int, default=12, help="Max Tier-1 cards to pull into --scaffold")
     parser.add_argument("--curated", type=Path, default=DEFAULT_CURATED_JSONL, help="Tier-2 curated JSONL path")
     parser.add_argument("--catalog", type=Path, default=DEFAULT_PUBLIC_CATALOG, help="Public catalog.json for --compile-public")
@@ -598,7 +706,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.entries.is_file():
             print(f"ERROR: entries file not found: {args.entries}", file=sys.stderr)
             return 1
-        data = json.loads(args.entries.read_text(encoding="utf-8"))
+        data = json.loads(args.entries.read_text(encoding="utf-8-sig"))
         clusters = discover_clusters(
             data.get("entries", []),
             min_sources=args.min_sources,
@@ -622,18 +730,20 @@ def main(argv: list[str] | None = None) -> int:
         if not args.entries.is_file():
             print(f"ERROR: entries file not found: {args.entries}", file=sys.stderr)
             return 1
-        data = json.loads(args.entries.read_text(encoding="utf-8"))
+        data = json.loads(args.entries.read_text(encoding="utf-8-sig"))
         collation_path = args.collation_jsonl or discover_default_collation_jsonl(ROOT)
         collation_items = _load_collation_items(collation_path)
         try:
+            gazetteer = args.gazetteer or (DEFAULT_GAZETTEER if DEFAULT_GAZETTEER.is_file() else None)
             draft = scaffold_canonical_entry(
                 args.scaffold,
                 entries=data.get("entries", []),
                 collation_items=collation_items,
                 entry_id=args.entry_id,
                 max_evidence=args.max_evidence,
+                gazetteer=load_gazetteer_jsonl(gazetteer) if gazetteer else None,
             )
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 1
 
@@ -646,7 +756,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.output and not args.dry_run:
             existing_lines: list[str] = []
             if args.output.is_file():
-                for line in args.output.read_text(encoding="utf-8").splitlines():
+                for line in args.output.read_text(encoding="utf-8-sig").splitlines():
                     if not line.strip():
                         continue
                     obj = json.loads(line)
@@ -667,12 +777,18 @@ def main(argv: list[str] | None = None) -> int:
     if not args.catalog.is_file():
         print(f"ERROR: public catalog not found: {args.catalog}", file=sys.stderr)
         return 1
-    public_catalog = json.loads(args.catalog.read_text(encoding="utf-8"))
+    if not args.curated.is_file() or not args.entries.is_file():
+        parser.error("public compilation requires both --curated and --entries")
+    if args.collation_jsonl and not args.collation_jsonl.is_file():
+        parser.error("--collation-jsonl does not exist")
+    public_catalog = json.loads(args.catalog.read_text(encoding="utf-8-sig"))
+    evidence = json.loads(args.entries.read_text(encoding="utf-8-sig"))["entries"]
     collation_path = args.collation_jsonl or discover_default_collation_jsonl(ROOT)
     collation_items = _load_collation_items(collation_path)
     payload, errors, stats = compile_public_entries(
         curated_jsonl=args.curated,
         public_catalog=public_catalog,
+        evidence=evidence,
         collation_items=collation_items,
     )
     if errors:
@@ -682,7 +798,17 @@ def main(argv: list[str] | None = None) -> int:
 
     out_path = args.output or DEFAULT_PUBLIC_ENTRIES
     if not args.dry_run:
-        _atomic_write_json(out_path, payload)
+        if out_path.resolve().is_relative_to((ROOT / "site").resolve()):
+            parser.error("keep the site template empty, use --output <edition>/data/entries.json or --dry-run")
+        if out_path.resolve() in {p.resolve() for p in (args.catalog, args.curated, args.entries, collation_path) if p}:
+            parser.error("public output cannot replace its input files")
+    try:
+        if args.dry_run:
+            pack_entries(payload)
+        else:
+            write_entries(out_path, payload)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     print(
         f"Compiled public entries ({'dry-run' if args.dry_run else out_path}): "
         f"curated_total={stats['curated_total']}, published={stats['published_compiled']}, "

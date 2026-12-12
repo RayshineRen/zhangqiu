@@ -139,6 +139,45 @@ class MergeEntryShardsTests(unittest.TestCase):
         self.assertTrue(any("not found on ZQ-S001 physical_page 90" in e for e in errors))
         self.assertTrue(any("duplicate entry_id" in e for e in errors))
 
+    def test_anchor_checks_require_real_pages_even_without_a_cache(self):
+        entry = self._sample_entry()
+        args = dict(label="card", source_map={s["source_id"]: s for s in self.catalog["sources"]},
+                    require_anchors=True)
+        self.assertTrue(MERGE_MOD.validate_entry_record(entry, **args))
+        self.assertTrue(MERGE_MOD.validate_entry_record(entry, parsed_root=self.root / "empty", **args))
+        self.assertEqual([], MERGE_MOD.validate_entry_record(entry, parsed_root=self.parsed_root, **args))
+        entry["citations"][0]["anchor"] = "#-"
+        self.assertTrue(MERGE_MOD.validate_entry_record(entry, parsed_root=self.parsed_root, **args))
+        md = next(self.parsed_root.glob("02-*/full.md"))
+        for bad in ("", "not paginated", "<!-- page: 90 -->隋开皇十六年<!-- page: 90 -->隋开皇十六年"):
+            md.write_text(bad, encoding="utf-8")
+            entry = self._sample_entry()
+            self.assertTrue(MERGE_MOD.validate_entry_record(entry, parsed_root=self.parsed_root, **args))
+
+    def test_image_reference_requires_an_existing_asset_and_is_not_a_text_anchor(self):
+        entry = self._sample_entry()
+        args = dict(label="card", source_map={s["source_id"]: s for s in self.catalog["sources"]},
+                    require_anchors=True, parsed_root=self.parsed_root)
+        md = next(self.parsed_root.glob("02-*/full.md"))
+        md.write_text("<!-- page: 90 -->\n![](images/sample.jpg)", encoding="utf-8")
+        entry["citations"][0]["anchor"] = "sample"
+        self.assertTrue(MERGE_MOD.validate_entry_record(entry, **args))
+        entry["citations"][0]["anchor"] = "images/sample.jpg"
+        self.assertTrue(MERGE_MOD.validate_entry_record(entry, **args))
+        (md.parent / "images").mkdir()
+        (md.parent / "images/sample.jpg").write_bytes(b"synthetic")
+        self.assertEqual([], MERGE_MOD.validate_entry_record(entry, **args))
+        citation = MERGE_MOD.strip_internal_citation_fields(entry)["citations"][0]
+        self.assertEqual("image", citation["anchor_kind"])
+        self.assertNotIn("anchor", citation)
+
+    def test_windows_shard_and_manual_coordinate_protection(self):
+        path = self.shards_dir / "ZQ-S001.entries.jsonl"
+        path.write_bytes((json.dumps(self._sample_entry(), ensure_ascii=False) + "\r\n").encode("utf-8-sig"))
+        self.assertEqual(([self._sample_entry()], []), MERGE_MOD.load_shard_jsonl(path))
+        with self.assertRaises(FileNotFoundError):
+            MERGE_MOD.merge_shards(catalog=self.catalog, gazetteer_path=self.root / "missing.jsonl")
+
     def test_reject_private_markers(self):
         leaked = self._sample_entry(uncertainties=["来自 z-library 扫描版"])
         shard1 = self.shards_dir / "ZQ-S001.entries.jsonl"

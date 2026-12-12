@@ -1,0 +1,441 @@
+"use strict";
+
+window.ZhangqiuRoom = (() => {
+  const app = () => window.ZhangqiuApp;
+  const el = id => document.getElementById(id);
+  const html = value => app().esc(value);
+  const key = () => `zhangqiu:reading:${app().localMode ? "local" : "public"}`;
+  const groups = {
+    全部: () => true,
+    史前与考古: e => /遗址|考古|汉墓/.test(e.type + e.title),
+    村镇与古城: e => /建置|地名|村|镇|城|街道/.test(e.type + e.title),
+    山泉河湖: e => /泉|水文|水利|风物|河|湖|山/.test(e.type + e.title),
+    人物与乡俗: e => /人物|非遗|风俗|民俗|商业|手工|传说/.test(e.type + e.title)
+  };
+  const photoGroups = {
+    全部: () => true,
+    旧影与图版: a => a.roles?.includes("historical_photo") || /图版|旧影/.test(a.title),
+    泉水与风景: a => /泉|山脊|远眺|河|湖|湿地/.test(a.title),
+    考古与馆藏: a => /考古|发掘|陶|墓|遗址|出土|图版|博物馆/.test(a.title),
+    村镇与建筑: a => /街|村|镇|楼|建筑|城门|古城|戏台|民居|祠/.test(a.title)
+  };
+  const recordLabels = { historical_record: "史料记载", oral_history: "口述回忆", folklore: "民间传说" };
+  const shelf = { saved: [], recent: [], marks: Object.create(null) };
+  let reading, frame = 0;
+  let gallery = [];
+  let citationRequest;
+  let reportEntry;
+  let photoGroup = "全部";
+
+  function saveShelf() {
+    try {
+      localStorage.setItem(key(), JSON.stringify(shelf));
+      return true;
+    } catch {
+      el("shelf-note").textContent = "浏览器未允许写入。书签和阅读记录仅保留到本次浏览结束。";
+      return false;
+    }
+  }
+
+  function prepare() {
+    const { records, essays } = app().state;
+    try {
+      const saved = JSON.parse(localStorage.getItem(key()) || "{}");
+      for (const name of ["saved", "recent"]) {
+        if (Array.isArray(saved[name])) shelf[name] = [...new Set(saved[name])].filter(id => records.has(id));
+      }
+      for (const id of [...shelf.saved, ...shelf.recent]) {
+        const mark = saved.marks?.[id];
+        if (Number.isInteger(mark?.position) && Number.isInteger(mark.total) &&
+            mark.position > 0 && mark.position <= mark.total) {
+          shelf.marks[id] = { position: mark.position, total: mark.total };
+        }
+      }
+    } catch {
+      el("shelf-note").textContent = "此浏览器无法读取本机书签。";
+    }
+    const byAsset = new Map();
+    for (const entry of [...essays, ...app().visibleStoryEntries()]) {
+      for (const asset of app().approvedAssets(entry)) {
+        const k = asset.asset_id || asset.path;
+        const score = entry.title.includes(asset.place_name) ? 2 : 1;
+        const previous = byAsset.get(k);
+        if (!previous || (score > previous._score && essays.includes(entry))) {
+          byAsset.set(k, { ...asset, _sourceEntryId: entry.entry_id, _score: score });
+        }
+      }
+    }
+    app().state.photos = [...byAsset.values()].sort((a, b) => (a.captured_year || 9999) - (b.captured_year || 9999));
+  }
+
+  function toggleSave(eid) {
+    const found = shelf.saved.includes(eid);
+    shelf.saved = found ? shelf.saved.filter(id => id !== eid) : [eid, ...shelf.saved];
+    const stored = saveShelf();
+    app().showToast(found ? "已从书签移除" : stored ? "已加入书签" : "本次浏览期间已收藏");
+    const button = el("reader").querySelector("[aria-pressed].rd-btn");
+    if (button) {
+      button.textContent = found ? "收藏" : "已收藏";
+      button.setAttribute("aria-pressed", String(!found));
+      button.classList.toggle("rd-is-saved", !found);
+    }
+  }
+
+  function readableSummary(text) {
+    return String(text || "").replace(/[（(]\s*ZQ-S\d+[^）)]*[）)]/g, "")
+      .replace(/[*\x60#]/g, "").replace(/([。！？])\s*[。，]/g, "$1").trim();
+  }
+
+  function mainPhoto(entry) {
+    const photos = app().approvedAssets(entry);
+    const score = item => (entry.title.includes(item.place_name) ? 3 : 0) +
+      (item.width > item.height ? 2 : 0) + (/远眺|全景|风貌|实景|外景|遗址/.test(item.title) ? 1 : 0);
+    return photos.sort((a, b) => score(b) - score(a))[0];
+  }
+
+  function progressLabel(id) {
+    const mark = shelf.marks[id];
+    if (!mark) return "";
+    if (mark.position === mark.total) return "正文读完";
+    return `接着读 · ${Math.min(99, Math.round(100 * mark.position / mark.total))}%`;
+  }
+
+  function updateProgress() {
+    frame = 0;
+    if (!reading || app().state.view !== "read") return;
+    const mark = reading.tracker.update();
+    if (mark.position > 0) shelf.marks[reading.id] = mark;
+  }
+
+  function leaveReader() {
+    cancelAnimationFrame(frame);
+    if (!reading) return;
+    updateProgress();
+    reading = null;
+    saveShelf();
+  }
+
+  function restoreProgress() {
+    if (reading?.tracker.restore(shelf.marks[reading.id])) {
+      app().showToast("已回到上次读到的段落");
+      return true;
+    }
+    return false;
+  }
+
+  function card(entry) {
+    const picture = mainPhoto(entry);
+    const pending = app().isLocalDraft(entry);
+    const refs = new Set(entry.citations.map(c => c.source_id)).size;
+    const title = entry.title.split("：")[0];
+    return `<article class="story-card${picture ? " with-photo" : ""}">
+      <a class="story-link" href="${app().readerUrl(entry.entry_id)}" data-read="${html(entry.entry_id)}">
+        ${picture ? `<figure><img src="${html(picture.path)}" loading="lazy" alt="${html(picture.title)}">
+          <figcaption>${html(picture.title)}</figcaption></figure>` : ""}
+        <div class="story-copy">
+          <div class="kicker"><span>${html(entry.type || recordLabels[entry.record_type])}</span>
+            ${pending ? '<span class="pending">待核</span>' : ""}
+            ${entry.record_type !== "historical_record" ? app().recordTypeBadge(entry.record_type) : ""}</div>
+          <h2>${html(title)}</h2><p>${html(readableSummary(entry.summary))}</p>
+          <div class="article-foot"><span>${refs} 份来源 · ${entry.citations.length} 处引文</span><span>${app().state.view === "shelf" && progressLabel(entry.entry_id) || "阅读全文"} ↗</span></div>
+        </div>
+      </a>
+    </article>`;
+  }
+
+  function renderShelf() {
+    const records = app().state.records;
+    const saved = shelf.saved.map(id => records.get(id)).filter(Boolean);
+    const recent = shelf.recent.map(id => records.get(id)).filter(Boolean);
+    el("saved-list").innerHTML = saved.map(card).join("");
+    el("saved-empty").hidden = Boolean(saved.length);
+    el("recent-section").hidden = el("clear-recent").hidden = !recent.length;
+    el("recent-list").innerHTML = recent.map(entry => `<a data-read="${html(entry.entry_id)}" href="${app().readerUrl(entry.entry_id)}">${html(entry.title)} <small>${html(progressLabel(entry.entry_id) || entry.type)}</small></a>`).join("");
+  }
+
+  function groupButtons(filters, items, current) {
+    return Object.entries(filters).map(([name, includes]) => {
+      const count = items.filter(includes).length;
+      return count || current === name ? `<button type="button" data-group="${name}" aria-pressed="${current === name}">${name}<small>${count}</small></button>` : "";
+    }).join("");
+  }
+
+  function syncPhotosHash(id) {
+    const q = el("photo-search").value.trim();
+    const group = photoGroup === "全部" ? "" : photoGroup;
+    app().updateHash("photos", { group, q, image: id });
+  }
+
+  function matchesPhoto(photo, query) {
+    const { fold } = window.ZhangqiuLookup;
+    return fold([photo.title, photo.caption, photo.place_name, photo.captured_year, photo.attribution].join(" ")).includes(fold(query));
+  }
+
+  function photoQuestion(text) {
+    const q = window.ZhangqiuLookup.fold(text).replace(/[?？。呀吗呢]+$/, "");
+    const m = q.match(/^(?:请|能否|我想|想)?(?:帮我)?(?:看看|找找|看一下|查一下|看|找|给我看)?(.{0,24}?)(?:的|有|有哪些)?(老照片|旧照|旧影|照片|影像|图片|实景)$/);
+    if (!m) return null;
+    const query = m[1] === "章丘" ? "" : m[1];
+    const group = /老照片|旧影|旧照/.test(m[2]) ? "旧影与图版" : "全部";
+    const photos = app().state.photos.filter(p => matchesPhoto(p, query));
+    return { query, group, all: photos.length, images: photos.filter(photoGroups[group]) };
+  }
+
+  function renderPhotos(params) {
+    if (params) {
+      el("photo-search").value = params.get("q") || "";
+      photoGroup = Object.hasOwn(photoGroups, params.get("group")) ? params.get("group") : "全部";
+    }
+    const photos = app().state.photos;
+    const q = el("photo-search").value.trim().toLowerCase();
+    el("photo-groups").innerHTML = photos.length ? groupButtons(photoGroups, photos, photoGroup) : "";
+    gallery = photos.filter(a => photoGroups[photoGroup](a) && matchesPhoto(a, q));
+    el("photo-count").textContent = `${gallery.length} 张影像`;
+    el("photo-empty").hidden = gallery.length > 0;
+    el("photo-grid").innerHTML = gallery.map((a, i) => `<figure>
+      <button type="button" data-image="${i}" aria-label="放大查看${html(a.title)}">
+        <img src="${html(a.path)}" alt="${html(a.title)}" width="${Number(a.width) || 800}" height="${Number(a.height) || 600}" loading="lazy" decoding="async">
+      </button><figcaption><span>${html([a.place_name, a.time_label].filter(Boolean).join(" · "))}</span>
+      <strong>${html(a.title)}</strong>
+      <small>${html(a.license)} · <button type="button" data-image="${i}">查看署名</button></small>
+      </figcaption></figure>`).join("");
+    if (!params) syncPhotosHash();
+    if (params?.get("image")) {
+      const index = gallery.findIndex(a => a.asset_id === params.get("image"));
+      if (index !== -1) app().openPhotoLightbox(gallery[index], { index, gallery });
+      else app().showToast("当前影像集中没有这张照片。");
+    }
+  }
+
+  async function showCitation(c, result) {
+    const { state, pageLabel, localMode, safeUrl } = app();
+    const s = state.sources.get(c.source_id);
+    const page = c.physical_page ?? c.pdf_page;
+    if (!s || !Number.isSafeInteger(page)) return;
+    const dialog = el("evidence-dialog");
+    const link = safeUrl(c.public_url);
+    const scan = localMode && s.page_kind === "pdf";
+    const notes = (c.references || []).join("、");
+    el("evidence-body").innerHTML = `<p class="eyebrow">${c.basis === "collation" ? "校勘旁证" : c.basis === "unlinked" ? "原稿所列 · 引文待核" : "资料出处"} · ${html(c.source_id)}</p>
+      <h2 id="evidence-title">${html(s.title)}</h2>
+      <p class="evidence-page">${html(pageLabel(s, page))}${c.printed_page ? " · 印刷第 " + html(c.printed_page) + " 页" : ""}</p>
+      ${c.section ? `<p>${html(c.section)}</p>` : ""}
+      ${notes ? `<p class="mode-note">来自校勘记录 ${html(notes)}。所引页在该记录的页码范围内，尚需核对具体说法。</p>` : ""}
+      <div id="citation-preview" aria-live="polite"></div>
+      <div class="evidence-actions">
+      ${scan ? '<button type="button" class="primary-button" id="open-page-image" hidden>查看这一页书影</button>' : ""}
+      <button type="button" class="secondary-button" data-book="${html(c.source_id)}">查看书目</button>
+      <button type="button" class="secondary-button" id="copy-citation">复制出处</button>
+      ${link ? `<a href="${html(link)}" target="_blank" rel="noreferrer">公开来源 ↗</a>` : ""}</div>`;
+    el("copy-citation").onclick = () => app().copyText([s.title, pageLabel(s, page), c.section, c.source_id,
+      c.basis === "unlinked" && "出处待核", c.basis === "collation" && "校勘旁证"].filter(Boolean).join(" · "), "已复制出处");
+    if (!dialog.open) dialog.showModal();
+    const box = el("citation-preview");
+    citationRequest?.abort();
+    if (!localMode) return;
+    const api = await window.ZhangqiuRagAssistant.available();
+    if (!dialog.open || !box.isConnected) return;
+    if (scan && window.ZhangqiuRagAssistant.hasOriginals()) {
+      const button = el("open-page-image");
+      button.hidden = false;
+      button.onclick = () => window.ZhangqiuSourcePage.show(s, page);
+    }
+    if (c.basis === "unlinked") {
+      box.textContent = "此页标在原稿中，尚未与所引书证对应。查看原件不会改变核验状态。";
+      return;
+    }
+    if (c.anchor_kind === "image") {
+      box.textContent = "这一页只有图版，暂无文字摘录。图像内容待核，请按页码查看原件。";
+      return;
+    }
+    if (!api) {
+      box.textContent = "本页摘录需连接本机文献服务。仍可查看书目与页码。";
+      return;
+    }
+    function showExcerpt(text, warnings) {
+      const kind = pageLabel(s).startsWith("汇编") ? "汇编" : "识别文本";
+      box.innerHTML = `<blockquote>${html(text)}</blockquote><small>${kind}摘录 · 仅供定位，请核对原件</small>` +
+        warnings.map(x => `<p class="mode-note">${html(x.warning)}</p>`).join("");
+    }
+    if (result?.source_id === c.source_id && result.physical_page === page && result.excerpt) {
+      showExcerpt(result.excerpt, result.p1_warning ? [{ warning: result.p1_warning }] : []);
+      return;
+    }
+    citationRequest = new AbortController();
+    box.textContent = "正在核对页码…";
+    fetch("/api/citation", {
+      method: "POST", mode: "same-origin", redirect: "error", cache: "no-store", signal: citationRequest.signal,
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source_id: c.source_id, physical_page: page })
+    }).then(async response => {
+      if (!response.ok) throw new Error("no page");
+      const data = await response.json();
+      if (!data.ok || data.source_id !== c.source_id || data.physical_page !== page || !data.excerpt) throw new Error("no excerpt");
+      showExcerpt(data.excerpt, data.collation_warnings || []);
+    }).catch(err => {
+      if (err.name !== "AbortError") box.textContent = "本机暂无此页摘录，请按页码核对原件。";
+    });
+  }
+
+  function relatedReading(entry) {
+    const { state, localMode, readerUrl } = app();
+    const pageKey = c => c.source_id + "/" + (c.physical_page ?? c.pdf_page);
+    const pages = new Map(entry.citations.filter(c => c.basis !== "collation").map(c => [pageKey(c), c]));
+    const places = new Map((entry.places || []).map(p => [p.place_id, p.name]));
+    const pool = localMode ? state.essays : state.entries;
+    const related = [];
+    for (const row of pool) {
+      if (row.entry_id === entry.entry_id) continue;
+      const used = Boolean(row.evidence_entry_ids?.includes(entry.entry_id));
+      const overlap = new Set(row.citations.filter(c => c.basis !== "collation" && pages.has(pageKey(c))).map(pageKey));
+      const common = (row.places || []).filter(p => places.has(p.place_id));
+      if (!used && !overlap.size && !common.length) continue;
+      const why = used ? "引用了这条摘记" : overlap.size ? `同引 ${overlap.size} 个书页` : `同写${common[0].name}`;
+      related.push({ row, why, used, overlap, places: common.length });
+    }
+    related.sort((a, b) => Number(b.used) - Number(a.used) || b.overlap.size - a.overlap.size || b.places - a.places);
+    const links = related.slice(0, 3).map(({ row, why, overlap }) => {
+      const shared = [...overlap].map(key => {
+        const c = pages.get(key), source = state.sources.get(c.source_id);
+        const label = [source.short_title || source.title, app().pageLabel(source, c.physical_page ?? c.pdf_page)].join(" · ");
+        return `<button type="button" data-shared="${html(key)}">${html(label)} ↗</button>`;
+      });
+      return `<div><a href="${readerUrl(row.entry_id)}" data-read="${html(row.entry_id)}"><span>${html(row.title)} ↗</span>
+        <small>${html(why)}</small></a>
+        ${shared.length ? `<details><summary>核对共引页码</summary>${shared.join("")}</details>` : ""}</div>`;
+    });
+    el("after-reading").onclick = event => {
+      const c = pages.get(event.target.closest("[data-shared]")?.dataset.shared);
+      if (c) showCitation(c);
+    };
+    return links.length ? `<nav class="apparatus more-reading" aria-label="延伸阅读"><h2>接着读</h2>${links.join("")}</nav>` : "";
+  }
+
+  function extraNotes(entry) {
+    const notes = entry.collation_notes || [];
+    const { unlinked = [], alternatives = [] } = entry.local_review || {};
+    const cards = (entry.evidence_entry_ids || []).map(id => app().state.records.get(id)).filter(Boolean);
+    const group = (name, list, render) => list.length ? `<details class="reading-notes"><summary>${name} <small>${list.length}</small></summary>
+      <ul>${list.map(item => `<li>${render(item)}</li>`).join("")}</ul></details>` : "";
+    const details = [
+      group("引文待核", unlinked, c => `<button type="button" data-check-ref="${html(c.source_id)}" data-page="${html(c.physical_page)}">${html(c.source_id)} · ${html(app().pageLabel(app().state.sources.get(c.source_id), c.physical_page))} ↗</button>，未在本篇书证或所引校勘页中找到。`),
+      group("地点对照", alternatives, item => {
+        const pin = entry.places.find(p => p.place_id === item.place_id);
+        if (!pin) return "";
+        return `<strong>${html(pin.name)}</strong> · 两处相距 ${Number(item.distance_km).toFixed(2)} 公里
+          <p>地图暂用 ${html(pin.coordinates.join(", "))} · ${html(pin.evidence)}</p>
+          <p>原稿记录 ${html(item.coordinates.join(", "))} · ${html(item.evidence)}</p>
+          <a href="${window.ZhangqiuChecks.placeUrl(pin.place_id, entry.entry_id)}">在地图上对照 ↗</a>`;
+      }),
+      group("异文与校勘", notes, note => {
+        const title = `${html(note.id)} · ${html(note.topic)}`;
+        const link = app().state.notes.has(note.id) ?
+          `<button type="button" data-note="${html(note.id)}">${title} ↗</button>` : `<strong>${title}</strong>`;
+        return link + (note.warning ? `<p>${html(note.warning)}</p>` : "");
+      }),
+      group("单书摘记", cards, e => `${app().recordTypeBadge(e.record_type)}
+        <a href="${app().readerUrl(e.entry_id)}" data-read="${html(e.entry_id)}">${html(e.title)} ↗</a>`)
+    ].join("");
+    const apparatus = details ? `<section class="apparatus"><h2>再看一层书证</h2>${details}</section>` : "";
+    el("after-reading").innerHTML = relatedReading(entry) + apparatus;
+  }
+
+  function renderReader(id) {
+    const { state, showToast, pageLabel, isMapPlace } = app();
+    const entry = state.records.get(id);
+    if (!entry) {
+      el("reader").innerHTML = '<div class="empty-state"><h1>这篇文章在当前版本中不可读</h1><a href="#stories">回到读章丘 →</a></div>';
+      el("after-reading").replaceChildren();
+      el("after-reading").onclick = null;
+      return;
+    }
+    document.title = `${entry.title} · AI 章丘`;
+    shelf.recent = [id, ...shelf.recent.filter(x => x !== id)].slice(0, 16);
+    for (const oldId of Object.keys(shelf.marks)) {
+      if (!shelf.saved.includes(oldId) && !shelf.recent.includes(oldId)) delete shelf.marks[oldId];
+    }
+    saveShelf();
+    const pictures = app().approvedAssets(entry);
+    const hero = mainPhoto(entry);
+    if (hero) pictures.sort((a, b) => Number(b.path === hero.path) - Number(a.path === hero.path));
+    const tracker = window.ZhangqiuReader.render(el("reader"), entry, {
+      sources: state.sources, notes: state.notes, pageLabel, photos: pictures, saved: shelf.saved.includes(id),
+      recordLabel: recordLabels[entry.record_type] || "文献",
+      hasHeritage: app().localMode || state.catalog?.public_layers?.includes("heritage"),
+      onBack: () => {
+        if (history.state?.fromCollection) history.back();
+        else location.hash = "stories";
+      },
+      onCite: showCitation,
+      onPlace: p => {
+        if (isMapPlace(p)) location.hash = `map?place=${encodeURIComponent(p.place_id)}`;
+        else showToast("此处暂未定位，保留文字记录。");
+      },
+      onPhoto: index => app().openPhotoLightbox(pictures[index], { gallery: pictures, index }),
+      onShare: () => window.ZhangqiuShareCard.openForStory(entry),
+      onSave: () => toggleSave(id),
+      onCopy: () => app().copyText(location.href, app().localMode ? "已复制本机阅读链接，仅在本机有效" : "已复制阅读链接"),
+      onReport: () => {
+        const dialog = el("correction-dialog");
+        if (reportEntry !== entry) el("correction-form").reset();
+        reportEntry = entry;
+        el("correction-result").textContent = "";
+        el("correction-subject").textContent = entry.title;
+        dialog.showModal();
+      }
+    });
+    reading = tracker ? { id, tracker } : null;
+    extraNotes(entry);
+    if (entry.local_review?.unlinked?.length) {
+      const message = el("reader").querySelector(".rd-warn-bar");
+      if (message) message.textContent += ` 另有 ${entry.local_review.unlinked.length} 处正文引文待核，请见文末。`;
+    }
+  }
+
+  function init() {
+    window.addEventListener("scroll", () => {
+      if (reading && !frame) frame = requestAnimationFrame(updateProgress);
+    }, { passive: true });
+    window.addEventListener("pagehide", () => { if (reading) saveShelf(); });
+    document.addEventListener("visibilitychange", () => { if (reading && document.hidden) saveShelf(); });
+    el("evidence-dialog").addEventListener("close", () => citationRequest?.abort());
+    el("evidence-dialog").addEventListener("click", event => {
+      const button = event.target.closest("[data-book]");
+      if (!button) return;
+      el("evidence-dialog").close();
+      app().showSource(button.dataset.book);
+    });
+    el("correction-form").addEventListener("submit", async e => {
+      e.preventDefault();
+      const form = new FormData(e.currentTarget);
+      const detail = form.get("detail").trim();
+      if (!detail) return;
+      const text = [`《${reportEntry.title}》 · ${reportEntry.entry_id}`, detail, form.get("source").trim()].filter(Boolean).join("\n");
+      const copied = await app().copyText(text);
+      el("correction-result").textContent = copied ? "已复制，尚未发送。" : text;
+    });
+    el("clear-recent").addEventListener("click", () => {
+      shelf.recent = [];
+      shelf.marks = Object.create(null);
+      saveShelf();
+      renderShelf();
+    });
+    el("photo-grid").addEventListener("click", event => {
+      const button = event.target.closest("[data-image]");
+      if (!button) return;
+      const index = Number(button.dataset.image);
+      app().openPhotoLightbox(gallery[index], { index, gallery });
+    });
+    el("photo-groups").addEventListener("click", event => {
+      const button = event.target.closest("[data-group]");
+      if (!button) return;
+      photoGroup = button.dataset.group;
+      renderPhotos();
+      el("photo-groups").querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    });
+    el("photo-search").addEventListener("input", () => renderPhotos());
+    el("photo-lightbox").addEventListener("close", () => {
+      if (location.hash.startsWith("#photos?") && !el("photo-lightbox").open) syncPhotosHash();
+    });
+  }
+  return { init, prepare, renderReader, leaveReader, restoreProgress, photoQuestion, renderPhotos, syncPhotosHash, renderShelf, showCitation, groups, groupButtons, card, mainPhoto, readableSummary };
+})();
