@@ -355,14 +355,47 @@
       <div id="check-list"></div>
     </section>
     <section id="view-about" class="view page-width" hidden>
-      <header class="folio-heading"><div><p class="eyebrow">关于这个计划</p><h1>给章丘人的一部地方图志</h1></div></header>
-      <article class="about-prose">
-        <p>站在明水的泉边，老县城在哪个方向？读到龙山的旧地名，今天还能在地图上找到吗？从你熟悉的一处地名出发，试着把家乡放回不同时代的书页里。</p>
-        <h2>地名是线索</h2><p>地图把山河、聚落和文献放在一起。点开地点可以看位置依据与精度。村中心、镇街驻地和大致区域只作方位参考。古图配准存在误差，不能用来确定边界或测量距离。</p>
-        <h2>一页一出处</h2><p>每篇文章保留引文和书目。扫描文献按 PDF 第一页起算，汇编材料按逻辑页定位。原书印刷页码须另行核实。传说、口述与史料分开呈现。</p>
-        <h2>机器辅助，人工核对</h2><p>机器帮助识字、查找和对照。标为“待核”的内容仍须回查原件。发现不同说法时，保留版本与出处。你可以在阅读页整理纠错线索，复制后自行保存。</p>
-        <button type="button" class="primary-button" data-ask>试着问章丘</button>
-      </article>
+      <header class="folio-heading about-intro">
+        <div>
+          <p class="eyebrow">为什么做 AI 章丘</p>
+          <h1>一座家乡，<br><span>许多人的记忆。</span></h1>
+          <p class="about-lead">把不断收集的地方文献与老照片，变成一部可以给章丘人一起阅读、一起核对的地方图志。</p>
+        </div>
+      </header>
+      <div class="about-layout">
+        <article class="about-prose">
+          <h2>先读懂，再分享：从熟悉的地名出发。</h2>
+          <p>站在明水的泉边，老县城在哪个方向？读到龙山的旧地名，今天还能在地图上找到吗？AI 章丘是一个从地方文献出发的家乡知识计划——希望生活在这里的人、远离家乡的人，都能从一个熟悉的地名开始，把家乡放回不同时代的书页里。</p>
+          <p>时空地图把山河、聚落、古治所和文献放在一起。点开一处地点，可以查看它的历史别名、定位依据与精度；村中心、镇街驻地和大致区域只作方位参考，没有充分依据时不强行标点。叠置的明清舆图与旧地形图存在配准变形，仅供古今对照，不能用来确定边界或测量精确距离。</p>
+
+          <h2>AI 帮忙整理，一页一出处。</h2>
+          <p>机器帮助识字、检索与跨卷对照，但也可能把地名认错或遗漏年代。每篇文章都保留书目编号与页码出处：扫描文献按 PDF 第一页起算物理页码，汇编材料按逻辑页定位；原书印刷页码须核对原件后另行填写，无法确定的地方如实保留“待核”。</p>
+          <p>民间传说、口述回忆与史料记载分开呈现，不把地方掌故直接写成信史；遇到不同志书的说法分歧时，并存版本与出处。阅读时如发现错漏，可以在文章页整理纠错线索并复制保存。</p>
+
+          <h2>一份材料，有几种不同的进度。</h2>
+          <div class="status-explanation">
+            <div><span class="status-chip status-done">解析 done</span><p>文字、图片和页码对应关系已产出，机械完整性检查通过。</p></div>
+            <div><span class="status-chip status-review">内容 reviewed</span><p>条目所用史实、引文页码、年代与坐标定位已经复核。</p></div>
+            <div><span class="status-chip status-published">发布 published</span><p>确认核验完成且允许公开的条目与去元数据图片，进入面向读者的站点。</p></div>
+          </div>
+          <p>公开站点仅展示脱敏书目与核准内容；原始 PDF、整本识别全文与待审草稿保留在私有资料工作区。</p>
+          <div class="about-actions">
+            <button type="button" class="primary-button" data-ask>试着问章丘</button>
+            <a class="secondary-button" href="#map">浏览时空地图</a>
+            <a class="secondary-button" href="#sources">翻阅地方书房</a>
+          </div>
+        </article>
+
+        <aside class="about-card" aria-label="项目寄语">
+          <span class="about-seal" aria-hidden="true">章<br>丘</span>
+          <p class="eyebrow">OUR LOCAL KNOWLEDGE PROJECT</p>
+          <h2>资料会越来越多。<br>理解，也慢慢加深。</h2>
+          <div class="about-card-rule"></div>
+          <p>持续收集 · 逐页追溯<br>谨慎核对 · 清楚表达</p>
+          <a href="https://github.com/RayshineRen/zhangqiu" target="_blank" rel="noopener noreferrer" class="text-link">项目仓库 <span aria-hidden="true">↗</span></a>
+          <small id="about-edition-note">基础公开模板默认仅含代码与地理底图；已核验内容按独立版本发布。</small>
+        </aside>
+      </div>
     </section>
     <div id="supplement-error" role="status" class="mode-note page-width" hidden></div>
     <div id="load-error" class="load-error page-width" role="alert" hidden><h2>资料目录暂时没有加载成功</h2><p id="load-error-message">请通过 HTTP 服务打开本站，或检查目录文件是否存在。</p><button id="retry-load" class="primary-button">重新加载</button></div>

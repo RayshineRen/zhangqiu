@@ -332,6 +332,14 @@ async function loadData() {
     byId("reading-switch").hidden = !state.essays.length;
     byId("open-checks").hidden = !localMode || !state.essays.length;
     byId("mode-label").textContent = localMode ? "本机试读 · 待核" : state.entries.length ? "公开版" : "地图版";
+    const editionNote = byId("about-edition-note");
+    if (editionNote) {
+      editionNote.textContent = localMode
+        ? "当前为本机试读环境，草稿与书影仅供本地核对，不对外公开。"
+        : state.entries.length
+          ? "当前为纯静态公开试读版，内容持续校订中，欢迎老乡指正。"
+          : "当前为基础公开模板，核验完成的条目将按独立版本持续发布。";
+    }
     byId("stat-sources").textContent = sources.size;
     byId("stat-parsed").textContent = catalog.sources.filter(s => s.status === "done").length;
     byId("stat-entries").textContent = readableEntries().length;
