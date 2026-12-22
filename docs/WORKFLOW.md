@@ -17,11 +17,11 @@
 
 上表对应云端总线真实目录，`AI-Cloud-Hub` 数据平面权限受个人 Google 账号控制；公开 Git 仓库严禁包含 Drive ID、私有清单或整本 OCR 文本。若离线运行 `scripts/ingest_pdf.py`，生成的 `inbox/done/<source_id>/`（含 `source.json`、`pages.jsonl`、`images.zip`、`manifest.json`）同样保留原件哈希与 `ZQ-Sxxx` 映射，并通过 `sync_mineru_to_local.py` 统一接入站点原型。
 
-每个来源保留 `source_id`（`ZQ-S001..ZQ-S045+`）、`book_slug` 与总线 `item_id` 对应关系（统一登记在 `scripts/catalog_specs.py`）；原版 PDF 保留在「章丘」目录并在 `raw-pdfs/` 存有归档副本。处理状态分别由 `cloud-ops-bus` `projects/zhangqiu/INBOX.md`（解析完成 `DONE`）与本工程私有清单三态字段协同管理。
+每个来源保留 `source_id`（`ZQ-S001..ZQ-S110`，当前 110 卷）、`book_slug` 与总线 `item_id` 对应关系（统一登记在 `scripts/catalog_specs.py`；非书目古舆图辅源如 `AMS-NJ50-15` 独立登记，详见 [DATA_MODEL.md](DATA_MODEL.md)）；原版 PDF 保留在「章丘」目录并在 `raw-pdfs/` 存有归档副本。处理状态分别由 `cloud-ops-bus` `projects/zhangqiu/INBOX.md`（解析完成 `DONE`）与本工程私有清单三态字段协同管理。
 
 ## 本机试读与版本隔离
 
-刷新书目后，以 `--require-anchors` 和 `--gazetteer data/private/places_gazetteer.jsonl` 重建单书层，再运行 `python scripts/prepare_local_reader.py`。本机阅读版可从引文回到书目、核对页、校勘异说和双点位置。书影索引保存在 `data/private/`，书影按需读取。完整命令和可选地理图层见[本机试读与独立版本](LOCAL_READER.md)。
+刷新书目后，以 `--require-anchors` 和 `--gazetteer data/private/places_gazetteer.jsonl` 重建单书层，再运行 `python scripts/prepare_local_reader.py`。本机阅读版可从引文回到书目、核对页、校勘异说和双点位置。书影索引保存在 `data/private/`，书影按需读取。`#roam`（时空穿行预录片段，索引 `site/local/genie/roam-clips.json`）为仅本地实验功能（`?local=1#roam`），默认不进入公开导航或公开构建。完整命令和可选地理图层见[本机试读与独立版本](LOCAL_READER.md)。
 
 公开构建只通过 `scripts/build_public.py`，授权数据放在单独的版本目录，仓库模板始终为空。归档、校验和上传分开执行，构建脚本不连接服务器。
 
@@ -67,7 +67,7 @@
 
 一手老照片与自有实景图库遵循「四阶段无损入库与开源授权」流程（工具：`scripts/manage_photos.py`，Schema：`schemas/photo_manifest.schema.json`）：
 1. **无损盘点与去重建档（`scan`）**：只读读取本地目录、Google Photos Takeout（自动解析 `.supplemental-metadata.json`/`.json` 侧车及 ZIP 导出包）或 `gdrive:...` 目录，不动母本；按完整 64 位 `original_sha256` 自动去重并计算 `dhash`，提取 EXIF 时间/设备/GPS，自动识别纸质老照片正反面配对，分配稳定标识 `ZQ-IMG-0001..`，写入 `data/private/photos/photo_manifest.jsonl` 并在 `data/private/photos/proxies/` 生成 1024px 私有检视代理图。
-2. **小批次视觉 + 语料交叉考证（`prepare-batch` / `cross-check`）**：每次按 10–15 张切片并输出编号缩略图拼版，调度子代理分批检视代理图 OCR 路牌/店招/碑刻/背面备注，结合本地文献库、`scripts/entity_aliases.py`、`scripts/places_registry.py`（117 个 WGS84 地点）及章丘行政沿革标尺生成时空与挂接初判；纯街景/古迹/建筑/民俗默认建议 `approved` 候选，含清晰亲友近景肖像或背面私人手写备注默认 `not_cleared`，绝不猜测私人身份。
+2. **小批次视觉 + 语料交叉考证（`prepare-batch` / `cross-check`）**：每次按 10–15 张切片并输出编号缩略图拼版，调度子代理分批检视代理图 OCR 路牌/店招/碑刻/背面备注，结合本地文献库、`scripts/entity_aliases.py`、`scripts/places_registry.py`（A 表 136 个 WGS84 地点；B 表 `data/private/places_gazetteer.jsonl` 183 个扩展地点）及章丘行政沿革标尺生成时空与挂接初判；纯街景/古迹/建筑/民俗默认建议 `approved` 候选，含清晰亲友近景肖像或背面私人手写备注默认 `not_cleared`，绝不猜测私人身份。
 3. **极简核对表与一句拍板（`render-review` / `apply-review`）**：输出编号核对表供用户口头批复修正，一键回写 `reviewed_by_user=true`、`public_status`、开源协议（默认 `CC BY 4.0`）与署名（默认 `摄影：rayshine / 来源：AI章丘（github.com/RayshineRen/zhangqiu）`）。
 4. **去 EXIF 网页图导出与知识卡挂接（`export-web` / `merge_entry_shards.py` / `sync-curated` / `audit`）**：仅对 `approved` 且已人工确认的照片自动旋正、彻底剥离全部 EXIF/GPS/XMP，自适应压制为 `100–250 KiB`（硬帽 `<480 KiB`）轻量 WebP 写入 `site/assets/photos/ZQ-IMG-xxxx.webp`；`scripts/merge_entry_shards.py` 自动从 `photo_manifest.jsonl` 注入脱敏 `assets[]` 至 `entries.local.json`，`scripts/curate_canonical_entries.py` 跨卷继承并严控公开晋级；私有清单同步备份至 `gdrive:AI-Cloud-Hub/research/zhangqiu/photos/photo_manifest.jsonl`。
 

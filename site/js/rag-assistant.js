@@ -273,12 +273,17 @@
     const colMap = new Map();
     top.forEach(entry => {
       (entry.collation_notes || []).forEach(note => {
-        if (note?.id && !colMap.has(note.id)) {
-          colMap.set(note.id, {
-            id: note.id,
-            principle: note.principle || "P2",
-            topic: note.topic || "",
-            warning: note.warning || ""
+        if (!note || typeof note !== "object") return;
+        const principle = note.principle || "P2";
+        const topic = note.topic || "";
+        const warning = note.warning || "";
+        const key = note.id || `${principle}|${topic}|${warning}`;
+        if (!colMap.has(key)) {
+          colMap.set(key, {
+            ...(note.id ? { id: note.id } : {}),
+            principle,
+            topic,
+            warning
           });
         }
       });
@@ -377,11 +382,15 @@
         ${ev.p1_warning ? `<small class="rag-p1-inline-badge">${esc(ev.p1_warning)}</small>` : ""}
       </article>`, "段");
     const warningBasis = { subject: "与提问同题", linked: "所引书页或摘记关联", related: "同卷相关线索" };
-    const alerts = warnings.map(w =>
-      `<article class="rag-note"><small>${esc(w.id)} · ${esc(w.principle)} · ${esc(warningBasis[w.basis] || "相关线索")}</small>
-        <h4>${app.localMode && app.state.notes.has(w.id) ?
-          `<button type="button" data-note="${esc(w.id)}">${esc(w.topic)} ↗</button>` : esc(w.topic)}</h4>
-        <p>${esc(w.warning)}</p></article>`).join("");
+    const alerts = warnings.map(w => {
+      const meta = [w.id, w.principle, warningBasis[w.basis] || "相关线索"].filter(Boolean).map(esc).join(" · ");
+      const heading = w.id && app.localMode && app.state.notes.has(w.id)
+        ? `<button type="button" data-note="${esc(w.id)}">${esc(w.topic)} ↗</button>`
+        : esc(w.topic);
+      return `<article class="rag-note"><small>${meta}</small>
+        <h4>${heading}</h4>
+        <p>${esc(w.warning)}</p></article>`;
+    }).join("");
     const lists = [
       ["cards", "命中知识卡", entries.length, byFocus(groups.flat(), card, "条")],
       ["pages", "原页摘录", evidences.length, pages],
@@ -410,7 +419,7 @@
     const reading = essays.length ? `<div class="rag-reading"><span>引用这些材料的专题</span>
       ${essays.map(({ e }) => `<button type="button" data-rag-story="${esc(e.entry_id)}">${esc(e.title.split("：")[0])} ↗</button>`).join("")}</div>` : "";
     const variant = warnings.find(w => w.basis === "subject" && w.principle === "P2");
-    const pointer = variant && app.localMode && app.state.notes.has(variant.id) ?
+    const pointer = variant?.id && app.localMode && app.state.notes.has(variant.id) ?
       `<button type="button" class="rag-variant" data-note="${esc(variant.id)}">
         <strong>同题有不同记载 · 对读 ↗</strong><span>${esc(variant.topic)}</span></button>` : "";
     out.innerHTML = `${pointer}${passage}${reading}<div class="rag-switch" role="group" aria-label="选择结果类型">${tabs}</div>

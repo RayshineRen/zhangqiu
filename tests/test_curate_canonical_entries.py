@@ -153,7 +153,13 @@ class CurateCanonicalEntriesTests(unittest.TestCase):
         for status in ("model_conclusion_unverified", "text_verified_pending_image", "image_verified"):
             item["verification_status"] = status
             note, = CURATE._project_public_collation_notes([item["id"]], {item["id"]: item})
+            self.assertNotIn("id", note)
             self.assertEqual(status != "image_verified", "待核原书影像" in note["warning"])
+            local_note, = CURATE._project_public_collation_notes(
+                [item["id"]], {item["id"]: item}, include_details=True, include_ids=True
+            )
+            self.assertEqual("ZQ-CL-123", local_note["id"])
+            self.assertEqual("年代", local_note["topic"])
 
     def test_compile_public_excludes_drafts_and_enforces_review_and_wgs84(self) -> None:
         public_catalog = {
@@ -224,7 +230,8 @@ class CurateCanonicalEntriesTests(unittest.TestCase):
         self.assertTrue(all("location_note" not in pl for pl in compiled["places"]))
         self.assertEqual(1, len(compiled.get("collation_notes") or []))
         note = compiled["collation_notes"][0]
-        self.assertEqual({"id", "principle", "topic", "warning"}, set(note.keys()))
+        self.assertEqual({"principle", "topic", "warning"}, set(note.keys()))
+        self.assertNotIn("ZQ-CL-", json.dumps(note, ensure_ascii=False))
         self.assertIn("待核原书影像", note["warning"])
 
         # Reject published without reviewed

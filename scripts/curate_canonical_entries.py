@@ -480,7 +480,7 @@ def validate_canonical_record(entry: Any, *, line_no: int) -> list[str]:
 def _project_public_collation_notes(
     collation_ids: list[str] | None,
     collation_by_id: dict[str, dict[str, Any]],
-    *, include_details: bool = False,
+    *, include_details: bool = False, include_ids: bool = False,
 ) -> list[dict[str, Any]]:
     notes: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -497,14 +497,14 @@ def _project_public_collation_notes(
         if not include_details:
             topic = {"P1": "校勘提示", "P2": "记载有异", "P3": "来源可能重收"}[summarized["principle"]]
             warning = "待核原书影像" if "待核原书影像" in warning else ""
-        notes.append(
-            {
-                "id": summarized["id"],
-                "principle": summarized["principle"],
-                "topic": topic,
-                "warning": warning,
-            }
-        )
+        note: dict[str, Any] = {
+            "principle": summarized["principle"],
+            "topic": topic,
+            "warning": warning,
+        }
+        if include_ids:
+            note["id"] = summarized["id"]
+        notes.append(note)
     return notes
 
 

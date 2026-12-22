@@ -59,6 +59,27 @@ PRIVATE_KEYS = {
 }
 FORBIDDEN_ASSET_SUFFIXES = FORBIDDEN_SUFFIXES + (".jsonl", ".html", ".js")
 VALID_GEOJSON_TYPES = {"FeatureCollection", "Feature", "GeometryCollection"}
+COLLATION_ID_LEAK_RE = re.compile(r"ZQ-CL-", re.IGNORECASE)
+
+
+def _check_public_collation_notes(entries: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    for entry in entries.get("entries", []):
+        if not isinstance(entry, dict):
+            continue
+        eid = entry.get("entry_id") or "<unknown>"
+        notes = entry.get("collation_notes")
+        if notes is None:
+            continue
+        if not isinstance(notes, list):
+            errors.append(f"{eid}: collation_notes must be a list")
+            continue
+        for idx, note in enumerate(notes):
+            if isinstance(note, dict) and "id" in note:
+                errors.append(f"{eid}: collation_notes[{idx}] must omit internal 'id'")
+            if COLLATION_ID_LEAK_RE.search(json.dumps(note, ensure_ascii=False)):
+                errors.append(f"{eid}: collation_notes[{idx}] contains forbidden internal ZQ-CL- ID")
+    return errors
 
 
 def _check_no_private_metadata(obj: Any, label: str) -> list[str]:
@@ -254,6 +275,7 @@ def collect_public_files(site: Path, *, edition: Path | None = None) -> dict[str
     if manifest.get("schema_version") == 2:
         errors.extend(_check_no_private_metadata(entries, "entry parts"))
     errors.extend(validate(catalog, entries, public_only=True))
+    errors.extend(_check_public_collation_notes(entries))
     errors.extend(_check_no_private_metadata(read("index.html").decode("utf-8"), "index.html"))
     eras_obj = None
     seats_obj = None

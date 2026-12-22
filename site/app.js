@@ -28,8 +28,10 @@ const readerUrl = id => "#read?id=" + encodeURIComponent(id);
 const localRequested = new URLSearchParams(location.search).get("local") === "1";
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const localMode = localRequested && loopbackHosts.has(location.hostname.toLowerCase());
-if (localMode) views.add("checks");
+if (localMode) { views.add("checks"); views.add("roam"); }
 document.body.toggleAttribute("data-local", localMode);
+const roamNav = document.querySelector('.main-nav [data-view="roam"]');
+if (roamNav) roamNav.hidden = !localMode;
 const catalogPath = localMode ? "data/catalog.local.json" : "data/catalog.json";
 const entriesPath = localMode ? "data/entries.local.json" : "data/entries.json";
 const statusNames = { queued: "待解析", processing: "解析中", done: "解析完成", needs_ocr: "待文字识别", needs_review: "待检查", failed: "解析待重试" };
@@ -625,6 +627,7 @@ function route({ keepDialogs = false } = {}) {
   }
   const changed = state.view !== view;
   if (state.view === "read") room.leaveReader();
+  if (state.view === "roam" && view !== "roam") window.ZhangqiuRoam?.pause();
   if (!keepDialogs) document.querySelectorAll("dialog[open]").forEach(dlg => dlg.close());
   state.view = view;
   document.body.dataset.view = view;
@@ -634,7 +637,7 @@ function route({ keepDialogs = false } = {}) {
     link.classList.toggle("active", active);
     if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   });
-  const names = { sources: "地方书房", map: "时空地图", stories: "读章丘", read: "阅读", photos: "影像志", shelf: "书签", about: "关于", checks: "核对线索" };
+  const names = { sources: "地方书房", map: "时空地图", stories: "读章丘", read: "阅读", photos: "影像志", roam: "时空穿行", shelf: "书签", about: "关于", checks: "核对线索" };
   document.title = `${names[view]} · AI 章丘`;
   window.ZhangqiuSpacetimeMap.onViewChange(view);
   if (view === "map") window.ZhangqiuSpacetimeMap.applyRouteParams(params);
@@ -643,6 +646,7 @@ function route({ keepDialogs = false } = {}) {
   if (view === "stories") restoreStories(params);
   if (view === "read") room.renderReader(params.get("id"));
   if (view === "photos") room.renderPhotos(params);
+  if (view === "roam") void window.ZhangqiuRoam?.render(params);
   if (view === "shelf") room.renderShelf();
   if (view === "checks") window.ZhangqiuChecks.render(params);
   if (view === "sources") {
@@ -777,5 +781,6 @@ window.ZhangqiuLookup.init({
 });
 window.ZhangqiuSpacetimeMap.init();
 window.ZhangqiuRagAssistant.init();
+window.ZhangqiuRoam?.init();
 route();
 loadData();

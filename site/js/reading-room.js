@@ -327,8 +327,8 @@ window.ZhangqiuRoom = (() => {
           <a href="${window.ZhangqiuChecks.placeUrl(pin.place_id, entry.entry_id)}">在地图上对照 ↗</a>`;
       }),
       group("异文与校勘", notes, note => {
-        const title = `${html(note.id)} · ${html(note.topic)}`;
-        const link = app().state.notes.has(note.id) ?
+        const title = [note.id, note.topic || note.principle].filter(Boolean).map(html).join(" · ");
+        const link = note.id && app().state.notes.has(note.id) ?
           `<button type="button" data-note="${html(note.id)}">${title} ↗</button>` : `<strong>${title}</strong>`;
         return link + (note.warning ? `<p>${html(note.warning)}</p>` : "");
       }),

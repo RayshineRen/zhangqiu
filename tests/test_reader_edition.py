@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import build_public
 import entry_bundle
-from curate_canonical_entries import trace_inline_citations
+from curate_canonical_entries import _project_public_collation_notes, trace_inline_citations
 from prepare_local_reader import reading_place, verify_reader_files
 
 
@@ -116,6 +116,24 @@ class BundleTests(unittest.TestCase):
         self.assertEqual([10], [c["physical_page"] for c in context])
         self.assertEqual(["sample"], context[0]["references"])
         self.assertEqual([22], [c["physical_page"] for c in missing])
+
+    def test_local_reader_collation_projection_retains_ids_while_public_omits_them(self):
+        item = {
+            "id": "ZQ-CL-001",
+            "item_type": "variant_conflict",
+            "principle": "P1",
+            "error_classification": "factual_or_date_error",
+            "verification_status": "model_conclusion_unverified",
+            "resolution_status": "pending_image_check",
+            "topic": "城址面积口径",
+        }
+        local_note, = _project_public_collation_notes(["ZQ-CL-001"], {"ZQ-CL-001": item}, include_details=True, include_ids=True)
+        public_note, = _project_public_collation_notes(["ZQ-CL-001"], {"ZQ-CL-001": item})
+        self.assertEqual("ZQ-CL-001", local_note["id"])
+        self.assertEqual("城址面积口径", local_note["topic"])
+        self.assertNotIn("id", public_note)
+        self.assertEqual("校勘提示", public_note["topic"])
+        self.assertEqual("待核原书影像", public_note["warning"])
 
     @unittest.skipUnless(importlib.util.find_spec("PIL"), "WebP verification uses Pillow")
     def test_photo_attribution_and_binary_metadata(self):

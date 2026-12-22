@@ -1226,3 +1226,32 @@ BOOK_TITLES_SET: set[str] = {
 } | {
     spec["short_title"] for spec in BOOK_CATALOG_SPECS
 }
+
+# Non-book external/cartographic sources kept separate from BOOK_CATALOG_SPECS so
+# MinerU book counts (110 volumes, ZQ-S001–ZQ-S110) and slug validators stay exact.
+# Canonical ID for the 1954 AMS sheet is "AMS-NJ50-15" (replaces legacy "P1-03-AMS-NJ50-15").
+AUX_SOURCE_SPECS: list[dict[str, Any]] = [
+    {
+        "source_id": "AMS-NJ50-15",
+        "title": "1954年美军AMS 1:25万实测地形图（济南东幅 NJ 50-15）",
+        "short_title": "1954 AMS 实测地形图",
+        "subtitle": "U.S. Army Map Service, Series L500, Sheet NJ 50-15 · 1954 年版（公有领域）",
+        "category": "历史舆图",
+        "publication_year": 1954,
+        "page_count": 1,
+        "page_kind": "pdf",
+        "status": "done",
+        "bibliographic_status": "reviewed",
+        "verification_status": "reviewed",
+        "public_fulltext": False,
+        "description": (
+            "美国陆军制图局 1954 年编绘 L500 系列 1:25 万实测等高线地形图济南东幅章丘段，"
+            "标绘胶济铁路、绣惠旧城、明水、白云湖与南部山区等高线。"
+        ),
+        "suggested_topics": ["历史舆图", "1954地形图", "胶济铁路", "绣惠旧城"],
+    },
+]
+
+AUX_SOURCE_SPECS_BY_ID: dict[str, dict[str, Any]] = {
+    spec["source_id"]: spec for spec in AUX_SOURCE_SPECS
+}

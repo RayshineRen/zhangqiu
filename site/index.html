@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f4f0e7">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; form-action 'none'">
   <meta name="description" content="AI 章丘：从地方文献出发，慢慢读懂家乡。探索时空地图、朝代沿革、地点故事与可追溯的资料来源。">
   <title>AI 章丘 · 一起读懂家乡</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20x%3D%221%22%20y%3D%221%22%20width%3D%2230%22%20height%3D%2230%22%20rx%3D%223%22%20fill%3D%22%23a73e24%22%2F%3E%3Cpath%20d%3D%22M4%204h24v24H4z%22%20fill%3D%22none%22%20stroke%3D%22%23fff3d7%22%20stroke-width%3D%22.8%22%2F%3E%3Cpath%20stroke%3D%22%23fff3d7%22%20fill%3D%22none%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22square%22%20d%3D%22M15%206.6l1.7%201.9M8%209h16M11.5%209l1.6%203.5m7.4-3.5l-1.6%203.5M6.8%2013h18.4M10.2%2015.6h11.6v5.3H10.2zM10.2%2018.3h11.6M7%2023.7h18M16%2021.3v4.8%22%2F%3E%3C%2Fsvg%3E">
@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="css/reader.css">
   <link rel="stylesheet" href="css/atlas.css">
   <link rel="stylesheet" href="css/lookup.css">
+  <link rel="stylesheet" href="css/roam.css">
   <script src="js/collection.js" defer></script>
   <script src="js/lookup.js" defer></script>
   <script src="js/checks.js" defer></script>
@@ -27,6 +28,7 @@
   <script src="js/ruler.js" defer></script>
   <script src="js/spacetime-map.js" defer></script>
   <script src="js/rag-assistant.js" defer></script>
+  <script src="js/roam.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -41,6 +43,7 @@
       <a href="#stories" data-view="stories">读章丘</a>
       <a href="#sources" data-view="sources">地方书房</a>
       <a href="#photos" data-view="photos">影像志</a>
+      <a href="#roam" data-view="roam" hidden>时空穿行</a>
       <a href="#shelf" data-view="shelf">书签</a>
       <a href="#about" data-view="about">关于</a>
     </nav>
@@ -335,6 +338,64 @@
       <div class="catalog-toolbar"><div id="photo-groups" class="filter-group" role="group" aria-label="影像分类"></div><span class="result-count" id="photo-count" aria-live="polite"></span></div>
       <div id="photo-grid" class="photo-grid"></div>
       <div class="empty-state" id="photo-empty" hidden><h2>暂无匹配的影像</h2><p>从地名和旧地图里找找线索。</p><a href="#map">打开地图 →</a></div>
+    </section>
+
+    <section id="view-roam" class="view page-width" hidden>
+      <header class="folio-heading roam-head">
+        <div>
+          <p class="eyebrow">历史意象 · 预录漫游</p>
+          <h1>时空穿行</h1>
+        </div>
+        <button type="button" id="roam-refresh-btn" class="secondary-button">刷新片段清单</button>
+      </header>
+      <div class="roam-disclaimer">
+        <span id="roam-disclaimer-text">AI 历史意象预录片，仅供空间氛围与感性体验，非考古复原或信史实景。</span>
+        <span class="draft-badge">AI 意象演练 · 零成本回放</span>
+      </div>
+
+      <div id="roam-stage-shell" class="roam-stage-shell" hidden>
+        <div class="roam-cinema">
+          <div class="roam-video-wrap">
+            <video id="roam-player" controls playsinline preload="metadata"></video>
+          </div>
+          <div class="roam-cinema-bar">
+            <span id="roam-active-meta">预录静态视频</span>
+            <div class="roam-cinema-controls">
+              <label><input type="checkbox" id="roam-loop-check" checked>循环播放</label>
+              <button type="button" data-roam-rate="0.75" aria-pressed="false">0.75x</button>
+              <button type="button" data-roam-rate="1" aria-pressed="true">1.0x</button>
+              <button type="button" data-roam-rate="1.25" aria-pressed="false">1.25x</button>
+            </div>
+          </div>
+        </div>
+        <aside class="roam-info-panel">
+          <p id="roam-active-era" class="eyebrow"></p>
+          <h2 id="roam-active-title"></h2>
+          <p id="roam-active-summary" class="roam-summary"></p>
+          <div id="roam-markers-wrap" class="roam-markers" hidden>
+            <span class="roam-markers-label">点击转场节点，直接跳到该瞬间：</span>
+            <div id="roam-marker-list" class="roam-marker-list"></div>
+          </div>
+          <div class="roam-actions">
+            <a id="roam-map-link" class="secondary-button" href="#map" hidden>在时空地图定位 ↗</a>
+            <button type="button" id="roam-ask-btn" class="primary-button">问章丘核对史料</button>
+          </div>
+        </aside>
+      </div>
+
+      <div id="roam-library-wrap" hidden>
+        <div class="section-heading">
+          <h2>已收录穿越片段</h2>
+          <div id="roam-era-filters" class="filter-group" role="group" aria-label="按年代筛选穿越片段"></div>
+        </div>
+        <div id="roam-grid" class="roam-grid"></div>
+      </div>
+
+      <div id="roam-empty" class="roam-empty" hidden>
+        <h2>还没有收录时空穿行片段</h2>
+        <p id="roam-empty-desc">本页为本机实验性预录片段展窗，仅播放预先录制并筛选后的静态视频，公开版暂不开放。</p>
+        <p id="roam-local-hint" class="mode-note" hidden></p>
+      </div>
     </section>
 
     <section id="view-shelf" class="view page-width" hidden>

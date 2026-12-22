@@ -101,6 +101,37 @@ class PublicEditionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_public.build_public_site(self.site, edition / "output", edition=edition)
 
+    def test_collation_notes_keep_hints_and_reject_internal_ids(self):
+        clean_note = {"principle": "P1", "topic": "校勘提示", "warning": "待核原书影像"}
+        entry_bundle.write_entries(
+            self.data / "entries.json",
+            {"entries": [dict(self.article, collation_notes=[clean_note])]},
+            split=True,
+        )
+        self.assertIn("data/entries.json", build_public.collect_public_files(self.site))
+
+        for bad_note in (
+            {"id": "ZQ-CL-001", "principle": "P1", "topic": "校勘提示", "warning": ""},
+            {"principle": "P2", "topic": "参见 ZQ-CL-042 口径", "warning": ""},
+            {"principle": "P1", "topic": "校勘提示", "warning": "关联 ZQ-CL-EXAMPLE-001"},
+        ):
+            with self.subTest(bad_note=bad_note):
+                entry_bundle.write_entries(
+                    self.data / "entries.json",
+                    {"entries": [dict(self.article, collation_notes=[bad_note])]},
+                    split=True,
+                )
+                with self.assertRaisesRegex(ValueError, "ZQ-CL-|internal 'id'"):
+                    build_public.collect_public_files(self.site)
+
+        with self.subTest(single_file=True):
+            self.write(
+                "entries",
+                {"entries": [dict(self.article, collation_notes=[{"principle": "P2", "topic": "ZQ-CL-009", "warning": ""}])]},
+            )
+            with self.assertRaisesRegex(ValueError, "ZQ-CL-"):
+                build_public.collect_public_files(self.site)
+
     def test_nested_ids_and_private_photo_paths_cannot_be_renamed_into_a_release(self):
         for field, payload in (("from_place_id", "zq-place-021"), ("to_place_id", "zq-place-019"),
                                ("active_seat_place_ids", ["zq-place-011"]), ("indexed_pages", [2])):

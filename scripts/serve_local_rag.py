@@ -56,8 +56,10 @@ STATIC_FILE = re.compile(
     r"|(?:layers|local/atlas)/[\w-]+\.geojson|layers/hillshade\.(?:webp|json)"
     r"|(?:layers|local)/historic_maps/[\w-]+\.webp"
     r"|local/reading/entries\.json"
+    r"|local/genie/roam-clips\.json|local/genie/videos/[\w-]+\.(?:webm|mp4)|local/genie/posters/[\w-]+\.(?:jpg|webp)"
 )
 MAX_ASK_BODY_BYTES = 8 * 1024
+MAX_OVERSIZED_DRAIN_BYTES = 64 * 1024
 MAX_EXCERPT_CHARS = 160
 MAX_MATCHED_ENTRIES = 8
 MAX_PAGE_EVIDENCES = 6
@@ -2121,6 +2123,8 @@ def make_request_handler(
             ".jpg": "image/jpeg",
             ".jpeg": "image/jpeg",
             ".png": "image/png",
+            ".webm": "video/webm",
+            ".mp4": "video/mp4",
         }
 
         def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -2188,6 +2192,26 @@ def make_request_handler(
             self.end_headers()
             self.wfile.write(body)
 
+        def _drain_request_body(self, digits: str) -> None:
+            # Flush 413 and half-close writes before bounded drain so Windows loopback
+            # finishes with a clean FIN instead of RST (WinError 10053) on unread bytes.
+            remaining = (
+                MAX_OVERSIZED_DRAIN_BYTES
+                if len(digits) > len(str(MAX_OVERSIZED_DRAIN_BYTES))
+                else min(int(digits), MAX_OVERSIZED_DRAIN_BYTES)
+            )
+            try:
+                self.wfile.flush()
+                self.connection.shutdown(socket.SHUT_WR)
+                self.connection.settimeout(0.5)
+                while remaining > 0:
+                    chunk = self.rfile.read1(min(remaining, 16384))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+            except OSError:
+                pass
+
         def do_GET(self) -> None:  # noqa: N802
             path = urlsplit(self.path).path
             if path == "/api/health":
@@ -2234,10 +2258,12 @@ def make_request_handler(
                 return
             digits = raw_len.lstrip("0") or "0"
             if len(digits) > len(str(MAX_ASK_BODY_BYTES)) or int(digits) > MAX_ASK_BODY_BYTES:
+                self.close_connection = True
                 self._send_json(
                     HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
                     {"ok": False, "error": f"Request body exceeds {MAX_ASK_BODY_BYTES} bytes limit."},
                 )
+                self._drain_request_body(digits)
                 return
 
             if self.headers.get_content_type() != "application/json":

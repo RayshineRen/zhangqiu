@@ -1,0 +1,242 @@
+@charset "UTF-8";
+
+.roam-head {
+  padding-bottom: 18px;
+}
+
+.roam-disclaimer {
+  margin: 0 0 22px;
+  padding: 11px 16px;
+  background: #efecdc;
+  color: #67512e;
+  border-left: 3px solid var(--gold);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.roam-stage-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr);
+  gap: 20px;
+  align-items: start;
+  margin-bottom: 30px;
+}
+
+@media (max-width: 960px) {
+  .roam-stage-shell {
+    grid-template-columns: 1fr;
+  }
+}
+
+.roam-cinema {
+  background: #121917;
+  border: 1px solid #24332f;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 10px 28px rgba(25, 63, 59, 0.08);
+}
+
+.roam-video-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #0d1311;
+}
+
+.roam-video-wrap video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+
+.roam-cinema-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  background: #1a2421;
+  color: #e6eee8;
+  font-size: 13px;
+}
+
+.roam-cinema-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.roam-cinema-controls button {
+  padding: 4px 10px;
+  border-radius: 3px;
+  border: 1px solid #3c534c;
+  color: #e6eee8;
+  font-size: 12px;
+}
+
+.roam-cinema-controls button:hover,
+.roam-cinema-controls button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.roam-cinema-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: #b7c7c0;
+  cursor: pointer;
+}
+
+.roam-info-panel {
+  background: var(--paper-light);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 18px 20px;
+  display: grid;
+  gap: 14px;
+}
+
+.roam-info-panel h2 {
+  font-size: 22px;
+}
+
+.roam-summary {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.roam-markers {
+  display: grid;
+  gap: 8px;
+}
+
+.roam-markers-label {
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 0.06em;
+}
+
+.roam-marker-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.roam-marker-btn {
+  padding: 5px 10px;
+  border-radius: 4px;
+  border: 1px solid #c0cab9;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.roam-marker-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-light);
+  color: #8c321a;
+}
+
+.roam-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.roam-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 16px;
+}
+
+.roam-card {
+  text-align: left;
+  background: var(--paper-light);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  display: grid;
+  transition: border-color 0.15s, transform 0.15s;
+}
+
+.roam-card:hover {
+  border-color: var(--green);
+  transform: translateY(-1px);
+}
+
+.roam-card.active {
+  border-color: var(--ink);
+  box-shadow: inset 0 3px 0 var(--accent);
+}
+
+.roam-card-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #192421;
+  overflow: hidden;
+}
+
+.roam-card-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.roam-card-duration {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(14, 21, 19, 0.82);
+  color: #f7f5ec;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.roam-card-body {
+  padding: 12px 14px;
+  display: grid;
+  gap: 5px;
+}
+
+.roam-card-body strong {
+  font-family: var(--serif);
+  font-size: 15px;
+  color: var(--ink);
+}
+
+.roam-card-body small {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.roam-empty {
+  background: var(--paper-light);
+  border: 1px dashed #bcc6b6;
+  border-radius: 6px;
+  padding: 36px 24px;
+  text-align: center;
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+}
+
+.roam-empty p {
+  max-width: 560px;
+  color: var(--muted);
+  font-size: 14px;
+}

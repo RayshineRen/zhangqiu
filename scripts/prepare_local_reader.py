@@ -101,7 +101,9 @@ def prepare_reader(root: Path, *, check_only: bool = False, verify: bool = False
     output: list[dict[str, Any]] = []
     for row in records:
         item = strip_internal_citation_fields(row)
-        item["collation_notes"] = _project_public_collation_notes(row.get("collation_ids"), by_id, include_details=True)
+        item["collation_notes"] = _project_public_collation_notes(
+            row.get("collation_ids"), by_id, include_details=True, include_ids=True
+        )
         context, missing = trace_inline_citations(row, by_id)
         item["citations"].extend(context)
         linked += len(context)

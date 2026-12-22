@@ -8,6 +8,8 @@
 
 书目字段：`title`、`alternate_title`、`author_or_editor`、`publisher`、`publication_year`、`edition`、`bibliographic_evidence`。未知值使用 `null`。年份必须附核对依据，不能把会议举办年份、前言日期或文件上传日期混为出版年。
 
+非书目古舆图辅源（如 1954 美军 AMS 1:25 万实测图 `AMS-NJ50-15`）采用独立稳定 ID 规范，在 `scripts/catalog_specs.py` 的 `AUX_SOURCE_SPECS` / `AUX_SOURCE_SPECS_BY_ID` 中与 110 卷 `BOOK_CATALOG_SPECS` 分离登记（不计入 MinerU 书目卷数），并在本地与预览/导出目录中统一使用 `AMS-NJ50-15`（替代旧局部 ID `P1-03-AMS-NJ50-15`）。
+
 ## 页面 Page 与图片 Asset
 
 页键为 `(source_id, physical_page)`，页码从 1 起算。来源的 `page_kind=pdf` 表示 PDF 物理页，`page_kind=logical` 表示 Markdown 汇编逻辑页。未核原书时 `printed_page` 保持为空。图版锚点使用 `anchor_kind=image` 并校验解析目录内的图片引用，不能把图片文件名当作逐字引文。
@@ -84,10 +86,11 @@
      - `collation_ids`：关联的 `ZQ-CL-xxx` 校勘清单编号，显式承接 P1 留痕订正与 P2 歧说并存。
      - `places`：结构化坐标数组；一旦填入 `coordinates`（`[经度, 纬度]`），**必须**为 `crs: "WGS84"` 且附 `precision` 与 `evidence`（未核验时保持 `null`）。
    - 编译要求 `status=published`、`verification_status=reviewed`、可回溯的单书依据和独立版本中已列出的来源。带坐标的地点还须独立核准。公开导出按字段筛选，不带内部摘记 ID、校勘原件、审稿笔记或原件指纹。
+   - **公开 `collation_notes` 投影规则（Decision 3A）**：公开导出保留面向读者的 `principle`、`topic` 与简明 `warning`（异说/存疑提示），**剔除**内部 `ZQ-CL-*` 编号（`id` 字段）；本机试读版（`?local=1` 与 `#checks`）继续保留 `ZQ-CL-*` 以便回查校勘总表。
 
 ## 站点当前数据
 
-- Git 中的 `site/data/catalog.json` 与 `site/data/entries.json` 始终为空模板。独立授权版本从 `<edition>/data/` 加载书目、文章及其引用的分片，构建方式见[本机试读与独立版本](LOCAL_READER.md)。
+- Git 中的 `site/data/catalog.json` 与 `site/data/entries.json` 始终为空模板。独立授权版本从 `<edition>/data/` 加载书目、文章及其引用的分片，构建方式见[本机试读与独立版本](LOCAL_READER.md)。在 `data/private/curated/canonical_entries.jsonl` 及审阅文档形成正式 Tier-2 人工审定记录之前，`data/private/public-edition/` 与 `dist/ai-zhangqiu-v2.0.1.tar.gz` 仅作**内测预览包**定位，不得视为已获正式审定通过的公开版本。
 - 本机 `site/data/catalog.local.json` 和 `site/data/entries.local.json` 分别来自同步与单书合并流程，`site/local/reading/` 由 `prepare_local_reader.py` 生成。后者只保留阅读所需的专题、地点、校勘异文和核对线索。
 - 小型条目集沿用 `schema_version=1` 的 `entries` 数组。大集合用 `schema_version=2`，`entries.json` 记录总条数及分片路径、完整 SHA-256 和记录数。分片限制为 512 KiB，共享地点只存一次。先写新分片，再原子替换索引。公开构建重算各分片摘要，拒绝重复、缺失和未引用的地点。
 - `data/private/`（含 `shards/`、`collation/`、`curated/`、`photos/`、`topic_packs/`）、本地 `inbox/`：被 Git 忽略的私有材料区。
