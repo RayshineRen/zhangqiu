@@ -129,6 +129,29 @@ def _chromium() -> str | None:
     return str(mac) if mac.is_file() else None
 
 
+def _isolated_browser_args_and_env(profile_root: Path) -> tuple[list[str], dict[str, str]]:
+    """Isolate headless browser state per subtest without triggering Chrome 157 --user-data-dir hangs on Linux."""
+    home_dir = profile_root / "home"
+    config_dir = profile_root / "config"
+    cache_dir = profile_root / "cache"
+    data_dir = profile_root / "data"
+    state_dir = profile_root / "state"
+    for folder in (home_dir, config_dir, cache_dir, data_dir, state_dir):
+        folder.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env.pop("CHROME_CONFIG_HOME", None)
+    env.pop("CHROME_USER_DATA_DIR", None)
+    env["HOME"] = str(home_dir)
+    env["XDG_CONFIG_HOME"] = str(config_dir)
+    env["XDG_CACHE_HOME"] = str(cache_dir)
+    env["XDG_DATA_HOME"] = str(data_dir)
+    env["XDG_STATE_HOME"] = str(state_dir)
+    extra_args = ["--password-store=basic", "--no-default-browser-check"]
+    if not sys.platform.startswith("linux"):
+        extra_args.append(f"--user-data-dir={profile_root / 'udd'}")
+    return extra_args, env
+
+
 class AerialPanoramaManifestAndBuildTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory(prefix="zq-aerial-test-")
@@ -895,6 +918,7 @@ function runScenario(localMode) {{
             ):
                 with self.subTest(host=host, query=query):
                     requests.clear()
+                    iso_args, browser_env = _isolated_browser_args_and_env(self.root / f"browser_prof_{idx}")
                     cmd = [
                         browser,
                         "--headless",
@@ -905,13 +929,20 @@ function runScenario(localMode) {{
                         "--host-resolver-rules=MAP public.example.test 127.0.0.1",
                         "--window-size=1280,900",
                         "--virtual-time-budget=8000",
+                        *iso_args,
                         "--dump-dom",
-                        f"--user-data-dir={self.root / f'browser_prof_{idx}'}",
                     ]
                     if hasattr(os, "geteuid") and os.geteuid() == 0:
                         cmd.append("--no-sandbox")
                     url = f"http://{host}:{server.server_port}/{query}#photos"
-                    proc = subprocess.run(cmd + [url], capture_output=True, encoding="utf-8", errors="replace", timeout=40)
+                    proc = subprocess.run(
+                        cmd + [url],
+                        capture_output=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        env=browser_env,
+                        timeout=40,
+                    )
                     self.assertEqual(proc.returncode, 0, proc.stderr[-800:])
                     m = re.search(r'data-aerial-ui-check="([^"]+)"', proc.stdout)
                     self.assertEqual("ok", m.group(1) if m else f"UI check did not finish: {proc.stdout[-500:]}")
@@ -920,10 +951,29 @@ function runScenario(localMode) {{
                         self.assertIn("/local/aerial/panoramas.json", aerial_reqs)
                     else:
                         self.assertEqual([], aerial_reqs)
+                    if sys.platform.startswith("linux"):
+                        self.assertTrue(any((self.root / f"browser_prof_{idx}" / "config").iterdir()))
         finally:
             server.shutdown()
             server.server_close()
             worker.join(timeout=5)
+
+    def test_isolated_browser_args_and_env_isolates_xdg_and_home(self) -> None:
+        prof = self.root / "iso_unit_prof"
+        extra_args, env = _isolated_browser_args_and_env(prof)
+        self.assertIn("--password-store=basic", extra_args)
+        self.assertIn("--no-default-browser-check", extra_args)
+        self.assertEqual(env["HOME"], str(prof / "home"))
+        self.assertEqual(env["XDG_CONFIG_HOME"], str(prof / "config"))
+        self.assertEqual(env["XDG_CACHE_HOME"], str(prof / "cache"))
+        self.assertEqual(env["XDG_DATA_HOME"], str(prof / "data"))
+        self.assertEqual(env["XDG_STATE_HOME"], str(prof / "state"))
+        self.assertNotIn("CHROME_CONFIG_HOME", env)
+        self.assertNotIn("CHROME_USER_DATA_DIR", env)
+        if sys.platform.startswith("linux"):
+            self.assertFalse(any(a.startswith("--user-data-dir=") for a in extra_args))
+        else:
+            self.assertTrue(any(a.startswith("--user-data-dir=") for a in extra_args))
 
 
 if __name__ == "__main__":
