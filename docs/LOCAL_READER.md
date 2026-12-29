@@ -45,7 +45,16 @@ python scripts/prepare_local_reader.py
 python scripts/prepare_local_reader.py --verify
 ```
 
-输出位于 `site/local/reading/`。专题正文保留原稿。阅读器将直接引文、校勘旁证和待核引文分开。图版锚点没有文字摘录时可按物理页看书影。图片须在批准清单中且校验通过，GFDL 单一授权图暂缓展示。`--check` 只校验当前输入，`--verify` 将当前输入重新生成的字节与实际导出逐份比较。二者均不写文件。未写入新分片时页面仍显示上次生成的版本。
+输出位于 `site/local/reading/`（若 `data/private/media/media_manifest.jsonl` 登记了 `media_category="aerial_panorama"` 条目，还会同步生成仅本机可读的 `site/local/aerial/panoramas.json` 与原图帧副本）。专题正文保留原稿。阅读器将直接引文、校勘旁证和待核引文分开。图版锚点没有文字摘录时可按物理页看书影。图片须在批准清单中且校验通过，GFDL 单一授权图暂缓展示。`--check` 只校验当前输入，`--verify` 将当前输入重新生成的字节与实际导出逐份比较。二者均不写文件。未写入新分片时页面仍显示上次生成的版本。
+
+如果本机仅同步了私有高空航拍全景（如 `AI-Cloud-Hub/datasets/zhangqiu/media/20261229-102207-01-20261229-zhangqiu-douyin-aerial-/` 的 `slide_01.jpg`–`slide_06.jpg`），也可单独刷新并校验高空全景预览（完整同步命令与逐帧地标模板见 [资料工作流](WORKFLOW.md)）：
+
+```bash
+python scripts/prepare_local_reader.py --aerial-only
+python scripts/prepare_local_reader.py --aerial-only --verify
+```
+
+打开 [本机高空全景](http://127.0.0.1:8080/?local=1#photos?group=高空全景) 即可按地标筛选并放大平移查看原图地名标注；公开模式（无 `?local=1`）与 `scripts/build_public.py` 均不会加载或导出 `site/local/aerial/`。
 
 | 核对入口 | 处理方式 |
 | --- | --- |

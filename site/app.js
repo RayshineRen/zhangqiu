@@ -44,47 +44,121 @@ const byId = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const countLabel = value => Number.isFinite(value) ? value.toLocaleString("zh-CN") : "待统计";
 const safeUrl = value => { try { const u = new URL(value); return ["http:", "https:"].includes(u.protocol) ? u.href : null; } catch { return null; } };
-const safeAssetPath = value => typeof value === "string" && /^assets\/photos\/ZQ-IMG-\d{4,}\.webp$/.test(value) ? value : null;
+const PUBLIC_ASSET_PATH_RE = /^assets\/photos\/ZQ-IMG-\d{4,}\.webp$/;
+const LOCAL_AERIAL_PATH_RE = /^local\/aerial\/images\/[\w-]+\/[\w-]+\.(?:jpg|jpeg|png|webp)$/;
+const safeAssetPath = value => typeof value === "string" && PUBLIC_ASSET_PATH_RE.test(value) ? value : null;
+const safeLocalAerialPath = value => localMode && typeof value === "string" && LOCAL_AERIAL_PATH_RE.test(value) ? value : null;
 const isReadyPhoto = asset => asset?.public_status === "approved" && safeAssetPath(asset.path) &&
   asset.path === `assets/photos/${asset.asset_id}.webp` && /^[a-f0-9]{64}$/.test(asset.sha256) &&
   typeof asset.attribution === "string" && asset.attribution.trim() &&
-  typeof asset.license === "string" && asset.license.trim() && !/^GFDL\b/i.test(asset.license.trim());
+  typeof asset.license === "string" && asset.license.trim() &&
+  !/^(?:GFDL\b|copyrighted_reference_only$|all_rights_reserved$|not_cleared$)/i.test(asset.license.trim());
+const isLocalAerialSlide = asset => Boolean(localMode && asset?.is_local_aerial === true &&
+  safeLocalAerialPath(asset.path) && /^[a-f0-9]{64}$/.test(asset.sha256) &&
+  typeof asset.author === "string" && asset.author.trim() &&
+  asset.license === "copyrighted_reference_only" && asset.public_status === "not_cleared");
+const isViewablePhoto = asset => isReadyPhoto(asset) || isLocalAerialSlide(asset);
 const approvedAssets = entry => Array.isArray(entry?.assets) ? entry.assets.filter(isReadyPhoto) : [];
 
 function renderPhotoLightboxFrame() {
   const asset = state.lightboxGallery[state.lightboxIndex];
   if (!asset) return false;
-  const path = safeAssetPath(asset.path);
+  const isAerial = isLocalAerialSlide(asset);
+  const path = isAerial ? safeLocalAerialPath(asset.path) : safeAssetPath(asset.path);
   if (!path) return false;
   const img = byId("photo-lightbox-img");
   img.src = path;
   img.alt = asset.title || asset.caption || asset.asset_id || "章丘实景照片";
-  const timeText = asset.time_label || (Number.isFinite(asset.captured_year) ? `${asset.captured_year}年` : "年代待考");
+  const unknownYear = asset.captured_year === "unknown" || asset.captured_year == null;
+  const timeText = isAerial
+    ? (unknownYear ? "拍摄年份未知（unknown）" : `${asset.captured_year}年`)
+    : (asset.time_label || (Number.isFinite(asset.captured_year) ? `${asset.captured_year}年` : "年代待考"));
   const placeText = asset.place_name || "章丘";
-  byId("photo-lightbox-eyebrow").textContent = `${timeText} · ${placeText}`;
+  const framePart = isAerial && Number.isFinite(asset.slide_count)
+    ? ` · 第 ${asset.frame_number || asset.index || (state.lightboxIndex + 1)}/${asset.slide_count} 帧`
+    : "";
+  byId("photo-lightbox-eyebrow").textContent = `${timeText} · ${placeText}${framePart}`;
   const licEl = byId("photo-lightbox-license");
-  licEl.textContent = asset.license;
+  licEl.textContent = isAerial ? "版权受限 · 仅本机参考" : asset.license;
+  licEl.classList.toggle("is-restricted", isAerial);
   licEl.hidden = !licEl.textContent;
   byId("photo-lightbox-title").textContent = asset.title || "章丘实景与老照片";
   const descEl = byId("photo-lightbox-desc");
   descEl.textContent = asset.caption && asset.caption !== asset.title ? asset.caption : "";
   descEl.hidden = !descEl.textContent;
-  byId("photo-lightbox-attr").textContent = asset.attribution || "";
-  byId("photo-lightbox-id").textContent = asset.asset_id ? `资产编号 ${asset.asset_id}` : "";
+
+  const warnEl = byId("photo-lightbox-copyright-warn");
+  if (warnEl) {
+    warnEl.hidden = !isAerial;
+    warnEl.textContent = isAerial
+      ? `版权受限（仅本机参考）：${asset.license} / ${asset.public_status}。未获公开授权，仅限本机回环 ?local=1 模式核对空间方位，严禁纳入公开站点或外发。`
+      : "";
+  }
+
+  const lmWrap = byId("photo-lightbox-landmarks-wrap");
+  const lmHost = byId("photo-lightbox-landmarks");
+  if (lmWrap && lmHost) {
+    const landmarks = isAerial && Array.isArray(asset.landmarks) ? asset.landmarks.filter(Boolean) : [];
+    lmWrap.hidden = !landmarks.length;
+    lmHost.innerHTML = landmarks.map(lm =>
+      `<button type="button" class="photo-chip" data-lightbox-landmark="${esc(lm)}">${esc(lm)}</button>`
+    ).join("");
+  }
+
+  const annWrap = byId("photo-lightbox-annotations-wrap");
+  const annHost = byId("photo-lightbox-annotations");
+  if (annWrap && annHost) {
+    const annotations = isAerial && Array.isArray(asset.original_annotations) ? asset.original_annotations.filter(Boolean) : [];
+    annWrap.hidden = !isAerial;
+    annHost.innerHTML = annotations.length
+      ? annotations.map(ann => `<span class="photo-chip is-annotation">${esc(ann)}</span>`).join("")
+      : '<span class="photo-annotation-note">原图内嵌地名标注已原样保留，可点击“＋ / 放大细看”拖动核对。</span>';
+  }
+
+  byId("photo-lightbox-attr").textContent = isAerial ? `署名作者：${asset.author}` : (asset.attribution || "");
+  const originLink = byId("photo-lightbox-origin-link");
+  if (originLink) {
+    const href = isAerial ? safeUrl(asset.origin_url) : null;
+    originLink.hidden = !href;
+    if (href) {
+      originLink.href = href;
+      originLink.textContent = `来源链接：${asset.origin_url} ↗`;
+    } else {
+      originLink.removeAttribute("href");
+    }
+  }
+  const yearEl = byId("photo-lightbox-year");
+  if (yearEl) {
+    yearEl.hidden = !isAerial;
+    yearEl.textContent = isAerial
+      ? `拍摄年份：${unknownYear ? "未知（unknown）" : `${asset.captured_year} 年`}`
+      : "";
+  }
+  byId("photo-lightbox-id").textContent = isAerial
+    ? `私有条目 ${asset.item_id} · ${asset.filename}`
+    : (asset.asset_id ? `资产编号 ${asset.asset_id}` : "");
 
   const total = state.lightboxGallery.length;
   const navEl = byId("photo-lightbox-nav");
+  const prevBtn = byId("photo-lightbox-prev");
+  const nextBtn = byId("photo-lightbox-next");
+  const stagePrev = byId("photo-stage-prev");
+  const stageNext = byId("photo-stage-next");
   const counterEl = byId("photo-lightbox-counter");
   const storyBtn = byId("photo-lightbox-story-btn");
   const footerEl = byId("photo-lightbox-footer");
   const showNav = total > 1;
-  const showStoryBtn = Boolean(asset._sourceEntryId && location.hash !== readerUrl(asset._sourceEntryId));
+  const showStoryBtn = Boolean(!isAerial && asset._sourceEntryId && location.hash !== readerUrl(asset._sourceEntryId));
   const mapLink = byId("photo-on-map");
   const canLocate = asset.place_id && state.entries.some(e => e.places?.some(p => p.place_id === asset.place_id && isMapPlace(p)));
   mapLink.hidden = !canLocate;
   if (canLocate) mapLink.href = `#map?place=${encodeURIComponent(asset.place_id)}`;
   if (navEl) navEl.hidden = !showNav;
-  if (counterEl && showNav) counterEl.textContent = `${state.lightboxIndex + 1} / ${total}`;
+  if (prevBtn) prevBtn.textContent = isAerial ? "← 上一帧" : "← 上一张";
+  if (nextBtn) nextBtn.textContent = isAerial ? "下一帧 →" : "下一张 →";
+  if (stagePrev) stagePrev.hidden = !showNav;
+  if (stageNext) stageNext.hidden = !showNav;
+  if (counterEl && showNav) counterEl.textContent = isAerial ? `第 ${state.lightboxIndex + 1} / ${total} 帧` : `${state.lightboxIndex + 1} / ${total}`;
   if (storyBtn) {
     storyBtn.hidden = !showStoryBtn;
     storyBtn.dataset.jumpLightboxStory = showStoryBtn ? asset._sourceEntryId : "";
@@ -107,7 +181,7 @@ function openPhotoLightbox(asset, options = {}) {
   const dialog = byId("photo-lightbox");
   if (!dialog || !asset) return;
   const rawGallery = Array.isArray(options.gallery) && options.gallery.length ? options.gallery : [asset];
-  const validGallery = rawGallery.filter(isReadyPhoto);
+  const validGallery = rawGallery.filter(isViewablePhoto);
   if (!validGallery.length) return;
   const idx = Number.isInteger(options.index) && options.index >= 0 && options.index < validGallery.length ? options.index : 0;
   state.lightboxGallery = validGallery;
@@ -301,9 +375,17 @@ async function loadData() {
     box.textContent = message;
   }
   try {
+    const fetchOpts = { cache: "no-store", redirect: "error", mode: "same-origin" };
+    const fetchCatalog = async () => {
+      const primary = await fetch(catalogPath, fetchOpts);
+      if (localMode && primary.status === 404) {
+        return fetch("data/catalog.json", fetchOpts);
+      }
+      return primary;
+    };
     const [response, entries, essays] = await Promise.all([
-      fetch(catalogPath, { cache: "no-store", redirect: "error", mode: "same-origin" }),
-      window.ZhangqiuCollection.load(entriesPath),
+      fetchCatalog(),
+      window.ZhangqiuCollection.load(entriesPath, localMode),
       localMode ? window.ZhangqiuCollection.load("local/reading/entries.json", true).catch(() => {
         reportFault("专题分片未能完整加载。书目和单书摘记仍可用。");
         return [];
@@ -592,8 +674,10 @@ function lookupItems() {
       keywords: [s.author_or_editor, s.category, s.publisher, s.publication_year].join(" ") });
   }
   for (const a of state.photos) {
-    items.push({ kind: "影像", id: a.asset_id, title: a.title || a.caption || "章丘影像", aliases: [a.asset_id].filter(Boolean),
-      detail: [a.place_name, a.time_label].filter(Boolean).join(" · "), keywords: [a.caption, a.captured_year].join(" ") });
+    const extraAliases = [a.asset_id, ...(a.landmarks || []), ...(a.original_annotations || [])].filter(Boolean);
+    items.push({ kind: "影像", id: a.asset_id, title: a.title || a.caption || "章丘影像", aliases: extraAliases,
+      detail: [a.place_name, a.time_label, a.is_local_aerial && "本机高空全景"].filter(Boolean).join(" · "),
+      keywords: [a.caption, a.captured_year, a.author, ...(a.landmarks || []), ...(a.original_annotations || [])].join(" ") });
   }
   return items;
 }
@@ -674,7 +758,7 @@ function refreshSources() {
 window.ZhangqiuApp = {
   state, localMode, historicalRange, isMapPlace, esc, safeUrl, pageLabel, readerUrl, recordTypeBadge,
   collationBadge, readableEntries, isLocalDraft, visibleStoryEntries, showSource, showStory, approvedAssets,
-  openPhotoLightbox, updateHash, copyText, showToast, showCitation: room.showCitation
+  isLocalAerialSlide, safeLocalAerialPath, openPhotoLightbox, updateHash, copyText, showToast, showCitation: room.showCitation
 };
 
 byId("source-search").addEventListener("input", e => { state.query = e.target.value; refreshSources(); });
@@ -739,6 +823,16 @@ byId("more-stories").onclick = () => {
 };
 byId("photo-lightbox-prev").onclick = () => stepPhotoLightbox(-1);
 byId("photo-lightbox-next").onclick = () => stepPhotoLightbox(1);
+if (byId("photo-stage-prev")) byId("photo-stage-prev").onclick = () => stepPhotoLightbox(-1);
+if (byId("photo-stage-next")) byId("photo-stage-next").onclick = () => stepPhotoLightbox(1);
+if (byId("photo-lightbox-landmarks")) {
+  byId("photo-lightbox-landmarks").addEventListener("click", e => {
+    const chip = e.target.closest("[data-lightbox-landmark]");
+    if (!chip) return;
+    byId("photo-lightbox").close();
+    room.filterPhotosByLandmark?.(chip.dataset.lightboxLandmark);
+  });
+}
 byId("photo-lightbox-story-btn").onclick = e => {
   byId("photo-lightbox").close();
   showStory(e.currentTarget.dataset.jumpLightboxStory);
@@ -762,9 +856,30 @@ document.addEventListener("click", e => {
 });
 byId("retry-load").addEventListener("click", loadData);
 document.addEventListener("keydown", event => {
-  if (byId("photo-lightbox").open && !window.ZhangqiuPhotoViewer.zoomed()) {
-    if (event.key === "ArrowLeft") { event.preventDefault(); stepPhotoLightbox(-1); return; }
-    if (event.key === "ArrowRight") { event.preventDefault(); stepPhotoLightbox(1); return; }
+  if (byId("photo-lightbox").open) {
+    const viewer = window.ZhangqiuPhotoViewer;
+    const onStage = document.activeElement === byId("photo-stage");
+    if (event.key === "[" || event.key === "PageUp" || (event.key === "ArrowLeft" && (!viewer.zoomed() || event.shiftKey))) {
+      event.preventDefault();
+      stepPhotoLightbox(-1);
+      return;
+    }
+    if (event.key === "]" || event.key === "PageDown" || (event.key === "ArrowRight" && (!viewer.zoomed() || event.shiftKey))) {
+      event.preventDefault();
+      stepPhotoLightbox(1);
+      return;
+    }
+    if (!onStage) {
+      if (event.key === "+" || event.key === "=") { event.preventDefault(); viewer.zoomIn(); return; }
+      if (event.key === "-" || event.key === "_") { event.preventDefault(); viewer.zoomOut(); return; }
+      if (event.key === "0") { event.preventDefault(); viewer.reset(); return; }
+      if (viewer.zoomed() && !event.shiftKey) {
+        if (event.key === "ArrowLeft") { event.preventDefault(); viewer.panBy(-84, 0); return; }
+        if (event.key === "ArrowRight") { event.preventDefault(); viewer.panBy(84, 0); return; }
+        if (event.key === "ArrowUp") { event.preventDefault(); viewer.panBy(0, -84); return; }
+        if (event.key === "ArrowDown") { event.preventDefault(); viewer.panBy(0, 84); return; }
+      }
+    }
   }
   if (event.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) && !document.querySelector("dialog[open]")) {
     event.preventDefault();
