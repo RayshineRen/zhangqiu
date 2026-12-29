@@ -506,8 +506,8 @@ class BrowserBoundaryTests(unittest.TestCase):
                                 "--disable-background-networking", "--host-resolver-rules=MAP bridge.test 127.0.0.1",
                                 "--window-size=410,820", "--virtual-time-budget=12000", "--dump-dom",
                                 f"--user-data-dir={root / ('profile' + str(i))}"]
-                        if hasattr(os, "geteuid") and os.geteuid() == 0:
-                            args.append("--no-sandbox")
+                        if sys.platform.startswith("linux"):
+                            args.extend(["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"])
                         url = f"http://{host}:{server.server_port}/{query}#map"
                         proc = subprocess.run([*args, url], capture_output=True, encoding="utf8", errors="replace", timeout=40)
                         self.assertEqual(0, proc.returncode, proc.stderr[-800:])

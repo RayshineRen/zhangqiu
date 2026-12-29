@@ -15,7 +15,7 @@ import re
 import threading
 from typing import Any
 
-from entry_bundle import write_atomic
+from entry_bundle import has_linked_path, write_atomic
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_INDEX = ROOT / "data" / "private" / "pdf_sources.json"
@@ -35,7 +35,7 @@ def _part_path(folder: Path, filename: str) -> Path:
             or any(c in filename for c in ("/", "\\", ":", "\0"))):
         raise ValueError("invalid PDF filename")
     path = folder / filename
-    if not folder.is_absolute() or path.resolve() != path or not path.is_file():
+    if not folder.is_absolute() or has_linked_path(path) or not path.is_file():
         raise ValueError("missing or linked original")
     return path
 
@@ -121,7 +121,7 @@ class LocalPageImages:
         self._verified: dict[Path, tuple] = {}
         if index is None or not index.is_file():
             return
-        if index.is_symlink() or index.resolve() != index.absolute():
+        if has_linked_path(index):
             raise ValueError("linked PDF index")
         payload = json.loads(index.read_text("utf-8-sig"))
         if (not isinstance(payload, dict) or payload.get("schema_version") != 1
