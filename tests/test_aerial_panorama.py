@@ -1034,6 +1034,144 @@ function runScenario(localMode) {{
         else:
             self.assertTrue(any(a.startswith("--user-data-dir=") for a in extra_args))
 
+    def test_preview_aerial_manifest_opt_in_only_when_catalog_declares_it(self) -> None:
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not available for JS harness")
+        room_code = (ROOT / "site" / "js" / "reading-room.js").read_text(encoding="utf-8")
+        sample_sha = "a" * 64
+        preview_payload = {
+            "schema_version": 1,
+            "preview_reference": True,
+            "media_category": "aerial_panorama",
+            "notice": "内测参考素材（版权归原作者所有）：如涉版权异议请联系即删。",
+            "total_items": 1,
+            "total_slides": 1,
+            "landmarks": ["明水古城"],
+            "items": [
+                {
+                    "item_id": AERIAL_ITEM_ID,
+                    "platform": "douyin",
+                    "title": "章丘高空航拍全景组图",
+                    "author": AERIAL_AUTHOR,
+                    "origin_url": AERIAL_URL,
+                    "captured_year": "unknown",
+                    "time_label": "拍摄年份未知",
+                    "slide_count": 1,
+                    "landmarks": ["明水古城"],
+                    "slides": [
+                        {
+                            "slide_id": f"{AERIAL_ITEM_ID}--1",
+                            "index": 1,
+                            "frame_number": 1,
+                            "slide_count": 1,
+                            "filename": "slide_01.jpg",
+                            "path": f"assets/aerial/{AERIAL_ITEM_ID}/slide_01.jpg",
+                            "sha256": sample_sha,
+                            "width": 1440,
+                            "height": 1920,
+                            "title": "明水古城航拍",
+                            "author": AERIAL_AUTHOR,
+                            "origin_url": AERIAL_URL,
+                            "captured_year": "unknown",
+                            "time_label": "拍摄年份未知",
+                            "landmarks": ["明水古城"],
+                            "original_annotations": ["明水古城"],
+                        }
+                    ],
+                }
+            ],
+        }
+        harness = f"""
+const PREVIEW_PAYLOAD = {json.dumps(preview_payload, ensure_ascii=False)};
+function runScenario(catalog) {{
+  const dom = new Map();
+  const fetchCalls = [];
+  function getEl(id) {{
+    if (!dom.has(id)) {{
+      dom.set(id, {{
+        id,
+        value: "",
+        innerHTML: "",
+        textContent: "",
+        hidden: true,
+        open: false,
+        addEventListener() {{}},
+        querySelector() {{ return null; }},
+        replaceChildren() {{}},
+        classList: {{ toggle() {{}}, contains() {{ return false; }} }}
+      }});
+    }}
+    return dom.get(id);
+  }}
+  globalThis.location = {{ hash: "#photos" }};
+  globalThis.localStorage = {{ getItem() {{ return "{{}}"; }}, setItem() {{}} }};
+  globalThis.fetch = async url => {{
+    fetchCalls.push(url);
+    return {{ ok: true, json: async () => PREVIEW_PAYLOAD }};
+  }};
+  globalThis.window = {{
+    addEventListener() {{}},
+    ZhangqiuLookup: {{ fold: s => String(s ?? "").toLowerCase() }},
+    ZhangqiuApp: {{
+      localMode: false,
+      state: {{ catalog, records: new Map(), essays: [], entries: [], photos: [], view: "photos" }},
+      esc: v => String(v ?? ""),
+      safeUrl: u => /^https?:\\/\\//.test(u) ? u : null,
+      visibleStoryEntries: () => [],
+      approvedAssets: () => [],
+      isLocalAerialSlide: () => false,
+      isPreviewAerialSlide: a => Boolean(
+        catalog?.preview_aerial_manifest === "data/aerial_preview.json" &&
+        a?.is_preview_aerial === true &&
+        /^assets\\/aerial\\/[\\w-]+\\/[\\w-]+\\.(?:jpg|jpeg|png|webp)$/.test(a.path) &&
+        /^[a-f0-9]{{64}}$/.test(a.sha256) &&
+        typeof a.author === "string" && a.author.trim() &&
+        /^https?:\\/\\//.test(a.origin_url || "")
+      ),
+      openPhotoLightbox() {{}},
+      updateHash() {{}},
+      showToast() {{}}
+    }}
+  }};
+  globalThis.document = {{ getElementById: getEl, addEventListener() {{}} }};
+  {room_code}
+  const room = globalThis.window.ZhangqiuRoom;
+  room.prepare();
+  return {{ room, getEl, fetchCalls }};
+}}
+(async () => {{
+  const off = runScenario({{}});
+  await off.room.renderPhotos(new URLSearchParams("group=高空全景"));
+  if (off.fetchCalls.length !== 0) throw new Error("public mode without opt-in fetched aerial manifest");
+  if (off.getEl("photo-groups").innerHTML.includes("高空全景")) throw new Error("public mode without opt-in showed 高空全景");
+
+  const on = runScenario({{ preview_aerial_manifest: "data/aerial_preview.json" }});
+  await on.room.renderPhotos(new URLSearchParams(""));
+  if (on.fetchCalls.length !== 1 || on.fetchCalls[0] !== "data/aerial_preview.json") {{
+    throw new Error("preview mode did not fetch data/aerial_preview.json: " + on.fetchCalls.join(","));
+  }}
+  if (!on.getEl("photo-aerial-notice").hidden || !on.getEl("photo-landmark-toolbar").hidden) {{
+    throw new Error("全部 tab should hide aerial notice and landmark toolbar in preview mode");
+  }}
+  await on.room.renderPhotos(new URLSearchParams("group=高空全景"));
+  if (on.getEl("photo-aerial-notice").hidden || on.getEl("photo-landmark-toolbar").hidden) {{
+    throw new Error("高空全景 tab should show preview notice and landmark toolbar");
+  }}
+  const html = on.getEl("photo-grid").innerHTML;
+  if (!html.includes("内测参考 · 版权归原作者") || !html.includes("🌍我在地球的日子✈️") || !html.includes("https://v.douyin.com/N2H1wI4li5w/") || !html.includes("原图地名标注：明水古城")) {{
+    throw new Error("preview aerial card missing required credit/annotation metadata");
+  }}
+  if (html.includes("仅本机参考")) throw new Error("preview card should not show local-only badge");
+  console.log("PREVIEW_OPT_IN_OK");
+}})().catch(err => {{ console.error(err); process.exit(1); }});
+"""
+        harness_path = self.root / "preview_opt_in_harness.js"
+        harness_path.write_text(harness, encoding="utf-8")
+        proc = subprocess.run([node, str(harness_path)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("PREVIEW_OPT_IN_OK", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

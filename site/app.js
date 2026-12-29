@@ -57,14 +57,31 @@ const isLocalAerialSlide = asset => Boolean(localMode && asset?.is_local_aerial 
   safeLocalAerialPath(asset.path) && /^[a-f0-9]{64}$/.test(asset.sha256) &&
   typeof asset.author === "string" && asset.author.trim() &&
   asset.license === "copyrighted_reference_only" && asset.public_status === "not_cleared");
-const isViewablePhoto = asset => isReadyPhoto(asset) || isLocalAerialSlide(asset);
+const PREVIEW_AERIAL_MANIFEST = "data/aerial_preview.json";
+const PREVIEW_AERIAL_PATH_RE = /^assets\/aerial\/[\w-]+\/[\w-]+\.(?:jpg|jpeg|png|webp)$/;
+const safePreviewAerialPath = value =>
+  !localMode && state.catalog?.preview_aerial_manifest === PREVIEW_AERIAL_MANIFEST &&
+  typeof value === "string" && PREVIEW_AERIAL_PATH_RE.test(value) ? value : null;
+const isPreviewAerialSlide = asset => Boolean(
+  !localMode && state.catalog?.preview_aerial_manifest === PREVIEW_AERIAL_MANIFEST &&
+  asset?.is_preview_aerial === true &&
+  safePreviewAerialPath(asset.path) && /^[a-f0-9]{64}$/.test(asset.sha256) &&
+  typeof asset.author === "string" && asset.author.trim() &&
+  typeof asset.origin_url === "string" && Boolean(safeUrl(asset.origin_url))
+);
+const isAerialSlide = asset => isLocalAerialSlide(asset) || isPreviewAerialSlide(asset);
+const isViewablePhoto = asset => isReadyPhoto(asset) || isAerialSlide(asset);
 const approvedAssets = entry => Array.isArray(entry?.assets) ? entry.assets.filter(isReadyPhoto) : [];
 
 function renderPhotoLightboxFrame() {
   const asset = state.lightboxGallery[state.lightboxIndex];
   if (!asset) return false;
-  const isAerial = isLocalAerialSlide(asset);
-  const path = isAerial ? safeLocalAerialPath(asset.path) : safeAssetPath(asset.path);
+  const isLocalAerial = isLocalAerialSlide(asset);
+  const isPreviewAerial = isPreviewAerialSlide(asset);
+  const isAerial = isLocalAerial || isPreviewAerial;
+  const path = isLocalAerial
+    ? safeLocalAerialPath(asset.path)
+    : (isPreviewAerial ? safePreviewAerialPath(asset.path) : safeAssetPath(asset.path));
   if (!path) return false;
   const img = byId("photo-lightbox-img");
   img.src = path;
@@ -79,7 +96,9 @@ function renderPhotoLightboxFrame() {
     : "";
   byId("photo-lightbox-eyebrow").textContent = `${timeText} · ${placeText}${framePart}`;
   const licEl = byId("photo-lightbox-license");
-  licEl.textContent = isAerial ? "版权受限 · 仅本机参考" : asset.license;
+  licEl.textContent = isLocalAerial
+    ? "版权受限 · 仅本机参考"
+    : (isPreviewAerial ? "内测参考 · 版权归原作者" : asset.license);
   licEl.classList.toggle("is-restricted", isAerial);
   licEl.hidden = !licEl.textContent;
   byId("photo-lightbox-title").textContent = asset.title || "章丘实景与老照片";
@@ -90,9 +109,11 @@ function renderPhotoLightboxFrame() {
   const warnEl = byId("photo-lightbox-copyright-warn");
   if (warnEl) {
     warnEl.hidden = !isAerial;
-    warnEl.textContent = isAerial
+    warnEl.textContent = isLocalAerial
       ? `版权受限（仅本机参考）：${asset.license} / ${asset.public_status}。未获公开授权，仅限本机回环 ?local=1 模式核对空间方位，严禁纳入公开站点或外发。`
-      : "";
+      : (isPreviewAerial
+        ? "内测参考素材（版权归原作者所有）：仅作章丘空间方位与原图地名标注参考展示，保留原作者署名与原始来源链接；如涉版权异议请联系即删。"
+        : "");
   }
 
   const lmWrap = byId("photo-lightbox-landmarks-wrap");
@@ -134,9 +155,11 @@ function renderPhotoLightboxFrame() {
       ? `拍摄年份：${unknownYear ? "未知（unknown）" : `${asset.captured_year} 年`}`
       : "";
   }
-  byId("photo-lightbox-id").textContent = isAerial
+  byId("photo-lightbox-id").textContent = isLocalAerial
     ? `私有条目 ${asset.item_id} · ${asset.filename}`
-    : (asset.asset_id ? `资产编号 ${asset.asset_id}` : "");
+    : (isPreviewAerial
+      ? `内测参考 · ${asset.filename}`
+      : (asset.asset_id ? `资产编号 ${asset.asset_id}` : ""));
 
   const total = state.lightboxGallery.length;
   const navEl = byId("photo-lightbox-nav");
@@ -676,7 +699,7 @@ function lookupItems() {
   for (const a of state.photos) {
     const extraAliases = [a.asset_id, ...(a.landmarks || []), ...(a.original_annotations || [])].filter(Boolean);
     items.push({ kind: "影像", id: a.asset_id, title: a.title || a.caption || "章丘影像", aliases: extraAliases,
-      detail: [a.place_name, a.time_label, a.is_local_aerial && "本机高空全景"].filter(Boolean).join(" · "),
+      detail: [a.place_name, a.time_label, a.is_local_aerial ? "本机高空全景" : (a.is_preview_aerial ? "高空全景参考" : "")].filter(Boolean).join(" · "),
       keywords: [a.caption, a.captured_year, a.author, ...(a.landmarks || []), ...(a.original_annotations || [])].join(" ") });
   }
   return items;
@@ -758,7 +781,8 @@ function refreshSources() {
 window.ZhangqiuApp = {
   state, localMode, historicalRange, isMapPlace, esc, safeUrl, pageLabel, readerUrl, recordTypeBadge,
   collationBadge, readableEntries, isLocalDraft, visibleStoryEntries, showSource, showStory, approvedAssets,
-  isLocalAerialSlide, safeLocalAerialPath, openPhotoLightbox, updateHash, copyText, showToast, showCitation: room.showCitation
+  isLocalAerialSlide, safeLocalAerialPath, isPreviewAerialSlide, isAerialSlide, safePreviewAerialPath,
+  openPhotoLightbox, updateHash, copyText, showToast, showCitation: room.showCitation
 };
 
 byId("source-search").addEventListener("input", e => { state.query = e.target.value; refreshSources(); });
