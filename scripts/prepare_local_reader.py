@@ -11,7 +11,7 @@ from build_public import validate_photo
 from curate_canonical_entries import (
     _load_collation_items, _project_public_collation_notes, read_canonical_records, trace_inline_citations,
 )
-from entry_bundle import pack_entries, pack_parts, write_atomic
+from entry_bundle import has_linked_path, pack_entries, pack_parts, write_atomic
 from georef_historic_map import haversine_km
 from manage_photos import load_manifest, project_public_asset
 from merge_entry_shards import _extract_pages_from_spec, build_collation_index, strip_internal_citation_fields
@@ -62,7 +62,7 @@ def checklist_excerpt(checklist: list[dict], indexed: set[tuple[str, int]]) -> t
 def verify_reader_files(folder: Path, expected: dict[str, bytes]) -> None:
     for name, blob in expected.items():
         path = folder / name
-        if (path.resolve() != path.absolute() or not path.is_file() or path.stat().st_size != len(blob)
+        if (has_linked_path(path) or not path.is_file() or path.stat().st_size != len(blob)
                 or path.read_bytes() != blob):
             raise ValueError(f"{name}: missing or stale reading edition. Run prepare_local_reader.py to refresh.")
 
@@ -131,7 +131,7 @@ def prepare_reader(root: Path, *, check_only: bool = False, verify: bool = False
                 raise ValueError(f"{aid}: curated image changed since it was selected")
             if aid not in checked_photos:
                 file = site / photo["path"]
-                if file.resolve() != file or file.parent != site / "assets" / "photos":
+                if has_linked_path(file) or file.parent != site / "assets" / "photos":
                     raise ValueError(f"{aid}: unexpected photo path")
                 raw = file.read_bytes()
                 issues = validate_photo(photo, raw)

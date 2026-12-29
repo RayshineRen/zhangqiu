@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import hashlib
 import json
+import os
 import sys
 import unittest
 
@@ -157,6 +158,34 @@ class BundleTests(unittest.TestCase):
         self.assertIn("private metadata", errors[0])
         broken = b"RIFF\x0e\x00\x00\x00WEBPVP8L\x02\x00\x00\x00ab"
         self.assertTrue(build_public.validate_photo(dict(photo, sha256=hashlib.sha256(broken).hexdigest()), broken))
+
+    def test_write_atomic_rejects_linked_dir_and_allows_windows_short_path(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root / "real"
+            target.mkdir()
+            link = root / "linked"
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(str(target), str(link))
+            else:
+                link.symlink_to(target, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "refusing linked output"):
+                entry_bundle.write_atomic(link / "out.json", b"{}\n")
+            entry_bundle.write_atomic(target / "out.json", b"{}\n")
+            self.assertEqual(b"{}\n", (target / "out.json").read_bytes())
+
+            if os.name == "nt":
+                import ctypes
+                named = root / "long directory name for short path"
+                named.mkdir()
+                buf = ctypes.create_unicode_buffer(1024)
+                length = ctypes.windll.kernel32.GetShortPathNameW(str(named), buf, len(buf))
+                if length:
+                    short_dir = Path(buf.value)
+                    self.assertFalse(entry_bundle.has_linked_path(short_dir / "out.json"))
+                    entry_bundle.write_atomic(short_dir / "out.json", b"ok\n")
+                    self.assertEqual(b"ok\n", (named / "out.json").read_bytes())
 
 
 if __name__ == "__main__":
