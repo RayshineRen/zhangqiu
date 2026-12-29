@@ -138,6 +138,8 @@ def validate_photo(asset: dict[str, Any], data: bytes) -> list[str]:
         return [f"{path}: photo sha256 mismatch"]
     if re.match(r"GFDL\b", asset["license"].strip(), re.I):
         return [f"{path}: GFDL-only image is excluded by this project's release policy"]
+    if asset["license"].strip().lower() in {"copyrighted_reference_only", "all_rights_reserved", "not_cleared"}:
+        return [f"{path}: copyrighted reference-only media is excluded from public builds"]
     return _check_image(data, path, asset)
 
 
@@ -341,6 +343,11 @@ def collect_public_files(site: Path, *, edition: Path | None = None) -> dict[str
     photo_credits = {}
     for entry in entries["entries"]:
         for asset in entry.get("assets", []):
+            if asset.get("public_status") != "approved":
+                raise ValueError(f"unapproved asset in public build: {asset.get('asset_id') or asset.get('path')}")
+            lic = str(asset.get("license") or "").strip().lower()
+            if lic in {"copyrighted_reference_only", "all_rights_reserved", "not_cleared"}:
+                raise ValueError(f"copyrighted_reference_only media is forbidden in public build: {asset.get('asset_id') or asset.get('path')}")
             raw = asset.get("path")
             if not raw:  # externally hosted assets have no local file
                 continue

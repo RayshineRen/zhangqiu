@@ -361,6 +361,29 @@ def _chromium():
     return str(mac) if mac.is_file() else None
 
 
+def _isolated_browser_args_and_env(profile_root: Path):
+    """Isolate headless browser state per subtest without triggering Chrome 157 --user-data-dir hangs on Linux."""
+    home_dir = profile_root / "home"
+    config_dir = profile_root / "config"
+    cache_dir = profile_root / "cache"
+    data_dir = profile_root / "data"
+    state_dir = profile_root / "state"
+    for folder in (home_dir, config_dir, cache_dir, data_dir, state_dir):
+        folder.mkdir(parents=True, exist_ok=True)
+    env = os.environ.copy()
+    env.pop("CHROME_CONFIG_HOME", None)
+    env.pop("CHROME_USER_DATA_DIR", None)
+    env["HOME"] = str(home_dir)
+    env["XDG_CONFIG_HOME"] = str(config_dir)
+    env["XDG_CACHE_HOME"] = str(cache_dir)
+    env["XDG_DATA_HOME"] = str(data_dir)
+    env["XDG_STATE_HOME"] = str(state_dir)
+    extra_args = ["--password-store=basic", "--no-default-browser-check"]
+    if not sys.platform.startswith("linux"):
+        extra_args.append(f"--user-data-dir={profile_root / 'udd'}")
+    return extra_args, env
+
+
 class BrowserBoundaryTests(unittest.TestCase):
     def test_public_loopback_and_offline_ui(self):
         browser = _chromium()
@@ -502,14 +525,15 @@ class BrowserBoundaryTests(unittest.TestCase):
                             (site / "data/catalog.json").write_text(json.dumps(catalog), encoding="utf8")
                             (site / "data/entries.json").write_text(json.dumps({"entries": [entry]}), encoding="utf8")
                         requests.clear()
+                        iso_args, browser_env = _isolated_browser_args_and_env(root / ("profile" + str(i)))
                         args = [browser, "--headless", "--disable-gpu", "--no-first-run", "--no-proxy-server",
                                 "--disable-background-networking", "--host-resolver-rules=MAP bridge.test 127.0.0.1",
-                                "--window-size=410,820", "--virtual-time-budget=12000", "--dump-dom",
-                                f"--user-data-dir={root / ('profile' + str(i))}"]
+                                "--window-size=410,820", "--virtual-time-budget=12000", *iso_args, "--dump-dom"]
                         if sys.platform.startswith("linux"):
                             args.extend(["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"])
                         url = f"http://{host}:{server.server_port}/{query}#map"
-                        proc = subprocess.run([*args, url], capture_output=True, encoding="utf8", errors="replace", timeout=40)
+                        proc = subprocess.run([*args, url], capture_output=True, encoding="utf8", errors="replace",
+                                              env=browser_env, timeout=40)
                         self.assertEqual(0, proc.returncode, proc.stderr[-800:])
                         result = re.search(r'data-bridge-check="([^"]+)"', proc.stdout)
                         self.assertEqual("ok", result.group(1) if result else "browser check did not finish")

@@ -25,6 +25,7 @@ FORBIDDEN_PREFIXES = (
     "docs/private/",
     "site/local/",
     "site/assets/photos/",
+    "site/assets/aerial/",
     "knowledge/private/",
     "inbox/",
     "dist/",
@@ -53,7 +54,18 @@ FORBIDDEN_SUFFIXES = (
     ".psd",
     ".tif",
     ".tiff",
+    ".mp4",
+    ".mkv",
+    ".mov",
+    ".avi",
+    ".webm",
+    ".mp3",
+    ".wav",
+    ".m4a",
+    ".flac",
 )
+TRACKED_IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif")
+ALLOWED_PUBLIC_REPO_IMAGES = frozenset({"site/layers/hillshade.webp"})
 FORBIDDEN_TEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("private ebook source marker", re.compile(r"\b(?:z-library\.sk|1lib\.sk|z-lib\.sk)\b", re.IGNORECASE)),
     ("Google OAuth client secret", re.compile(r"\bGOCSPX-[A-Za-z0-9_-]{20,}\b")),
@@ -68,6 +80,7 @@ SITE_TEMPLATES = {
 }
 PRIVATE_FILENAMES = {
     "pdf_sources.json", "pdf_volumes.json", "canonical_entries.jsonl", "photo_manifest.jsonl",
+    "media_manifest.jsonl", "panoramas.json",
     "corpus_collation_checklist.jsonl", "places_gazetteer.jsonl", "full.md", "content_list.json",
 }
 
@@ -145,6 +158,9 @@ def scan_files(
             continue
         if lower_rel.endswith(FORBIDDEN_SUFFIXES) or ".local." in filename:
             errors.append(f"{posix_rel}: forbidden private/binary file suffix")
+            continue
+        if lower_rel.endswith(TRACKED_IMAGE_SUFFIXES) and lower_rel not in ALLOWED_PUBLIC_REPO_IMAGES:
+            errors.append(f"{posix_rel}: binary image file must not be tracked in public Git repository")
             continue
 
         if staged:

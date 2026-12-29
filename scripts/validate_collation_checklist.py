@@ -25,7 +25,7 @@ AGENT_MODEL_PREFIXES: dict[str, tuple[str, ...]] = {
     "human": ("human", "curator", "manual"),
 }
 
-DRIVE_ID_RE = re.compile(r"\b1[A-Za-z0-9_-]{24,44}\b")
+DRIVE_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])1[A-Za-z0-9_-]{24,44}(?![A-Za-z0-9_-])")
 TABLE_ROW_ID_RE = re.compile(r"^\|\s*`(ZQ-CL-(?:EXAMPLE-)?\d{3,4})`\s*\|", re.MULTILINE)
 DETAIL_HEADING_ID_RE = re.compile(r"^####\s+`(ZQ-CL-(?:EXAMPLE-)?\d{3,4})`(?:\s|$)", re.MULTILINE)
 SUMMARY_COMMENT_RE = re.compile(r"<!--\s*CHECKLIST_SUMMARY_JSON:\s*(\{.*?\})\s*-->")

@@ -57,6 +57,7 @@ STATIC_FILE = re.compile(
     r"|(?:layers|local)/historic_maps/[\w-]+\.webp"
     r"|local/reading/entries\.json"
     r"|local/genie/roam-clips\.json|local/genie/videos/[\w-]+\.(?:webm|mp4)|local/genie/posters/[\w-]+\.(?:jpg|webp)"
+    r"|local/aerial/panoramas\.json|local/aerial/images/[\w-]+/[\w-]+\.(?:jpg|jpeg|png|webp)"
 )
 MAX_ASK_BODY_BYTES = 8 * 1024
 MAX_OVERSIZED_DRAIN_BYTES = 64 * 1024

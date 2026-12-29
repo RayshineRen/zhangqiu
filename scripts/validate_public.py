@@ -111,9 +111,13 @@ def validate(catalog, content, *, public_only=False):
             if not isinstance(asset, dict):
                 errors.append(f'{eid}: asset must be an object')
                 continue
-            if entry.get('status') == 'published' and asset.get('public_status') != 'approved':
+            if (entry.get('status') == 'published' or public_only) and asset.get('public_status') != 'approved':
                 errors.append(f'{eid}: unpublished asset in a published entry')
-            for key in ('drive_file_id', 'drive_url', 'local_path', 'local_original_path', 'original_filename', 'exif_gps_wgs84', 'source_rel_path', 'takeout_metadata', 'back_inscription_ocr', 'access_token', 'refresh_token'):
+            asset_license = asset.get('license')
+            if isinstance(asset_license, str) and asset_license.strip().lower() in {'copyrighted_reference_only', 'all_rights_reserved', 'not_cleared'}:
+                if public_only or entry.get('status') == 'published' or asset.get('public_status') == 'approved':
+                    errors.append(f'{eid}: copyrighted_reference_only asset cannot be approved or published')
+            for key in ('drive_file_id', 'drive_url', 'local_path', 'local_original_path', 'original_filename', 'exif_gps_wgs84', 'source_rel_path', 'takeout_metadata', 'back_inscription_ocr', 'access_token', 'refresh_token', 'source_url'):
                 if key in asset:
                     errors.append(f'{eid}: private field in asset: {key}')
             raw_path = asset.get('path')
@@ -121,6 +125,9 @@ def validate(catalog, content, *, public_only=False):
                 rel_p = PurePosixPath(raw_path.replace('\\', '/'))
                 if rel_p.is_absolute() or '..' in rel_p.parts:
                     errors.append(f'{eid}: invalid asset path: {raw_path}')
+                elif rel_p.parts and rel_p.parts[0].lower() == 'local' and (
+                        public_only or entry.get('status') == 'published' or asset.get('public_status') == 'approved'):
+                    errors.append(f'{eid}: local-only asset path cannot be approved or published: {raw_path}')
     return errors
 
 

@@ -71,7 +71,50 @@
 3. **极简核对表与一句拍板（`render-review` / `apply-review`）**：输出编号核对表供用户口头批复修正，一键回写 `reviewed_by_user=true`、`public_status`、开源协议（默认 `CC BY 4.0`）与署名（默认 `摄影：rayshine / 来源：AI章丘（github.com/RayshineRen/zhangqiu）`）。
 4. **去 EXIF 网页图导出与知识卡挂接（`export-web` / `merge_entry_shards.py` / `sync-curated` / `audit`）**：仅对 `approved` 且已人工确认的照片自动旋正、彻底剥离全部 EXIF/GPS/XMP，自适应压制为 `100–250 KiB`（硬帽 `<480 KiB`）轻量 WebP 写入 `site/assets/photos/ZQ-IMG-xxxx.webp`；`scripts/merge_entry_shards.py` 自动从 `photo_manifest.jsonl` 注入脱敏 `assets[]` 至 `entries.local.json`，`scripts/curate_canonical_entries.py` 跨卷继承并严控公开晋级；私有清单同步备份至 `gdrive:AI-Cloud-Hub/research/zhangqiu/photos/photo_manifest.jsonl`。
 
-音视频与抖音/B 站图文素材须执行“三查 + 专名热词转写 + 预挂接”流程：投料按 `(platform, video_id)`、规范化 URL 与关键帧 dHash 去重；使用 `scripts/transcribe_zhangqiu_media.py` 加载源自 `scripts/entity_aliases.py` 与章丘专名库的 Whisper `hotwords` 及 `initial_prompt` 执行转写与留痕同音校对（原始识别文本保留在 `raw_text`）；对 `is_image_note` 图文轮播配乐或纯 BGM 视频强制隔离至 `bgm_raw_segments`，避免将歌曲歌词/网络热梗误入逐字稿；同步在私有区生成 `data/private/media/media_manifest.jsonl` 记录三查结论、`captured_year`、`canonical_places` 与候选条目挂接关系，并默认保持 `license="copyrighted_reference_only"` / `public_status="not_cleared"`。
+音视频与抖音/B 站图文素材须执行“三查 + 专名热词转写 + 预挂接”流程：投料按 `(platform, video_id)`、规范化 URL 与关键帧 dHash 去重；使用 `scripts/transcribe_zhangqiu_media.py` 加载源自 `scripts/entity_aliases.py` 与章丘专名库的 Whisper `hotwords` 及 `initial_prompt` 执行转写与留痕同音校对（原始识别文本保留在 `raw_text`）；对 `is_image_note` 图文轮播配乐或纯 BGM 视频强制隔离至 `bgm_raw_segments`，避免将歌曲歌词/网络热梗误入逐字稿；同步在私有区生成 `data/private/media/media_manifest.jsonl`（Schema：[`schemas/media_manifest.schema.json`](../schemas/media_manifest.schema.json)）记录三查结论、`captured_year`、`canonical_places` 与候选条目挂接关系，并默认保持 `license="copyrighted_reference_only"` / `public_status="not_cleared"`。
+
+### 高空航拍全景素材的本机一键同步与 `?local=1` 预览
+
+对于未获公开授权但具备空间方位参考价值的高空航拍全景组图（例如 `AI-Cloud-Hub/datasets/zhangqiu/media/20261229-102207-01-20261229-zhangqiu-douyin-aerial-/` 中的 6 帧章丘高空全景 `slide_01.jpg`–`slide_06.jpg`），一律保留在被 Git 忽略的本机私有区，不裁切、不抹除原图内嵌地名标注，默认强制 `license="copyrighted_reference_only"` 与 `public_status="not_cleared"`，仅通过 `site/local/aerial/` 供本机回环 `?local=1` 模式预览。
+
+在仓库根目录依次执行以下命令（不含任何 Google Drive File ID 或密钥）：
+
+```bash
+# 1. 从个人 Google Drive 归档目录同步 6 张航拍原图至本地私有区
+rclone copy \
+  "gdrive:AI-Cloud-Hub/datasets/zhangqiu/media/20261229-102207-01-20261229-zhangqiu-douyin-aerial-" \
+  "data/private/media/items/20261229-102207-01-20261229-zhangqiu-douyin-aerial-" \
+  --include "slide_*.jpg" --include "metadata.json"
+
+# 2. 登记至 data/private/media/media_manifest.jsonl 并一步生成 site/local/aerial/ 预览数据
+python scripts/prepare_local_reader.py --register-aerial --aerial-only \
+  --item-id "20261229-102207-01-20261229-zhangqiu-douyin-aerial-" \
+  --title "章丘高空航拍全景组图（6帧）" \
+  --author "🌍我在地球的日子✈️" \
+  --source-url "https://v.douyin.com/N2H1wI4li5w/" \
+  --platform douyin \
+  --captured-year unknown \
+  --landmarks "章丘全域,山大章丘龙山校区,小清河章丘港区,绣江河公园,明水古城,大站水库,万达广场,唐人中心" \
+  --original-annotations "章丘全域,山大章丘龙山校区,小清河章丘港区,绣江河公园,明水古城,大站水库,万达广场,唐人中心"
+
+# 3. 启动本机回环服务并打开“影像志 -> 高空全景”
+python scripts/serve_local_rag.py --open
+```
+
+如需为 `slide_01.jpg`–`slide_06.jpg` 逐帧细化各自对应的地标与原图地名标注，可在私有区准备一份 `data/private/media/aerial_slides.local.json` 并通过 `--slides-json data/private/media/aerial_slides.local.json` 传入（或直接编辑 `data/private/media/media_manifest.jsonl` 中该条目的 `slides[]` 数组，再运行 `python scripts/prepare_local_reader.py` 或 `python scripts/prepare_local_reader.py --aerial-only`）：
+
+```json
+[
+  {"index": 1, "filename": "slide_01.jpg", "title": "章丘全域高空俯瞰", "landmarks": ["章丘全域"], "original_annotations": ["章丘"]},
+  {"index": 2, "filename": "slide_02.jpg", "title": "山大章丘龙山校区航拍", "landmarks": ["山大章丘龙山校区"], "original_annotations": ["山大章丘龙山校区"]},
+  {"index": 3, "filename": "slide_03.jpg", "title": "小清河章丘港区航拍", "landmarks": ["小清河章丘港区"], "original_annotations": ["小清河章丘港区"]},
+  {"index": 4, "filename": "slide_04.jpg", "title": "绣江河公园与明水古城航拍", "landmarks": ["绣江河公园", "明水古城"], "original_annotations": ["绣江河公园", "明水古城"]},
+  {"index": 5, "filename": "slide_05.jpg", "title": "大站水库高空航拍", "landmarks": ["大站水库"], "original_annotations": ["大站水库"]},
+  {"index": 6, "filename": "slide_06.jpg", "title": "明水古城、万达广场与唐人中心城区航拍", "landmarks": ["明水古城", "万达广场", "唐人中心"], "original_annotations": ["明水古城", "万达广场", "唐人中心"]}
+]
+```
+
+服务启动后，在浏览器访问 `http://127.0.0.1:8080/?local=1#photos?group=高空全景` 即可按地标筛选、左右切换 6 帧全景、使用滚轮或 `＋` / `－` / `0` 放大拖动核对原图地名标注，并查看署名作者、抖音原链接、年份未知（`unknown`）与版权受限提示。非 `?local=1` 公开模式不请求 `local/aerial/`，`scripts/build_public.py` 与 `scripts/check_repo_boundary.py` 亦严格阻断私有媒体入库或进入公开构建包。
 
 ## 从材料变成知识条目
 
