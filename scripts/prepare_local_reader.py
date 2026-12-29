@@ -28,7 +28,7 @@ from curate_canonical_entries import (  # noqa: E402
     trace_inline_citations,
 )
 from entity_aliases import canonicalize_places  # noqa: E402
-from entry_bundle import pack_entries, pack_parts, write_atomic  # noqa: E402
+from entry_bundle import has_linked_path, pack_entries, pack_parts, write_atomic  # noqa: E402
 from georef_historic_map import haversine_km  # noqa: E402
 from manage_photos import load_manifest, project_public_asset  # noqa: E402
 from merge_entry_shards import (  # noqa: E402
@@ -111,8 +111,8 @@ def checklist_excerpt(checklist: list[dict], indexed: set[tuple[str, int]]) -> t
 def verify_reader_files(folder: Path, expected: dict[str, bytes], *, reject_extra: bool = False) -> None:
     for name, blob in expected.items():
         path = folder / name
-        if (path.is_symlink() or path.resolve() != path.absolute() or not path.is_file()
-                or path.stat().st_size != len(blob) or path.read_bytes() != blob):
+        if (has_linked_path(path) or not path.is_file() or path.stat().st_size != len(blob)
+                or path.read_bytes() != blob):
             raise ValueError(f"{name}: missing or stale reading edition. Run prepare_local_reader.py to refresh.")
     if reject_extra and folder.exists():
         expected_set = {PurePosixPath(k).as_posix() for k in expected}
@@ -696,40 +696,55 @@ def upsert_aerial_manifest_item(
     manifest_path = resolved_media_root / "media_manifest.jsonl"
 
     existing_rows = load_media_manifest(manifest_path)
+    existing_row = next((row for row in existing_rows if row.get("item_id") == item_id), None)
     year_norm, _ = _normalize_captured_year(captured_year, item_id)
     now_iso = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).isoformat(timespec="seconds")
 
-    record: dict[str, Any] = {
-        "schema_version": 1,
-        "item_id": item_id,
-        "media_category": AERIAL_MEDIA_CATEGORY,
-        "platform": platform,
-        "title": title,
-        "author": author,
-        "source_url": source_url,
-        "captured_year": year_norm,
-        "license": DEFAULT_MEDIA_LICENSE,
-        "public_status": DEFAULT_MEDIA_PUBLIC_STATUS,
-        "preserve_original_annotations": True,
-        "is_image_note": True,
-        "landmarks": _dedup_strings(landmarks, field_name="landmarks"),
-        "original_annotations": _dedup_strings(original_annotations, field_name="original_annotations"),
-        "three_checks": {
-            "source_check": "first_hand_or_unflagged",
-            "source_flags": [],
-            "density_check": "pass_landmark_aerial_slides",
+    record: dict[str, Any] = dict(existing_row) if existing_row is not None else {}
+    existing_tc = record.get("three_checks")
+    if existing_tc is not None and not isinstance(existing_tc, dict):
+        raise ValueError(f"{item_id}: three_checks must be an object when present")
+    merged_tc: dict[str, Any] = dict(existing_tc) if isinstance(existing_tc, dict) else {}
+    merged_tc.setdefault("source_check", "first_hand_or_unflagged")
+    if "source_flags" in merged_tc and isinstance(merged_tc["source_flags"], list):
+        merged_tc["source_flags"] = list(merged_tc["source_flags"])
+    else:
+        merged_tc.setdefault("source_flags", [])
+    merged_tc.setdefault("density_check", "pass_landmark_aerial_slides")
+    merged_tc.setdefault("evidence_tier", "social_media_reference")
+    merged_tc["license"] = DEFAULT_MEDIA_LICENSE
+    merged_tc["public_status"] = DEFAULT_MEDIA_PUBLIC_STATUS
+
+    existing_canon = record.get("canonical_places")
+    record.update(
+        {
+            "schema_version": 1,
+            "item_id": item_id,
+            "media_category": AERIAL_MEDIA_CATEGORY,
+            "platform": platform,
+            "title": title,
+            "author": author,
+            "source_url": source_url,
+            "captured_year": year_norm,
             "license": DEFAULT_MEDIA_LICENSE,
             "public_status": DEFAULT_MEDIA_PUBLIC_STATUS,
-            "evidence_tier": "social_media_reference",
-        },
-        "updated_at": now_iso,
-    }
+            "preserve_original_annotations": True,
+            "is_image_note": True,
+            "landmarks": _dedup_strings(landmarks, field_name="landmarks"),
+            "original_annotations": _dedup_strings(original_annotations, field_name="original_annotations"),
+            "three_checks": merged_tc,
+            "updated_at": now_iso,
+        }
+    )
     if summary:
         record["summary"] = summary.strip()
     if local_rel_dir:
         record["local_rel_dir"] = local_rel_dir.strip()
     if slides is not None:
         record["slides"] = slides
+    else:
+        record.pop("slides", None)
+        record.pop("slide_count", None)
 
     # Validate against local slide files and copyright constraints before writing manifest.
     parsed = normalize_aerial_manifest_record(
@@ -742,7 +757,14 @@ def upsert_aerial_manifest_item(
     record["slide_count"] = sanitized_item["slide_count"]
     record["landmarks"] = sanitized_item["landmarks"]
     record["original_annotations"] = sanitized_item["original_annotations"]
-    record["canonical_places"] = sanitized_item["canonical_places"]
+    merged_canon = _dedup_strings(
+        [
+            *(existing_canon if isinstance(existing_canon, list) else []),
+            *sanitized_item["canonical_places"],
+        ],
+        field_name="canonical_places",
+    )
+    record["canonical_places"] = merged_canon
     if "slides" not in record:
         record["slides"] = [
             {
@@ -843,7 +865,7 @@ def prepare_reader(root: Path, *, check_only: bool = False, verify: bool = False
                 raise ValueError(f"{aid}: curated image changed since it was selected")
             if aid not in checked_photos:
                 file = site / photo["path"]
-                if file.resolve() != file or file.parent != site / "assets" / "photos":
+                if has_linked_path(file) or file.parent != site / "assets" / "photos":
                     raise ValueError(f"{aid}: unexpected photo path")
                 raw = file.read_bytes()
                 issues = validate_photo(photo, raw)

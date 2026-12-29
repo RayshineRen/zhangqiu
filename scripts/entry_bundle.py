@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -136,8 +137,22 @@ def expand_entries(manifest: Record, read: Callable[[str], bytes]) -> Record:
     return {"schema_version": 1, "entries": entries}
 
 
+def has_linked_path(path: Path) -> bool:
+    """Reject symlinks and junctions without misclassifying Windows 8.3 short paths."""
+    current = path.absolute()
+    if os.name == "nt":
+        for candidate in (current, *current.parents):
+            if candidate.is_symlink():
+                return True
+            is_junction = getattr(candidate, "is_junction", None)
+            if callable(is_junction) and is_junction():
+                return True
+        return False
+    return path.is_symlink() or path.resolve() != current
+
+
 def write_atomic(target: Path, data: bytes) -> None:
-    if target.is_symlink() or target.resolve() != target.absolute():
+    if has_linked_path(target):
         raise ValueError(f"refusing linked output: {target.name}")
     if target.is_file() and target.read_bytes() == data:
         return

@@ -105,12 +105,12 @@ python scripts/serve_local_rag.py --open
 
 ```json
 [
-  {"index": 1, "filename": "slide_01.jpg", "title": "章丘全域高空俯瞰", "landmarks": ["章丘全域"], "original_annotations": ["章丘全域"]},
+  {"index": 1, "filename": "slide_01.jpg", "title": "章丘全域高空俯瞰", "landmarks": ["章丘全域"], "original_annotations": ["章丘"]},
   {"index": 2, "filename": "slide_02.jpg", "title": "山大章丘龙山校区航拍", "landmarks": ["山大章丘龙山校区"], "original_annotations": ["山大章丘龙山校区"]},
   {"index": 3, "filename": "slide_03.jpg", "title": "小清河章丘港区航拍", "landmarks": ["小清河章丘港区"], "original_annotations": ["小清河章丘港区"]},
   {"index": 4, "filename": "slide_04.jpg", "title": "绣江河公园与明水古城航拍", "landmarks": ["绣江河公园", "明水古城"], "original_annotations": ["绣江河公园", "明水古城"]},
   {"index": 5, "filename": "slide_05.jpg", "title": "大站水库高空航拍", "landmarks": ["大站水库"], "original_annotations": ["大站水库"]},
-  {"index": 6, "filename": "slide_06.jpg", "title": "万达广场与唐人中心城区航拍", "landmarks": ["万达广场", "唐人中心"], "original_annotations": ["万达广场", "唐人中心"]}
+  {"index": 6, "filename": "slide_06.jpg", "title": "明水古城、万达广场与唐人中心城区航拍", "landmarks": ["明水古城", "万达广场", "唐人中心"], "original_annotations": ["明水古城", "万达广场", "唐人中心"]}
 ]
 ```
 

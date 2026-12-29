@@ -116,6 +116,7 @@ window.ZhangqiuRoom = (() => {
               is_local_aerial: true,
               asset_id: String(slide.slide_id || slide.asset_id || `${item.item_id}--${idx + 1}`),
               item_id: String(item.item_id || ""),
+              platform: String(slide.platform || item.platform || ""),
               index: Number(slide.index) || (idx + 1),
               frame_number: Number(slide.frame_number) || (idx + 1),
               slide_count: total,
@@ -287,12 +288,20 @@ window.ZhangqiuRoom = (() => {
     return { query, group, all: photos.length, images: photos.filter(groupsMap[group]) };
   }
 
+  function platformSourceLabel(platform) {
+    return ({
+      douyin: "抖音原链接 ↗",
+      bilibili: "B站原链接 ↗",
+      youtube: "YouTube原链接 ↗",
+      weixin: "微信原链接 ↗"
+    })[String(platform || "").trim().toLowerCase()] || "原始来源 ↗";
+  }
+
   function renderLandmarkFilters(scopedPhotos) {
     const toolbar = el("photo-landmark-toolbar");
     const host = el("photo-landmarks");
     if (!toolbar || !host) return;
-    const showBar = app().localMode && aerialState.landmarks.length > 0 &&
-      (photoGroup === "高空全景" || photoGroup === "全部" || photoLandmark !== "全部");
+    const showBar = app().localMode && aerialState.landmarks.length > 0 && photoGroup === "高空全景";
     toolbar.hidden = !showBar;
     if (!showBar) {
       host.innerHTML = "";
@@ -332,8 +341,8 @@ window.ZhangqiuRoom = (() => {
       el("photo-search").value = params.get("q") || "";
       photoGroup = Object.hasOwn(groupsMap, params.get("group")) ? params.get("group") : "全部";
       const reqLandmark = params.get("landmark") || "";
-      photoLandmark = isLocal && reqLandmark && aerialState.landmarks.includes(reqLandmark) ? reqLandmark : "全部";
-    } else if (!isLocal || (photoGroup !== "高空全景" && photoGroup !== "全部")) {
+      photoLandmark = isLocal && photoGroup === "高空全景" && reqLandmark && aerialState.landmarks.includes(reqLandmark) ? reqLandmark : "全部";
+    } else if (!isLocal || photoGroup !== "高空全景") {
       photoLandmark = "全部";
     }
 
@@ -348,10 +357,11 @@ window.ZhangqiuRoom = (() => {
 
     const noticeEl = el("photo-aerial-notice");
     if (noticeEl) {
-      const hasVisibleAerial = isLocal && (photoGroup === "高空全景" || gallery.some(a => a.is_local_aerial));
+      const hasVisibleAerial = isLocal && photoGroup === "高空全景";
       noticeEl.hidden = !hasVisibleAerial;
       noticeEl.textContent = hasVisibleAerial ? aerialState.notice : "";
     }
+    el("photo-grid").classList?.toggle("is-aerial-grid", isLocal && photoGroup === "高空全景");
 
     el("photo-count").textContent = `${gallery.length} 张影像`;
     el("photo-empty").hidden = gallery.length > 0;
@@ -387,7 +397,7 @@ window.ZhangqiuRoom = (() => {
             <small class="photo-card-credit">
               <span class="photo-restricted-tag">版权受限 · 仅本机参考</span>
               <span>署名：${html(a.author)}</span>
-              ${originHref ? `<a href="${html(originHref)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">抖音原链接 ↗</a>` : ""}
+              ${originHref ? `<a href="${html(originHref)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${html(platformSourceLabel(a.platform))}</a>` : ""}
               <button type="button" data-image="${i}">高分缩放查看</button>
             </small>
           </figcaption></figure>`;

@@ -471,6 +471,55 @@ class AerialPanoramaManifestAndBuildTests(unittest.TestCase):
         self.assertTrue((self.root / "site" / "local" / "aerial" / "panoramas.json").is_file())
         plr.prepare_reader(self.root, verify=True)
 
+    def test_upsert_aerial_preserves_existing_evidence_and_warnings(self) -> None:
+        existing = {
+            "schema_version": 1,
+            "item_id": AERIAL_ITEM_ID,
+            "platform": "douyin",
+            "title": "旧标题",
+            "author": AERIAL_AUTHOR,
+            "source_url": AERIAL_URL,
+            "dedup_fingerprint": "fp-synthetic-abc123",
+            "candidate_entries": ["zq-entry-001", "zq-entry-002"],
+            "canonical_places": ["章丘"],
+            "transcript_path": "items/sample/transcript.json",
+            "three_checks": {
+                "source_check": "repost_trace_original_needed",
+                "source_flags": ["possible_repost", "watermark_trimmed"],
+                "density_check": "needs_visual_check",
+                "license": "copyrighted_reference_only",
+                "public_status": "not_cleared",
+                "evidence_tier": "social_media_reference",
+            },
+            "created_at": "2026-12-01T10:00:00+08:00",
+        }
+        self._write_manifest([existing])
+        updated = plr.upsert_aerial_manifest_item(
+            self.root,
+            item_id=AERIAL_ITEM_ID,
+            title="章丘高空航拍全景组图（6帧）",
+            author=AERIAL_AUTHOR,
+            source_url=AERIAL_URL,
+            captured_year="unknown",
+            platform="douyin",
+            landmarks=["明水古城", "万达广场"],
+            original_annotations=["明水古城", "万达广场"],
+        )
+        self.assertEqual(updated["created_at"], "2026-12-01T10:00:00+08:00")
+        self.assertEqual(updated["dedup_fingerprint"], "fp-synthetic-abc123")
+        self.assertEqual(updated["candidate_entries"], ["zq-entry-001", "zq-entry-002"])
+        self.assertEqual(updated["transcript_path"], "items/sample/transcript.json")
+        self.assertIn("章丘", updated["canonical_places"])
+        self.assertIn("明水", updated["canonical_places"])
+        self.assertIn("万达广场", updated["canonical_places"])
+        self.assertEqual(updated["three_checks"]["source_check"], "repost_trace_original_needed")
+        self.assertEqual(updated["three_checks"]["source_flags"], ["possible_repost", "watermark_trimmed"])
+        self.assertEqual(updated["three_checks"]["density_check"], "needs_visual_check")
+        self.assertEqual(updated["three_checks"]["license"], "copyrighted_reference_only")
+        self.assertEqual(updated["three_checks"]["public_status"], "not_cleared")
+        self.assertEqual(updated["media_category"], "aerial_panorama")
+        self.assertEqual(updated["slide_count"], 6)
+
     def test_public_build_repo_boundary_and_rag_server_prevent_leakage(self) -> None:
         # Copy real site template to temp workspace and populate local aerial preview inside site/local/aerial/
         site_copy = self.root / "site"
@@ -691,7 +740,9 @@ els["photo-stage"].emit("pointerup", {{ clientX: 200, clientY: 205, pointerId: 2
 if (stepped !== 1) throw new Error("unzoomed swipe step failed: " + stepped);
 console.log("VIEWER_OK");
 """
-        run_proc = subprocess.run([node, "-e", harness], capture_output=True, text=True, timeout=10)
+        harness_path = self.root / "viewer_harness.js"
+        harness_path.write_text(harness, encoding="utf-8")
+        run_proc = subprocess.run([node, str(harness_path)], capture_output=True, text=True, timeout=10)
         self.assertEqual(run_proc.returncode, 0, run_proc.stderr)
         self.assertIn("VIEWER_OK", run_proc.stdout)
 
@@ -717,7 +768,8 @@ function runScenario(localMode) {{
         open: false,
         addEventListener() {{}},
         querySelector() {{ return null; }},
-        replaceChildren() {{}}
+        replaceChildren() {{}},
+        classList: {{ toggle() {{}}, contains() {{ return false; }} }}
       }});
     }}
     return dom.get(id);
@@ -796,7 +848,9 @@ function runScenario(localMode) {{
   console.log("ROOM_OK");
 }})().catch(err => {{ console.error(err); process.exit(1); }});
 """
-        room_proc = subprocess.run([node, "-e", room_harness], capture_output=True, text=True, timeout=10)
+        room_harness_path = self.root / "room_harness.js"
+        room_harness_path.write_text(room_harness, encoding="utf-8")
+        room_proc = subprocess.run([node, str(room_harness_path)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         self.assertEqual(room_proc.returncode, 0, room_proc.stderr)
         self.assertIn("ROOM_OK", room_proc.stdout)
 
@@ -833,13 +887,18 @@ function runScenario(localMode) {{
     }
 
     for (let i = 0; i < 200 && !el("photo-groups").textContent.includes("高空全景"); i++) await pause(15);
-    assert(!el("photo-aerial-notice").hidden, "missing local aerial copyright notice");
-    assert(!el("photo-landmark-toolbar").hidden, "missing landmark filter toolbar");
+    // On 全部 tab, restricted aerial notice and aerial-only landmark bar stay hidden.
+    assert(el("photo-aerial-notice").hidden, "aerial notice should stay hidden on 全部 tab");
+    assert(el("photo-landmark-toolbar").hidden, "landmark bar should stay hidden on 全部 tab");
+    assert(!el("photo-grid").classList.contains("is-aerial-grid"), "全部 tab should keep masonry layout");
 
     const aerialTab = [...el("photo-groups").querySelectorAll("button")].find(b => b.dataset.group === "高空全景");
     assert(aerialTab && aerialTab.textContent.includes("6"), "expected 6 aerial slides in category tab");
     aerialTab.click();
     await pause(30);
+    assert(!el("photo-aerial-notice").hidden, "missing local aerial copyright notice");
+    assert(!el("photo-landmark-toolbar").hidden, "missing landmark filter toolbar");
+    assert(el("photo-grid").classList.contains("is-aerial-grid"), "高空全景 tab should use row-major grid");
     assert(el("photo-grid").querySelectorAll(".photo-card-aerial").length === 6, "expected 6 aerial cards");
 
     // Filter by landmark 明水古城 -> should narrow to slide_04 (1 frame)
@@ -932,8 +991,8 @@ function runScenario(localMode) {{
                         *iso_args,
                         "--dump-dom",
                     ]
-                    if hasattr(os, "geteuid") and os.geteuid() == 0:
-                        cmd.append("--no-sandbox")
+                    if sys.platform.startswith("linux"):
+                        cmd.extend(["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"])
                     url = f"http://{host}:{server.server_port}/{query}#photos"
                     proc = subprocess.run(
                         cmd + [url],
