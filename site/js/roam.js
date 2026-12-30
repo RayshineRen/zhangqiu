@@ -10,7 +10,9 @@
     clips: [],
     activeId: "",
     eraFilter: "all",
-    disclaimer: DEFAULT_DISCLAIMER
+    disclaimer: DEFAULT_DISCLAIMER,
+    studioCmd: "",
+    studioUrl: ""
   };
 
   const byId = id => document.getElementById(id);
@@ -50,18 +52,51 @@
     return null;
   }
 
+  function safeLoopbackUrl(raw) {
+    if (typeof raw !== "string") return "";
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+      const host = parsed.hostname.toLowerCase();
+      if (host !== "127.0.0.1" && host !== "localhost" && host !== "[::1]") return "";
+      return parsed.href.replace(/\/$/, "");
+    } catch {
+      return "";
+    }
+  }
+
   function renderLocalHint(el, localMode) {
     if (!el) return;
     el.textContent = "";
     el.hidden = !localMode;
     if (!localMode) return;
-    el.append("本机开发模式：可启动 ");
-    const cmd = document.createElement("code");
-    cmd.textContent = "local-dev/genie-studio/start-studio.cmd";
-    el.append(cmd, "（");
-    const url = document.createElement("code");
-    url.textContent = "http://127.0.0.1:8787";
-    el.append(url, "）录制章丘场景并点「发布到 AI 章丘网站展窗」，随后点右上角「刷新片段清单」即可在此反复播放。");
+    const studioCmd = roamState.studioCmd;
+    const studioUrl = roamState.studioUrl;
+    if (studioCmd || studioUrl) {
+      el.append("本机开发模式：可");
+      if (studioCmd) {
+        el.append("启动 ");
+        const cmd = document.createElement("code");
+        cmd.textContent = studioCmd;
+        el.append(cmd);
+        if (studioUrl) {
+          el.append("（");
+          const url = document.createElement("code");
+          url.textContent = studioUrl;
+          el.append(url, "）");
+        }
+      } else {
+        el.append("在 ");
+        const url = document.createElement("code");
+        url.textContent = studioUrl;
+        el.append(url, " 打开本机录制工作台");
+      }
+      el.append("录制章丘场景并点「发布到 AI 章丘网站展窗」，随后点右上角「刷新片段清单」即可在此反复播放。");
+      return;
+    }
+    el.append("本机开发模式：可启动本机录制工作台（详见本地配置文件）录制章丘场景并点「发布到 AI 章丘网站展窗」，随后点右上角「刷新片段清单」即可在此反复播放。");
   }
 
   function selectClip(clipId, updateUrl = false) {
@@ -252,6 +287,8 @@
       roamState.disclaimer = (typeof payload?.disclaimer === "string" && payload.disclaimer.trim())
         ? payload.disclaimer.trim()
         : DEFAULT_DISCLAIMER;
+      roamState.studioCmd = typeof payload?.studio_cmd === "string" ? payload.studio_cmd.trim() : "";
+      roamState.studioUrl = safeLoopbackUrl(payload?.studio_url);
       if (!roamState.clips.length || !roamState.clips.some(c => c.clip_id === roamState.activeId)) {
         roamState.activeId = "";
       }
@@ -276,7 +313,10 @@
       pause();
       const video = byId("roam-player");
       if (video) {
-        if (video.hasAttribute("src")) video.removeAttribute("src");
+        if (video.hasAttribute("src")) {
+          video.removeAttribute("src");
+          video.load();
+        }
         video.removeAttribute("poster");
       }
       roamState.activeId = "";
