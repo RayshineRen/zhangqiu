@@ -49,18 +49,23 @@ window.ZhangqiuRoom = (() => {
 
   function aerialMode() {
     if (app().localMode) return "local";
+    if (hasDirectGallery()) return null;
     if (app().state.catalog?.preview_aerial_manifest === PREVIEW_AERIAL_MANIFEST_URL) return "preview";
     return null;
   }
 
   function activePhotoGroups() {
-    const next = { ...basePhotoGroups };
-    for (const col of directCollections()) {
-      if (col?.group_label && col?.collection_id) {
-        const cid = col.collection_id;
-        next[col.group_label] = a => Boolean(a?.is_direct_gallery && a.collection_id === cid);
+    if (hasDirectGallery()) {
+      const directGroups = { 全部: isDirectSlide };
+      for (const col of directCollections()) {
+        if (col?.group_label && col?.collection_id) {
+          const cid = col.collection_id;
+          directGroups[col.group_label] = a => Boolean(a?.is_direct_gallery && a.collection_id === cid);
+        }
       }
+      return directGroups;
     }
+    const next = { ...basePhotoGroups };
     if (aerialMode()) {
       next.高空全景 = isAnyAerial;
     }
@@ -94,6 +99,15 @@ window.ZhangqiuRoom = (() => {
     } catch {
       el("shelf-note").textContent = "此浏览器无法读取本机书签。";
     }
+    if (hasDirectGallery()) {
+      basePhotos = [];
+      aerialState.loaded = false;
+      aerialState.loading = null;
+      aerialState.slides = [];
+      aerialState.landmarks = [];
+      app().state.photos = [...app().state.directGallery.slides];
+      return;
+    }
     const byAsset = new Map();
     for (const entry of [...essays, ...app().visibleStoryEntries()]) {
       for (const asset of app().approvedAssets(entry)) {
@@ -106,13 +120,12 @@ window.ZhangqiuRoom = (() => {
       }
     }
     basePhotos = [...byAsset.values()].sort((a, b) => (a.captured_year || 9999) - (b.captured_year || 9999));
-    const directSlides = hasDirectGallery() ? app().state.directGallery.slides : [];
-    app().state.photos = [...basePhotos, ...directSlides, ...aerialState.slides];
+    app().state.photos = [...basePhotos, ...aerialState.slides];
   }
 
   async function ensureAerialLoaded() {
     const mode = aerialMode();
-    if (!mode || aerialState.loaded) return;
+    if (!mode || hasDirectGallery() || aerialState.loaded) return;
     if (aerialState.loading) return aerialState.loading;
     aerialState.loading = (async () => {
       try {
@@ -179,6 +192,7 @@ window.ZhangqiuRoom = (() => {
             }
           });
         }
+        if (hasDirectGallery()) return;
         aerialState.slides = slides;
         aerialState.landmarks = orderedLandmarks;
         if (mode === "local") {
@@ -190,8 +204,7 @@ window.ZhangqiuRoom = (() => {
             ? payload.notice.trim()
             : DEFAULT_PREVIEW_AERIAL_NOTICE;
         }
-        const directSlides = hasDirectGallery() ? app().state.directGallery.slides : [];
-        app().state.photos = [...basePhotos, ...directSlides, ...slides];
+        app().state.photos = [...basePhotos, ...slides];
       } catch {
         // Absent or uninitialized aerial manifest is expected before sync
       } finally {
@@ -334,8 +347,8 @@ window.ZhangqiuRoom = (() => {
       else if (aerialMode()) group = "高空全景";
     } else if (/老照片|旧影|旧照/.test(m[2])) {
       const directOldCol = directCollections().find(c => /老照片|2008|四中/.test(c.group_label));
-      if (directOldCol && !basePhotos.length && Object.hasOwn(groupsMap, directOldCol.group_label)) group = directOldCol.group_label;
-      else group = "旧影与图版";
+      if (directOldCol && Object.hasOwn(groupsMap, directOldCol.group_label)) group = directOldCol.group_label;
+      else if (Object.hasOwn(groupsMap, "旧影与图版")) group = "旧影与图版";
     }
     const photos = app().state.photos.filter(p => matchesPhoto(p, query));
     return { query, group, all: photos.length, images: photos.filter(groupsMap[group] || (() => true)) };

@@ -59,19 +59,20 @@ const isLocalAerialSlide = asset => Boolean(localMode && asset?.is_local_aerial 
   asset.license === "copyrighted_reference_only" && asset.public_status === "not_cleared");
 const PREVIEW_AERIAL_MANIFEST = "data/aerial_preview.json";
 const PREVIEW_AERIAL_PATH_RE = /^assets\/aerial\/[\w-]+\/[\w-]+\.(?:jpg|jpeg|png|webp)$/;
+const DIRECT_GALLERY_MANIFEST = "data/direct_gallery.json";
+const DIRECT_GALLERY_PATH_RE = /^assets\/gallery\/[a-z0-9][a-z0-9_-]{0,63}\/slide_\d{2,3}\.(?:webp|jpg|jpeg|png)$/;
+const hasDirectGallery = () => Boolean(!localMode && state.directGallery?.slides?.length);
 const safePreviewAerialPath = value =>
-  !localMode && state.catalog?.preview_aerial_manifest === PREVIEW_AERIAL_MANIFEST &&
+  !localMode && !hasDirectGallery() && state.catalog?.preview_aerial_manifest === PREVIEW_AERIAL_MANIFEST &&
   typeof value === "string" && PREVIEW_AERIAL_PATH_RE.test(value) ? value : null;
 const isPreviewAerialSlide = asset => Boolean(
-  !localMode && state.catalog?.preview_aerial_manifest === PREVIEW_AERIAL_MANIFEST &&
+  !localMode && !hasDirectGallery() && state.catalog?.preview_aerial_manifest === PREVIEW_AERIAL_MANIFEST &&
   asset?.is_preview_aerial === true &&
   safePreviewAerialPath(asset.path) && /^[a-f0-9]{64}$/.test(asset.sha256) &&
   typeof asset.author === "string" && asset.author.trim() &&
   typeof asset.origin_url === "string" && Boolean(safeUrl(asset.origin_url))
 );
 const isAerialSlide = asset => isLocalAerialSlide(asset) || isPreviewAerialSlide(asset);
-const DIRECT_GALLERY_MANIFEST = "data/direct_gallery.json";
-const DIRECT_GALLERY_PATH_RE = /^assets\/gallery\/[a-z0-9][a-z0-9_-]{0,63}\/slide_\d{2,3}\.(?:webp|jpg|jpeg|png)$/;
 const safeDirectGalleryPath = value =>
   !localMode && typeof value === "string" && DIRECT_GALLERY_PATH_RE.test(value) ? value : null;
 const isDirectGallerySlide = asset => Boolean(
@@ -236,9 +237,14 @@ function openPhotoLightbox(asset, options = {}) {
   const dialog = byId("photo-lightbox");
   if (!dialog || !asset) return;
   const rawGallery = Array.isArray(options.gallery) && options.gallery.length ? options.gallery : [asset];
-  const validGallery = rawGallery.filter(isViewablePhoto);
+  const allowItem = state.view === "photos" && hasDirectGallery() ? isDirectGallerySlide : isViewablePhoto;
+  const validGallery = rawGallery.filter(allowItem);
   if (!validGallery.length) return;
-  const idx = Number.isInteger(options.index) && options.index >= 0 && options.index < validGallery.length ? options.index : 0;
+  const requested = Number.isInteger(options.index) && options.index >= 0 && options.index < rawGallery.length
+    ? rawGallery[options.index]
+    : asset;
+  const matchedIdx = validGallery.indexOf(requested);
+  const idx = matchedIdx >= 0 ? matchedIdx : 0;
   state.lightboxGallery = validGallery;
   state.lightboxIndex = idx;
   if (!renderPhotoLightboxFrame()) return;
@@ -287,7 +293,7 @@ async function copyText(text, successMsg) {
 }
 
 function defaultView() {
-  return (!localMode && state.directGallery?.slides?.length) ? "photos" : "map";
+  return hasDirectGallery() ? "photos" : "map";
 }
 
 function parseHash() {
@@ -575,7 +581,7 @@ async function loadData() {
     byId("open-lookup").disabled = false;
     byId("reading-switch").hidden = !state.essays.length;
     byId("open-checks").hidden = !localMode || !state.essays.length;
-    const hasDirect = Boolean(!localMode && state.directGallery?.slides?.length);
+    const hasDirect = hasDirectGallery();
     byId("mode-label").textContent = localMode ? "本机试读 · 待核" : state.entries.length ? "公开版" : (hasDirect ? "影像与地图" : "地图版");
     const editionNote = byId("about-edition-note");
     if (editionNote) {
@@ -949,6 +955,12 @@ byId("source-grid").addEventListener("click", e => {
 });
 byId("close-dialog").onclick = () => byId("source-dialog").close();
 byId("close-photo-lightbox").onclick = byId("photo-on-map").onclick = () => byId("photo-lightbox").close();
+byId("photo-lightbox").addEventListener("close", () => {
+  if (!byId("photo-lightbox").open) {
+    state.lightboxGallery = [];
+    state.lightboxIndex = 0;
+  }
+});
 for (const dialog of document.querySelectorAll("dialog")) {
   dialog.addEventListener("click", event => {
     if (event.target.closest("[data-dismiss]")) dialog.close();
