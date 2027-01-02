@@ -1842,6 +1842,12 @@
         approvedPhotos.push({ ...photo, _sourceEntryId: entry.entry_id });
       });
     });
+    (app?.directGalleryPhotosForPlace ? app.directGalleryPhotosForPlace(info.place_id) : []).forEach(photo => {
+      const key = photo.asset_id || photo.path;
+      if (!key || seenPhotoKeys.has(key)) return;
+      seenPhotoKeys.add(key);
+      approvedPhotos.push(photo);
+    });
     mapState.selectedFeature = { info, matchedStories, approvedPhotos };
 
     const badgeHtml = info.verified
@@ -1965,7 +1971,11 @@
     const figure = picture ? `<figure class="discovery-photo"><button type="button" data-cover aria-label="查看影像和署名">
       <img src="${esc(picture.path)}" alt="${esc(picture.title)}">
       <span>${esc(picture.title)} · 查看署名</span></button></figure>` : "";
-    area.innerHTML = `${figure}<div class="discover-story"><p class="eyebrow">${esc(title)}</p>
+    const directCount = !app.localMode && app.state.directGallery?.slides?.length ? app.state.directGallery.slides.length : 0;
+    const directCard = directCount
+      ? `<a class="atlas-walk-link" href="#photos"><span>实景与航拍图集 · ${directCount} 张</span>查看 2008 四中明水老照片与高空全景 →</a>`
+      : "";
+    area.innerHTML = `${figure}${directCard}<div class="discover-story"><p class="eyebrow">${esc(title)}</p>
       <h2>${esc(era?.headline || story?.title || "老县城在哪里？")}</h2>
       <p class="discover-summary">${esc(intro)}</p>
       ${story ? `<a class="reading-link" href="${app.readerUrl(story.entry_id)}" data-read="${esc(story.entry_id)}">读《${esc(story.title.split("：")[0])}》 ↗</a>` :
@@ -2991,6 +3001,7 @@
     setEra,
     setYear,
     getCurrentEraId: () => (mapState.eraMode === "all" ? "" : currentEraObj()?.era_id || ""),
-    getSelectedPlace: () => mapState.selectedFeature?.info || null
+    getSelectedPlace: () => mapState.selectedFeature?.info || null,
+    hasPlace: id => Boolean(id && mapState.featureLookup.has(id))
   };
 })();

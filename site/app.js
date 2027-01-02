@@ -18,7 +18,7 @@ const DEFAULT_ERAS = [
 
 const state = {
   catalog: null, sources: new Map(), records: new Map(), notes: new Map(), entries: [], essays: [], photos: [],
-  eras: [...DEFAULT_ERAS], category: "全部资料", query: "", view: "map", dataLoaded: false,
+  directGallery: null, eras: [...DEFAULT_ERAS], category: "全部资料", query: "", view: "map", dataLoaded: false,
   scope: "essays", topic: "全部", pageSize: 24, lightboxGallery: [], lightboxIndex: 0
 };
 const views = new Set(["map", "sources", "stories", "read", "photos", "shelf", "about"]);
@@ -70,8 +70,22 @@ const isPreviewAerialSlide = asset => Boolean(
   typeof asset.origin_url === "string" && Boolean(safeUrl(asset.origin_url))
 );
 const isAerialSlide = asset => isLocalAerialSlide(asset) || isPreviewAerialSlide(asset);
-const isViewablePhoto = asset => isReadyPhoto(asset) || isAerialSlide(asset);
+const DIRECT_GALLERY_MANIFEST = "data/direct_gallery.json";
+const DIRECT_GALLERY_PATH_RE = /^assets\/gallery\/[a-z0-9][a-z0-9_-]{0,63}\/slide_\d{2,3}\.(?:webp|jpg|jpeg|png)$/;
+const safeDirectGalleryPath = value =>
+  !localMode && typeof value === "string" && DIRECT_GALLERY_PATH_RE.test(value) ? value : null;
+const isDirectGallerySlide = asset => Boolean(
+  !localMode && asset?.is_direct_gallery === true &&
+  safeDirectGalleryPath(asset.path) && /^[a-f0-9]{64}$/.test(asset.sha256) &&
+  typeof asset.author === "string" && asset.author.trim() &&
+  typeof asset.origin_url === "string" && Boolean(safeUrl(asset.origin_url))
+);
+const isViewablePhoto = asset => isReadyPhoto(asset) || isAerialSlide(asset) || isDirectGallerySlide(asset);
 const approvedAssets = entry => Array.isArray(entry?.assets) ? entry.assets.filter(isReadyPhoto) : [];
+const directGalleryPhotosForPlace = placeId =>
+  (!localMode && placeId && Array.isArray(state.directGallery?.slides))
+    ? state.directGallery.slides.filter(s => s.place_id === placeId)
+    : [];
 
 function renderPhotoLightboxFrame() {
   const asset = state.lightboxGallery[state.lightboxIndex];
@@ -79,9 +93,13 @@ function renderPhotoLightboxFrame() {
   const isLocalAerial = isLocalAerialSlide(asset);
   const isPreviewAerial = isPreviewAerialSlide(asset);
   const isAerial = isLocalAerial || isPreviewAerial;
+  const isDirect = isDirectGallerySlide(asset);
+  const hasRichMeta = isAerial || isDirect;
   const path = isLocalAerial
     ? safeLocalAerialPath(asset.path)
-    : (isPreviewAerial ? safePreviewAerialPath(asset.path) : safeAssetPath(asset.path));
+    : (isPreviewAerial
+      ? safePreviewAerialPath(asset.path)
+      : (isDirect ? safeDirectGalleryPath(asset.path) : safeAssetPath(asset.path)));
   if (!path) return false;
   const img = byId("photo-lightbox-img");
   img.src = path;
@@ -89,16 +107,21 @@ function renderPhotoLightboxFrame() {
   const unknownYear = asset.captured_year === "unknown" || asset.captured_year == null;
   const timeText = isAerial
     ? (unknownYear ? "拍摄年份未知（unknown）" : `${asset.captured_year}年`)
-    : (asset.time_label || (Number.isFinite(asset.captured_year) ? `${asset.captured_year}年` : "年代待考"));
+    : (isDirect
+      ? (asset.time_label || (unknownYear ? "拍摄年份未知（unknown）" : `${asset.captured_year}年`))
+      : (asset.time_label || (Number.isFinite(asset.captured_year) ? `${asset.captured_year}年` : "年代待考")));
   const placeText = asset.place_name || "章丘";
-  const framePart = isAerial && Number.isFinite(asset.slide_count)
-    ? ` · 第 ${asset.frame_number || asset.index || (state.lightboxIndex + 1)}/${asset.slide_count} 帧`
+  const frameUnit = isAerial ? "帧" : "张";
+  const framePart = hasRichMeta && Number.isFinite(asset.slide_count)
+    ? ` · 第 ${asset.frame_number || asset.index || (state.lightboxIndex + 1)}/${asset.slide_count} ${frameUnit}`
     : "";
   byId("photo-lightbox-eyebrow").textContent = `${timeText} · ${placeText}${framePart}`;
   const licEl = byId("photo-lightbox-license");
   licEl.textContent = isLocalAerial
     ? "版权受限 · 仅本机参考"
-    : (isPreviewAerial ? "内测参考 · 版权归原作者" : asset.license);
+    : (isPreviewAerial
+      ? "内测参考 · 版权归原作者"
+      : (isDirect ? (asset.group_label || "") : asset.license));
   licEl.classList.toggle("is-restricted", isAerial);
   licEl.hidden = !licEl.textContent;
   byId("photo-lightbox-title").textContent = asset.title || "章丘实景与老照片";
@@ -119,7 +142,7 @@ function renderPhotoLightboxFrame() {
   const lmWrap = byId("photo-lightbox-landmarks-wrap");
   const lmHost = byId("photo-lightbox-landmarks");
   if (lmWrap && lmHost) {
-    const landmarks = isAerial && Array.isArray(asset.landmarks) ? asset.landmarks.filter(Boolean) : [];
+    const landmarks = hasRichMeta && Array.isArray(asset.landmarks) ? asset.landmarks.filter(Boolean) : [];
     lmWrap.hidden = !landmarks.length;
     lmHost.innerHTML = landmarks.map(lm =>
       `<button type="button" class="photo-chip" data-lightbox-landmark="${esc(lm)}">${esc(lm)}</button>`
@@ -129,17 +152,17 @@ function renderPhotoLightboxFrame() {
   const annWrap = byId("photo-lightbox-annotations-wrap");
   const annHost = byId("photo-lightbox-annotations");
   if (annWrap && annHost) {
-    const annotations = isAerial && Array.isArray(asset.original_annotations) ? asset.original_annotations.filter(Boolean) : [];
-    annWrap.hidden = !isAerial;
+    const annotations = hasRichMeta && Array.isArray(asset.original_annotations) ? asset.original_annotations.filter(Boolean) : [];
+    annWrap.hidden = isDirect ? !annotations.length : !isAerial;
     annHost.innerHTML = annotations.length
       ? annotations.map(ann => `<span class="photo-chip is-annotation">${esc(ann)}</span>`).join("")
-      : '<span class="photo-annotation-note">原图内嵌地名标注已原样保留，可点击“＋ / 放大细看”拖动核对。</span>';
+      : (isAerial ? '<span class="photo-annotation-note">原图内嵌地名标注已原样保留，可点击“＋ / 放大细看”拖动核对。</span>' : "");
   }
 
-  byId("photo-lightbox-attr").textContent = isAerial ? `署名作者：${asset.author}` : (asset.attribution || "");
+  byId("photo-lightbox-attr").textContent = hasRichMeta ? `署名作者：${asset.author}` : (asset.attribution || "");
   const originLink = byId("photo-lightbox-origin-link");
   if (originLink) {
-    const href = isAerial ? safeUrl(asset.origin_url) : null;
+    const href = hasRichMeta ? safeUrl(asset.origin_url) : null;
     originLink.hidden = !href;
     if (href) {
       originLink.href = href;
@@ -150,16 +173,20 @@ function renderPhotoLightboxFrame() {
   }
   const yearEl = byId("photo-lightbox-year");
   if (yearEl) {
-    yearEl.hidden = !isAerial;
+    yearEl.hidden = !hasRichMeta;
     yearEl.textContent = isAerial
       ? `拍摄年份：${unknownYear ? "未知（unknown）" : `${asset.captured_year} 年`}`
-      : "";
+      : (isDirect
+        ? `拍摄时间：${unknownYear ? "未知（unknown）" : (asset.time_label || `${asset.captured_year} 年`)}`
+        : "");
   }
   byId("photo-lightbox-id").textContent = isLocalAerial
     ? `私有条目 ${asset.item_id} · ${asset.filename}`
     : (isPreviewAerial
       ? `内测参考 · ${asset.filename}`
-      : (asset.asset_id ? `资产编号 ${asset.asset_id}` : ""));
+      : (isDirect
+        ? `${asset.group_label || "图集"} · ${asset.filename}`
+        : (asset.asset_id ? `资产编号 ${asset.asset_id}` : "")));
 
   const total = state.lightboxGallery.length;
   const navEl = byId("photo-lightbox-nav");
@@ -171,9 +198,14 @@ function renderPhotoLightboxFrame() {
   const storyBtn = byId("photo-lightbox-story-btn");
   const footerEl = byId("photo-lightbox-footer");
   const showNav = total > 1;
-  const showStoryBtn = Boolean(!isAerial && asset._sourceEntryId && location.hash !== readerUrl(asset._sourceEntryId));
+  const showStoryBtn = Boolean(!hasRichMeta && asset._sourceEntryId && location.hash !== readerUrl(asset._sourceEntryId));
   const mapLink = byId("photo-on-map");
-  const canLocate = asset.place_id && state.entries.some(e => e.places?.some(p => p.place_id === asset.place_id && isMapPlace(p)));
+  const canLocate = Boolean(
+    asset.place_id && (
+      state.entries.some(e => e.places?.some(p => p.place_id === asset.place_id && isMapPlace(p))) ||
+      (isDirect && window.ZhangqiuSpacetimeMap?.hasPlace?.(asset.place_id))
+    )
+  );
   mapLink.hidden = !canLocate;
   if (canLocate) mapLink.href = `#map?place=${encodeURIComponent(asset.place_id)}`;
   if (navEl) navEl.hidden = !showNav;
@@ -254,12 +286,16 @@ async function copyText(text, successMsg) {
   }
 }
 
+function defaultView() {
+  return (!localMode && state.directGallery?.slides?.length) ? "photos" : "map";
+}
+
 function parseHash() {
   const raw = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
   const qIndex = raw.indexOf("?");
   const viewRaw = qIndex >= 0 ? raw.slice(0, qIndex) : raw;
   const queryRaw = qIndex >= 0 ? raw.slice(qIndex + 1) : "";
-  const view = views.has(viewRaw) ? viewRaw : "map";
+  const view = views.has(viewRaw) ? viewRaw : defaultView();
   return { view, params: new URLSearchParams(queryRaw) };
 }
 
@@ -388,6 +424,106 @@ async function loadOptionalEras() {
   }
 }
 
+async function loadOptionalDirectGallery() {
+  if (localMode) {
+    state.directGallery = null;
+    return;
+  }
+  try {
+    const resp = await fetch(DIRECT_GALLERY_MANIFEST, { cache: "no-store", redirect: "error", mode: "same-origin" });
+    if (!resp.ok) {
+      state.directGallery = null;
+      return;
+    }
+    const payload = await resp.json();
+    if (!payload || payload.direct_exhibition !== true || !Array.isArray(payload.collections)) {
+      state.directGallery = null;
+      return;
+    }
+    const slides = [];
+    const collections = [];
+    const seenLandmarks = new Set();
+    const orderedLandmarks = [];
+    const addLandmark = lm => {
+      if (typeof lm === "string" && lm.trim() && !seenLandmarks.has(lm.trim())) {
+        seenLandmarks.add(lm.trim());
+        orderedLandmarks.push(lm.trim());
+      }
+    };
+    (payload.landmarks || []).forEach(addLandmark);
+    for (const col of payload.collections) {
+      if (!col || typeof col !== "object" || !Array.isArray(col.slides)) continue;
+      const cid = String(col.collection_id || "").trim();
+      const groupLabel = String(col.group_label || col.title || cid).trim();
+      const groupShort = String(col.group_short_label || groupLabel).trim();
+      if (!cid || !groupLabel) continue;
+      const total = Number(col.slide_count) || col.slides.length;
+      const colSlides = [];
+      col.slides.forEach((slide, idx) => {
+        if (!slide || typeof slide !== "object") return;
+        const slideLandmarks = Array.isArray(slide.landmarks)
+          ? slide.landmarks.filter(v => typeof v === "string" && v.trim())
+          : [];
+        const annotations = Array.isArray(slide.original_annotations)
+          ? slide.original_annotations.filter(v => typeof v === "string" && v.trim())
+          : [];
+        const candidate = {
+          is_direct_gallery: true,
+          asset_id: String(slide.slide_id || slide.asset_id || `${cid}--${idx + 1}`),
+          collection_id: cid,
+          group_label: groupLabel,
+          group_short_label: groupShort,
+          platform: String(slide.platform || col.platform || "douyin"),
+          index: Number(slide.index) || (idx + 1),
+          frame_number: Number(slide.frame_number) || (idx + 1),
+          slide_count: total,
+          filename: String(slide.filename || `slide_${String(idx + 1).padStart(2, "0")}.webp`),
+          path: String(slide.path || ""),
+          sha256: String(slide.sha256 || ""),
+          width: Number(slide.width) || 1200,
+          height: Number(slide.height) || 900,
+          title: String(slide.title || col.title || "章丘影像"),
+          caption: String(slide.caption || ""),
+          author: String(slide.author || col.author || ""),
+          origin_url: String(slide.origin_url || col.origin_url || ""),
+          canonical_url: slide.canonical_url ? String(slide.canonical_url) : (col.canonical_url ? String(col.canonical_url) : null),
+          captured_year: slide.captured_year ?? col.captured_year ?? "unknown",
+          time_label: String(slide.time_label || col.time_label || "拍摄年份未知"),
+          landmarks: slideLandmarks,
+          original_annotations: annotations,
+          place_id: typeof slide.place_id === "string" ? slide.place_id : null,
+          place_name: String(slide.place_name || slideLandmarks[0] || "章丘")
+        };
+        if (isDirectGallerySlide(candidate)) {
+          colSlides.push(candidate);
+          slides.push(candidate);
+          slideLandmarks.forEach(addLandmark);
+        }
+      });
+      if (colSlides.length) {
+        collections.push({
+          collection_id: cid,
+          group_label: groupLabel,
+          group_short_label: groupShort,
+          platform: String(col.platform || "douyin"),
+          title: String(col.title || groupLabel),
+          summary: String(col.summary || ""),
+          author: String(col.author || colSlides[0].author),
+          origin_url: String(col.origin_url || colSlides[0].origin_url),
+          captured_year: col.captured_year ?? "unknown",
+          time_label: String(col.time_label || colSlides[0].time_label),
+          slide_count: colSlides.length
+        });
+      }
+    }
+    state.directGallery = slides.length
+      ? { title: String(payload.title || "章丘实景与高空全景影像集"), collections, slides, landmarks: orderedLandmarks }
+      : null;
+  } catch {
+    state.directGallery = null;
+  }
+}
+
 async function loadData() {
   byId("mode-label").textContent = localMode ? "本机读取中" : "读取中";
   byId("load-error").hidden = true;
@@ -413,7 +549,8 @@ async function loadData() {
         reportFault("专题分片未能完整加载。书目和单书摘记仍可用。");
         return [];
       }) : [],
-      loadOptionalEras()
+      loadOptionalEras(),
+      loadOptionalDirectGallery()
     ]);
     if (!response.ok) throw new Error("书目请求失败");
     const catalog = await response.json();
@@ -438,7 +575,8 @@ async function loadData() {
     byId("open-lookup").disabled = false;
     byId("reading-switch").hidden = !state.essays.length;
     byId("open-checks").hidden = !localMode || !state.essays.length;
-    byId("mode-label").textContent = localMode ? "本机试读 · 待核" : state.entries.length ? "公开版" : "地图版";
+    const hasDirect = Boolean(!localMode && state.directGallery?.slides?.length);
+    byId("mode-label").textContent = localMode ? "本机试读 · 待核" : state.entries.length ? "公开版" : (hasDirect ? "影像与地图" : "地图版");
     const editionNote = byId("about-edition-note");
     if (editionNote) {
       editionNote.textContent = localMode
@@ -697,10 +835,13 @@ function lookupItems() {
       keywords: [s.author_or_editor, s.category, s.publisher, s.publication_year].join(" ") });
   }
   for (const a of state.photos) {
-    const extraAliases = [a.asset_id, ...(a.landmarks || []), ...(a.original_annotations || [])].filter(Boolean);
+    const extraAliases = [a.asset_id, a.group_label, ...(a.landmarks || []), ...(a.original_annotations || [])].filter(Boolean);
+    const kindNote = a.is_local_aerial
+      ? "本机高空全景"
+      : (a.is_preview_aerial ? "高空全景参考" : (a.is_direct_gallery ? a.group_label : ""));
     items.push({ kind: "影像", id: a.asset_id, title: a.title || a.caption || "章丘影像", aliases: extraAliases,
-      detail: [a.place_name, a.time_label, a.is_local_aerial ? "本机高空全景" : (a.is_preview_aerial ? "高空全景参考" : "")].filter(Boolean).join(" · "),
-      keywords: [a.caption, a.captured_year, a.author, ...(a.landmarks || []), ...(a.original_annotations || [])].join(" ") });
+      detail: [a.place_name, a.time_label, kindNote].filter(Boolean).join(" · "),
+      keywords: [a.caption, a.captured_year, a.author, a.group_label, ...(a.landmarks || []), ...(a.original_annotations || [])].join(" ") });
   }
   return items;
 }
@@ -782,6 +923,7 @@ window.ZhangqiuApp = {
   state, localMode, historicalRange, isMapPlace, esc, safeUrl, pageLabel, readerUrl, recordTypeBadge,
   collationBadge, readableEntries, isLocalDraft, visibleStoryEntries, showSource, showStory, approvedAssets,
   isLocalAerialSlide, safeLocalAerialPath, isPreviewAerialSlide, isAerialSlide, safePreviewAerialPath,
+  isDirectGallerySlide, safeDirectGalleryPath, directGalleryPhotosForPlace,
   openPhotoLightbox, updateHash, copyText, showToast, showCitation: room.showCitation
 };
 
