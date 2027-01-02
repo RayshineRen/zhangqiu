@@ -43,6 +43,8 @@ python scripts/serve_local_rag.py --open
 - [数据结构](docs/DATA_MODEL.md)
 - [语料校勘原则与长期校勘清单架构](docs/COLLATION_CHECKLIST.md)（Schema：[`schemas/corpus_collation_checklist.schema.json`](schemas/corpus_collation_checklist.schema.json)）
 - [PDF解析脚本与同步工具](scripts/README.md)
+- [独立版本构建](docs/LOCAL_READER.md)
+- [部署期直接图集清单方案](docs/DIRECT_GALLERY_DEPLOY.md)（Schema：[`schemas/direct_gallery.schema.json`](schemas/direct_gallery.schema.json)）
 - [项目上下文](docs/PROJECT_CONTEXT.md)
 - [链接投料模板](templates/link-inbox.md)
 

@@ -13,12 +13,14 @@ window.ZhangqiuRoom = (() => {
     人物与乡俗: e => /人物|非遗|风俗|民俗|商业|手工|传说/.test(e.type + e.title)
   };
   const isAnyAerial = a => Boolean(a.is_local_aerial || a.is_preview_aerial);
+  const isDirectSlide = a => Boolean(a?.is_direct_gallery);
+  const isSpecialSlide = a => isAnyAerial(a) || isDirectSlide(a);
   const basePhotoGroups = {
     全部: () => true,
-    旧影与图版: a => !isAnyAerial(a) && (a.roles?.includes("historical_photo") || /图版|旧影/.test(a.title)),
-    泉水与风景: a => !isAnyAerial(a) && /泉|山脊|远眺|河|湖|湿地/.test(a.title),
-    考古与馆藏: a => !isAnyAerial(a) && /考古|发掘|陶|墓|遗址|出土|图版|博物馆/.test(a.title),
-    村镇与建筑: a => !isAnyAerial(a) && /街|村|镇|楼|建筑|城门|古城|戏台|民居|祠/.test(a.title)
+    旧影与图版: a => !isSpecialSlide(a) && (a.roles?.includes("historical_photo") || /图版|旧影/.test(a.title)),
+    泉水与风景: a => !isSpecialSlide(a) && /泉|山脊|远眺|河|湖|湿地/.test(a.title),
+    考古与馆藏: a => !isSpecialSlide(a) && /考古|发掘|陶|墓|遗址|出土|图版|博物馆/.test(a.title),
+    村镇与建筑: a => !isSpecialSlide(a) && /街|村|镇|楼|建筑|城门|古城|戏台|民居|祠/.test(a.title)
   };
   const LOCAL_AERIAL_MANIFEST_URL = "local/aerial/panoramas.json";
   const PREVIEW_AERIAL_MANIFEST_URL = "data/aerial_preview.json";
@@ -35,6 +37,16 @@ window.ZhangqiuRoom = (() => {
   let photoGroup = "全部";
   let photoLandmark = "全部";
 
+  function hasDirectGallery() {
+    return Boolean(!app().localMode && app().state.directGallery?.slides?.length);
+  }
+
+  function directCollections() {
+    return hasDirectGallery() && Array.isArray(app().state.directGallery.collections)
+      ? app().state.directGallery.collections
+      : [];
+  }
+
   function aerialMode() {
     if (app().localMode) return "local";
     if (app().state.catalog?.preview_aerial_manifest === PREVIEW_AERIAL_MANIFEST_URL) return "preview";
@@ -42,11 +54,17 @@ window.ZhangqiuRoom = (() => {
   }
 
   function activePhotoGroups() {
-    if (!aerialMode()) return basePhotoGroups;
-    return {
-      ...basePhotoGroups,
-      高空全景: isAnyAerial
-    };
+    const next = { ...basePhotoGroups };
+    for (const col of directCollections()) {
+      if (col?.group_label && col?.collection_id) {
+        const cid = col.collection_id;
+        next[col.group_label] = a => Boolean(a?.is_direct_gallery && a.collection_id === cid);
+      }
+    }
+    if (aerialMode()) {
+      next.高空全景 = isAnyAerial;
+    }
+    return next;
   }
 
   function saveShelf() {
@@ -88,7 +106,8 @@ window.ZhangqiuRoom = (() => {
       }
     }
     basePhotos = [...byAsset.values()].sort((a, b) => (a.captured_year || 9999) - (b.captured_year || 9999));
-    app().state.photos = [...basePhotos, ...aerialState.slides];
+    const directSlides = hasDirectGallery() ? app().state.directGallery.slides : [];
+    app().state.photos = [...basePhotos, ...directSlides, ...aerialState.slides];
   }
 
   async function ensureAerialLoaded() {
@@ -171,7 +190,8 @@ window.ZhangqiuRoom = (() => {
             ? payload.notice.trim()
             : DEFAULT_PREVIEW_AERIAL_NOTICE;
         }
-        app().state.photos = [...basePhotos, ...slides];
+        const directSlides = hasDirectGallery() ? app().state.directGallery.slides : [];
+        app().state.photos = [...basePhotos, ...directSlides, ...slides];
       } catch {
         // Absent or uninitialized aerial manifest is expected before sync
       } finally {
@@ -276,10 +296,14 @@ window.ZhangqiuRoom = (() => {
     }).join("");
   }
 
+  function landmarkFilterActive() {
+    return hasDirectGallery() || (Boolean(aerialMode()) && photoGroup === "高空全景");
+  }
+
   function syncPhotosHash(id) {
     const q = el("photo-search").value.trim();
     const group = photoGroup === "全部" ? "" : photoGroup;
-    const landmark = aerialMode() && photoLandmark !== "全部" ? photoLandmark : "";
+    const landmark = landmarkFilterActive() && photoLandmark !== "全部" ? photoLandmark : "";
     app().updateHash("photos", { group, landmark, q, image: id });
   }
 
@@ -287,13 +311,13 @@ window.ZhangqiuRoom = (() => {
     if (!query) return true;
     const { fold } = window.ZhangqiuLookup;
     return fold([
-      photo.title, photo.caption, photo.place_name, photo.captured_year,
+      photo.title, photo.caption, photo.place_name, photo.captured_year, photo.time_label, photo.group_label,
       photo.attribution, photo.author, ...(photo.landmarks || []), ...(photo.original_annotations || [])
     ].join(" ")).includes(fold(query));
   }
 
   function matchesLandmark(photo) {
-    if (!aerialMode() || photoLandmark === "全部") return true;
+    if (!landmarkFilterActive() || photoLandmark === "全部") return true;
     return Array.isArray(photo.landmarks) && photo.landmarks.includes(photoLandmark);
   }
 
@@ -303,11 +327,18 @@ window.ZhangqiuRoom = (() => {
     if (!m) return null;
     const query = m[1] === "章丘" ? "" : m[1];
     const groupsMap = activePhotoGroups();
-    const group = /航拍|高空全景/.test(m[2]) && aerialMode()
-      ? "高空全景"
-      : (/老照片|旧影|旧照/.test(m[2]) ? "旧影与图版" : "全部");
+    let group = "全部";
+    if (/航拍|高空全景/.test(m[2])) {
+      const directAerialCol = directCollections().find(c => /高空|航拍/.test(c.group_label));
+      if (directAerialCol && Object.hasOwn(groupsMap, directAerialCol.group_label)) group = directAerialCol.group_label;
+      else if (aerialMode()) group = "高空全景";
+    } else if (/老照片|旧影|旧照/.test(m[2])) {
+      const directOldCol = directCollections().find(c => /老照片|2008|四中/.test(c.group_label));
+      if (directOldCol && !basePhotos.length && Object.hasOwn(groupsMap, directOldCol.group_label)) group = directOldCol.group_label;
+      else group = "旧影与图版";
+    }
     const photos = app().state.photos.filter(p => matchesPhoto(p, query));
-    return { query, group, all: photos.length, images: photos.filter(groupsMap[group]) };
+    return { query, group, all: photos.length, images: photos.filter(groupsMap[group] || (() => true)) };
   }
 
   function platformSourceLabel(platform) {
@@ -319,18 +350,57 @@ window.ZhangqiuRoom = (() => {
     })[String(platform || "").trim().toLowerCase()] || "原始来源 ↗";
   }
 
+  function renderDirectCollectionsSummary() {
+    const summaryHost = el("photo-collections-summary");
+    if (!summaryHost) return;
+    const collections = directCollections();
+    summaryHost.hidden = !collections.length;
+    if (!collections.length) {
+      summaryHost.innerHTML = "";
+      return;
+    }
+    summaryHost.innerHTML = collections.map(col => {
+      const active = photoGroup === col.group_label;
+      const originHref = app().safeUrl(col.origin_url);
+      const yearLabel = col.captured_year === "unknown" ? "拍摄年份：unknown" : `拍摄时间：${col.time_label}`;
+      return `<article class="photo-collection-banner${active ? " is-active" : ""}">
+        <div class="photo-collection-head">
+          <button type="button" data-collection-group="${html(col.group_label)}" aria-pressed="${active}">${html(col.title)}</button>
+          <span class="photo-collection-count">${col.slide_count} 张</span>
+        </div>
+        <div class="photo-collection-meta">
+          <span>署名：${html(col.author)}</span>
+          <span>${html(yearLabel)}</span>
+          ${originHref ? `<a href="${html(originHref)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${html(platformSourceLabel(col.platform))}</a>` : ""}
+        </div>
+      </article>`;
+    }).join("");
+  }
+
+  function activeLandmarkPool(scopedPhotos) {
+    if (hasDirectGallery()) {
+      const all = app().state.directGallery.landmarks || [];
+      return all.filter(lm => lm === photoLandmark || scopedPhotos.some(p => Array.isArray(p.landmarks) && p.landmarks.includes(lm)));
+    }
+    if (aerialMode() && photoGroup === "高空全景") {
+      return aerialState.landmarks;
+    }
+    return [];
+  }
+
   function renderLandmarkFilters(scopedPhotos) {
     const toolbar = el("photo-landmark-toolbar");
     const host = el("photo-landmarks");
     if (!toolbar || !host) return;
-    const showBar = Boolean(aerialMode()) && aerialState.landmarks.length > 0 && photoGroup === "高空全景";
+    const pool = activeLandmarkPool(scopedPhotos);
+    const showBar = landmarkFilterActive() && pool.length > 0;
     toolbar.hidden = !showBar;
     if (!showBar) {
       host.innerHTML = "";
       return;
     }
     const items = [["全部", "全部地标", scopedPhotos.length]];
-    for (const lm of aerialState.landmarks) {
+    for (const lm of pool) {
       const cnt = scopedPhotos.filter(p => Array.isArray(p.landmarks) && p.landmarks.includes(lm)).length;
       items.push([lm, lm, cnt]);
     }
@@ -340,6 +410,25 @@ window.ZhangqiuRoom = (() => {
   }
 
   function filterPhotosByLandmark(landmark) {
+    if (hasDirectGallery()) {
+      const known = app().state.directGallery.landmarks || [];
+      const nextLm = landmark && known.includes(landmark) ? landmark : "全部";
+      const groupsMap = activePhotoGroups();
+      const groupHasMatch = nextLm === "全部" || app().state.photos.some(
+        p => groupsMap[photoGroup]?.(p) && Array.isArray(p.landmarks) && p.landmarks.includes(nextLm)
+      );
+      if (!groupHasMatch) photoGroup = "全部";
+      photoLandmark = nextLm;
+      if (app().state.view !== "photos") {
+        app().updateHash("photos", {
+          group: photoGroup === "全部" ? "" : photoGroup,
+          landmark: photoLandmark === "全部" ? "" : photoLandmark
+        }, false);
+        return;
+      }
+      void renderPhotos();
+      return;
+    }
     if (!aerialMode()) return;
     photoGroup = "高空全景";
     photoLandmark = landmark && aerialState.landmarks.includes(landmark) ? landmark : "全部";
@@ -356,6 +445,7 @@ window.ZhangqiuRoom = (() => {
   async function renderPhotos(params) {
     const mode = aerialMode();
     const hasAerial = Boolean(mode);
+    const hasDirect = hasDirectGallery();
     if (hasAerial && !aerialState.loaded) {
       await ensureAerialLoaded();
     }
@@ -364,15 +454,26 @@ window.ZhangqiuRoom = (() => {
       el("photo-search").value = params.get("q") || "";
       photoGroup = Object.hasOwn(groupsMap, params.get("group")) ? params.get("group") : "全部";
       const reqLandmark = params.get("landmark") || "";
-      photoLandmark = hasAerial && photoGroup === "高空全景" && reqLandmark && aerialState.landmarks.includes(reqLandmark) ? reqLandmark : "全部";
-    } else if (!hasAerial || photoGroup !== "高空全景") {
+      if (hasDirect) {
+        const directLandmarks = app().state.directGallery.landmarks || [];
+        photoLandmark = reqLandmark && directLandmarks.includes(reqLandmark) ? reqLandmark : "全部";
+      } else {
+        photoLandmark = hasAerial && photoGroup === "高空全景" && reqLandmark && aerialState.landmarks.includes(reqLandmark) ? reqLandmark : "全部";
+      }
+    } else if (!hasDirect && (!hasAerial || photoGroup !== "高空全景")) {
       photoLandmark = "全部";
     }
 
+    renderDirectCollectionsSummary();
+
     const photos = app().state.photos;
     const q = el("photo-search").value.trim().toLowerCase();
-    const alwaysShow = hasAerial ? new Set(["高空全景"]) : new Set();
-    el("photo-groups").innerHTML = (photos.length || hasAerial) ? groupButtons(groupsMap, photos, photoGroup, alwaysShow) : "";
+    const alwaysShow = new Set();
+    if (hasAerial) alwaysShow.add("高空全景");
+    for (const col of directCollections()) {
+      if (col.group_label) alwaysShow.add(col.group_label);
+    }
+    el("photo-groups").innerHTML = (photos.length || hasAerial || hasDirect) ? groupButtons(groupsMap, photos, photoGroup, alwaysShow) : "";
 
     const groupFiltered = photos.filter(a => groupsMap[photoGroup](a) && matchesPhoto(a, q));
     renderLandmarkFilters(groupFiltered);
@@ -380,11 +481,12 @@ window.ZhangqiuRoom = (() => {
 
     const noticeEl = el("photo-aerial-notice");
     if (noticeEl) {
-      const hasVisibleAerial = hasAerial && photoGroup === "高空全景";
+      const hasVisibleAerial = !hasDirect && hasAerial && photoGroup === "高空全景";
       noticeEl.hidden = !hasVisibleAerial;
       noticeEl.textContent = hasVisibleAerial ? aerialState.notice : "";
     }
-    el("photo-grid").classList?.toggle("is-aerial-grid", hasAerial && photoGroup === "高空全景");
+    el("photo-grid").classList?.toggle("is-aerial-grid", !hasDirect && hasAerial && photoGroup === "高空全景");
+    el("photo-grid").classList?.toggle("is-direct-gallery-grid", hasDirect);
 
     el("photo-count").textContent = `${gallery.length} 张影像`;
     el("photo-empty").hidden = gallery.length > 0;
@@ -398,6 +500,40 @@ window.ZhangqiuRoom = (() => {
     }
 
     el("photo-grid").innerHTML = gallery.map((a, i) => {
+      if (isDirectSlide(a)) {
+        const originHref = app().safeUrl(a.origin_url);
+        const yearLabel = a.captured_year === "unknown" ? "拍摄年份未知（unknown）" : a.time_label;
+        const lmChips = (a.landmarks || []).map(lm =>
+          `<button type="button" class="photo-card-chip" data-card-landmark="${html(lm)}">${html(lm)}</button>`
+        ).join("");
+        const annLine = a.original_annotations?.length
+          ? `<span class="photo-card-annotations">原图地名标注：${html(a.original_annotations.join("、"))}</span>`
+          : "";
+        const descLine = a.caption
+          ? `<p class="photo-card-desc">${html(a.caption)}</p>`
+          : "";
+        const frameBadge = `${a.group_short_label || a.group_label || "图集"} · ${a.frame_number}/${a.slide_count}`;
+        return `<figure class="photo-card-direct" data-collection="${html(a.collection_id)}">
+          <div class="photo-thumb-wrap">
+            <button type="button" data-image="${i}" aria-label="放大查看${html(a.title)}">
+              <img src="${html(a.path)}" alt="${html(a.title)}" width="${Number(a.width) || 1200}" height="${Number(a.height) || 900}" decoding="async">
+            </button>
+            <span class="photo-frame-badge">${html(frameBadge)}</span>
+          </div>
+          <figcaption>
+            <span>${html([a.place_name, yearLabel].filter(Boolean).join(" · "))}</span>
+            <strong>${html(a.title)}</strong>
+            ${descLine}
+            ${lmChips ? `<div class="photo-card-chips">${lmChips}</div>` : ""}
+            ${annLine}
+            <small class="photo-card-credit">
+              <span class="photo-group-tag">${html(a.group_label)}</span>
+              <span>署名：${html(a.author)}</span>
+              ${originHref ? `<a href="${html(originHref)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">${html(platformSourceLabel(a.platform))}</a>` : ""}
+              <button type="button" data-image="${i}">放大查看</button>
+            </small>
+          </figcaption></figure>`;
+      }
       if (isAnyAerial(a)) {
         const originHref = app().safeUrl(a.origin_url);
         const yearLabel = a.captured_year === "unknown" ? "年份未知（unknown）" : a.time_label;
@@ -667,11 +803,21 @@ window.ZhangqiuRoom = (() => {
       const index = Number(button.dataset.image);
       app().openPhotoLightbox(gallery[index], { index, gallery });
     });
+    if (el("photo-collections-summary")) {
+      el("photo-collections-summary").addEventListener("click", event => {
+        const btn = event.target.closest("[data-collection-group]");
+        if (!btn) return;
+        const targetGroup = btn.dataset.collectionGroup;
+        photoGroup = photoGroup === targetGroup ? "全部" : targetGroup;
+        photoLandmark = "全部";
+        void renderPhotos();
+      });
+    }
     el("photo-groups").addEventListener("click", event => {
       const button = event.target.closest("[data-group]");
       if (!button) return;
       photoGroup = button.dataset.group;
-      if (photoGroup !== "高空全景" && photoGroup !== "全部") photoLandmark = "全部";
+      photoLandmark = "全部";
       void renderPhotos();
       el("photo-groups").querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
     });
@@ -680,7 +826,7 @@ window.ZhangqiuRoom = (() => {
         const button = event.target.closest("[data-landmark]");
         if (!button) return;
         photoLandmark = button.dataset.landmark;
-        if (photoLandmark !== "全部" && photoGroup !== "高空全景") photoGroup = "高空全景";
+        if (photoLandmark !== "全部" && !hasDirectGallery() && photoGroup !== "高空全景") photoGroup = "高空全景";
         void renderPhotos();
         el("photo-landmarks").querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
       });

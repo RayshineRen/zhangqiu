@@ -26,6 +26,7 @@ FORBIDDEN_PREFIXES = (
     "site/local/",
     "site/assets/photos/",
     "site/assets/aerial/",
+    "site/assets/gallery/",
     "knowledge/private/",
     "inbox/",
     "dist/",
@@ -80,7 +81,7 @@ SITE_TEMPLATES = {
 }
 PRIVATE_FILENAMES = {
     "pdf_sources.json", "pdf_volumes.json", "canonical_entries.jsonl", "photo_manifest.jsonl",
-    "media_manifest.jsonl", "panoramas.json",
+    "media_manifest.jsonl", "panoramas.json", "direct_gallery.json",
     "corpus_collation_checklist.jsonl", "places_gazetteer.jsonl", "full.md", "content_list.json",
 }
 
